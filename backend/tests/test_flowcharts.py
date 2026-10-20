@@ -351,7 +351,7 @@ def test_deleting_a_node_removes_only_its_own_edges(client: TestClient):
     assert [edge["id"] for edge in detail(client, flowchart["id"])["edges"]] == [keep["id"]]
 
 
-def test_deleting_a_flowchart_removes_its_graph_and_detaches_parents(client: TestClient, db_session: Session):
+def test_trashing_a_flowchart_hides_its_graph_and_preserves_parent_links(client: TestClient, db_session: Session):
     concept = make_concept(db_session, "Nonce")
     parent = make_flowchart(client, "Parent")
     child = make_flowchart(client, "Child")
@@ -364,10 +364,11 @@ def test_deleting_a_flowchart_removes_its_graph_and_detaches_parents(client: Tes
     assert client.get(f"/flowcharts/{child['id']}").status_code == 404
     assert db_session.query(models.FlowNode).filter_by(flowchart_id=child["id"]).count() == 0
     assert db_session.query(models.FlowEdge).filter_by(flowchart_id=child["id"]).count() == 0
-    # The node that opened it survives without a child; the concept is untouched.
+    # The link is preserved for recovery, but the detailed view is unavailable while in Trash.
     body = detail(client, parent["id"])
     assert body["nodes"][0]["id"] == opener["id"]
-    assert body["nodes"][0]["child_flowchart_id"] is None
+    assert body["nodes"][0]["child_flowchart_id"] == child["id"]
+    assert body["nodes"][0]["child_flowchart_deleted"] is True
     assert db_session.get(models.Concept, concept.id) is not None
 
 

@@ -1,5 +1,5 @@
 import { Layers, Save, Trash2, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 
 import type { Concept, FlowEdge, FlowEdgeType, FlowNode, FlowNodeType, Relationship } from '../types';
 import { ConceptSelect, NodeTypeSelect } from './FlowForms';
@@ -36,7 +36,9 @@ export function NodeInspector({ node, concepts, relationships, onSave, onDelete,
   const [nodeType, setNodeType] = useState<FlowNodeType>(node.node_type);
   const [conceptId, setConceptId] = useState<number | null>(node.concept_id);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => { setLabel(node.label); setDescription(node.description); setNodeType(node.node_type); setConceptId(node.concept_id); }, [node.label, node.description, node.node_type, node.concept_id]);
 
   const concept = concepts.find((item) => item.id === conceptId) ?? null;
   const semantic = conceptId
@@ -82,9 +84,10 @@ export function NodeInspector({ node, concepts, relationships, onSave, onDelete,
         </button>
       </form>
 
-      <button type="button" className="flow-btn flow-btn-primary flow-btn-wide" onClick={() => onOpenDetail(node)}>
-        <Layers size={15} /> {node.child_flowchart_id !== null ? 'Open detailed flowchart' : 'Create detailed flowchart'}
+      <button type="button" className="flow-btn flow-btn-primary flow-btn-wide" onClick={() => onOpenDetail(node)} disabled={node.child_flowchart_deleted}>
+        <Layers size={15} /> {node.child_flowchart_deleted ? 'Detail flowchart unavailable' : node.child_flowchart_id !== null ? 'Open detailed flowchart' : 'Create detailed flowchart'}
       </button>
+      {node.child_flowchart_deleted && <p className="flow-inspector-note">The detail flowchart is in Trash. Restore it to open it.</p>}
       {node.child_flowchart_name && <p className="flow-inspector-note">Opens: {node.child_flowchart_name}</p>}
 
       {semantic.length > 0 && (
@@ -104,8 +107,13 @@ export function NodeInspector({ node, concepts, relationships, onSave, onDelete,
       <button
         type="button"
         className="flow-btn flow-btn-danger"
-        onClick={() => {
-          if (window.confirm(`Delete "${node.label}" and its connections?`)) void onDelete(node.id);
+        disabled={deleting}
+        onClick={async () => {
+          setDeleting(true);
+          setError(null);
+          try { await onDelete(node.id); }
+          catch (err) { setError(err instanceof Error ? err.message : 'Could not delete'); }
+          finally { setDeleting(false); }
         }}
       >
         <Trash2 size={15} /> Delete step
@@ -128,6 +136,7 @@ export function EdgeInspector({ edge, sourceLabel, targetLabel, onSave, onDelete
   const [label, setLabel] = useState(edge.label ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => { setEdgeType(edge.edge_type); setLabel(edge.label ?? ''); }, [edge.edge_type, edge.label]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -176,12 +185,11 @@ type ConceptCardProps = {
   concept: Concept;
   relationships: Relationship[];
   concepts: Concept[];
-  onOpenExplorer: (concept: Concept) => void;
   onClose: () => void;
 };
 
 /** A registry concept picked in the navigator: description first, its global semantic relationships as context. */
-export function ConceptCard({ concept, relationships, concepts, onOpenExplorer, onClose }: ConceptCardProps) {
+export function ConceptCard({ concept, relationships, concepts, onClose }: ConceptCardProps) {
   const related = relationships.filter((item) => item.source_concept_id === concept.id || item.target_concept_id === concept.id);
   const nameOf = (id: number) => concepts.find((item) => item.id === id)?.name ?? `#${id}`;
   return (
@@ -199,9 +207,6 @@ export function ConceptCard({ concept, relationships, concepts, onOpenExplorer, 
           ))}
         </ul>
       )}
-      <button type="button" className="flow-btn flow-btn-wide" onClick={() => onOpenExplorer(concept)}>
-        Open in concept explorer
-      </button>
     </aside>
   );
 }

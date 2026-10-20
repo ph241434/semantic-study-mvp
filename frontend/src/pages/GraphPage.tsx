@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { api } from '../api/client';
 import { type StudyHidden } from '../components/GraphCanvas';
@@ -26,6 +26,7 @@ type Props = {
   onTrailChange: (trail: TrailEntry[]) => void;
   onExitToFilesystem: (folderId: number | null) => void;
   onOpenFlowcharts?: () => void;
+  workspaceTools?: ReactNode;
 };
 
 function prettifyType(value: string) {
@@ -78,6 +79,7 @@ export function GraphPage({
   onTrailChange,
   onExitToFilesystem,
   onOpenFlowcharts,
+  workspaceTools,
 }: Props) {
   const rootId = trail[trail.length - 1].id;
 
@@ -186,6 +188,7 @@ export function GraphPage({
   return (
     <div className="proto-app">
       <header className="proto-topbar">
+        {workspaceTools}
         <nav className="proto-breadcrumb" aria-label="Breadcrumb" data-testid="graph-breadcrumb">
           {filesystemBreadcrumb.map((segment, index) => (
             <span key={`fs-${segment.id ?? 'root'}-${index}`} className="proto-breadcrumb-segment">

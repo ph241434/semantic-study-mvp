@@ -185,6 +185,8 @@ export type Flowchart = {
   name: string;
   description: string;
   folder_id: number | null;
+  /** Position among the flowcharts that share this folder_id. */
+  sort_order: number;
   node_count: number;
   edge_count: number;
   /** How many nodes open this flowchart as their detailed flowchart (0 = top-level). */
@@ -204,6 +206,7 @@ export type FlowNode = {
   node_type: FlowNodeType;
   child_flowchart_id: number | null;
   child_flowchart_name: string | null;
+  child_flowchart_deleted?: boolean;
   /** Manual position override (top-left in flow coordinates). null = automatic layout. */
   x: number | null;
   y: number | null;
@@ -223,4 +226,22 @@ export type FlowchartDetail = {
   flowchart: Flowchart;
   nodes: FlowNode[];
   edges: FlowEdge[];
+};
+
+export type WorkspaceSearchResult = {
+  kind: 'folder' | 'flowchart' | 'concept' | 'node';
+  id: number;
+  title: string;
+  path: { id: number; name: string }[];
+  flowchart_id?: number;
+  node_id?: number;
+  concept_id?: number;
+};
+
+export type TrashItem = {
+  id: number;
+  kind: 'folder' | 'flowchart' | 'node' | 'edge';
+  name: string;
+  deleted_at: string;
+  counts: Record<string, number>;
 };

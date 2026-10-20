@@ -136,13 +136,74 @@ def _require_parent_folder(db: Session, parent_id: int | None) -> None:
         raise ValueError("parent_id must refer to a folder")
 
 
+def get_knowledge_entry(db: Session, entry_id: int) -> models.KnowledgeEntry | None:
+    return db.query(models.KnowledgeEntry).filter(models.KnowledgeEntry.id == entry_id).first()
+
+
+def _sibling_entries(db: Session, parent_id: int | None) -> list[models.KnowledgeEntry]:
+    """Every entry (folders and concept files) directly under parent_id, in display order."""
+    query = db.query(models.KnowledgeEntry)
+    if parent_id is None:
+        query = query.filter(models.KnowledgeEntry.parent_id.is_(None))
+    else:
+        query = query.filter(models.KnowledgeEntry.parent_id == parent_id)
+    return query.order_by(models.KnowledgeEntry.sort_order.asc(), models.KnowledgeEntry.id.asc()).all()
+
+
 def create_knowledge_entry(db: Session, entry_in: schemas.KnowledgeEntryCreate) -> models.KnowledgeEntry:
     _require_parent_folder(db, entry_in.parent_id)
-    entry = models.KnowledgeEntry(**entry_in.model_dump())
+    siblings = _sibling_entries(db, entry_in.parent_id)
+    # Appended after its siblings, so a new folder never ties with (or jumps ahead of) an existing one.
+    sort_order = max((sibling.sort_order for sibling in siblings), default=-1) + 1
+    entry = models.KnowledgeEntry(**entry_in.model_dump(), sort_order=sort_order)
     db.add(entry)
     db.commit()
     db.refresh(entry)
     return entry
+
+
+def move_knowledge_entry(
+    db: Session, entry: models.KnowledgeEntry, move_in: schemas.KnowledgeEntryMove
+) -> list[models.KnowledgeEntry]:
+    """Move a folder under another folder (or to the top level) and/or reorder it among its sibling folders.
+
+    Everything is validated before anything is changed, and the move plus the renumbering of the destination's
+    entries is one commit, so a rejected move leaves the database exactly as it was. Returns the destination's
+    entries in their new order. Flowcharts and concept files inside the moved folder travel with it untouched.
+    """
+    if entry.entry_type != "folder":
+        raise ValueError("Only folders can be moved")
+    parent_id = move_in.parent_id
+    if parent_id is not None:
+        if parent_id == entry.id:
+            raise ValueError("A folder cannot be moved into itself")
+        _require_parent_folder(db, parent_id)
+        parents = dict(db.query(models.KnowledgeEntry.id, models.KnowledgeEntry.parent_id).all())
+        seen: set[int] = set()
+        current = parents.get(parent_id)
+        while current is not None and current not in seen:
+            if current == entry.id:
+                raise ValueError("A folder cannot be moved into one of its own subfolders")
+            seen.add(current)
+            current = parents.get(current)
+
+    siblings = [sibling for sibling in _sibling_entries(db, parent_id) if sibling.id != entry.id]
+    folder_slots = [index for index, sibling in enumerate(siblings) if sibling.entry_type == "folder"]
+    if move_in.position is None or move_in.position >= len(folder_slots):
+        insert_at = folder_slots[-1] + 1 if folder_slots else len(siblings)
+    else:
+        insert_at = folder_slots[move_in.position]
+    siblings.insert(insert_at, entry)
+
+    try:
+        entry.parent_id = parent_id
+        for index, sibling in enumerate(siblings):
+            sibling.sort_order = index
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return siblings
 
 
 def list_questions(db: Session) -> list[models.Question]:

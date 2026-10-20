@@ -5,7 +5,9 @@ import { createViewStateStore } from './flowchart/viewStateStore';
 import { FlowchartPage } from './pages/FlowchartPage';
 import { GraphPage } from './pages/GraphPage';
 import { KnowledgePage } from './pages/KnowledgePage';
-import type { FilesystemBreadcrumbSegment, KnowledgeEntry, TrailEntry } from './types';
+import type { FilesystemBreadcrumbSegment, KnowledgeEntry, TrailEntry, WorkspaceSearchResult } from './types';
+import { subscribeWorkspaceChanges } from './workspace/history';
+import { WorkspaceSearch, WorkspaceToolbar, WorkspaceTrash } from './workspace/WorkspaceTools';
 
 type Screen =
   | { mode: 'flowchart' }
@@ -19,6 +21,9 @@ function App() {
   const [entries, setEntries] = useState<KnowledgeEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>(INITIAL_SCREEN);
+  const [dialog, setDialog] = useState<'search' | 'trash' | null>(null);
+  const [searchTarget, setSearchTarget] = useState<{ flowchartId?: number; nodeId?: number; folderId?: number; requestId: number }>();
+  const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
   // Kept here so each flowchart's positions / pan / zoom survive leaving and returning to the workspace.
   const viewStates = useRef(createViewStateStore()).current;
 
@@ -35,6 +40,22 @@ function App() {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let revision = 0;
+    const unsubscribe = subscribeWorkspaceChanges((change) => {
+      if (change.notice) setWorkspaceNotice(change.notice);
+      for (const id of change.changes.diagram_ids) {
+        if (change.context?.flowchartId === id && change.context.view) viewStates.save(id, change.context.view);
+        else viewStates.clear(id);
+      }
+      if (!change.changes.entries) return;
+      const current = ++revision;
+      void api.knowledge().then((next) => { if (active && current === revision) setEntries(next); }).catch((err) => { if (active) setWorkspaceNotice(err.message); });
+    });
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   useEffect(() => {
@@ -76,6 +97,7 @@ function App() {
   }
 
   function navigate(next: Screen) {
+    if (next.mode !== 'flowchart') setSearchTarget(undefined);
     setScreen(next);
     window.history.pushState(next, '');
   }
@@ -83,6 +105,12 @@ function App() {
   /** A folder created from the flowchart sidebar is merged straight into the shared entries list — no refetch. */
   function handleEntryCreated(entry: KnowledgeEntry) {
     setEntries((current) => (current ? [...current, entry] : [entry]));
+  }
+
+  /** Folders moved or reordered in the flowchart sidebar: the changed rows replace their old versions by id. */
+  function handleEntriesChanged(changed: KnowledgeEntry[]) {
+    const byId = new Map(changed.map((entry) => [entry.id, entry]));
+    setEntries((current) => (current ? current.map((entry) => byId.get(entry.id) ?? entry) : current));
   }
 
   if (error) {
@@ -93,44 +121,54 @@ function App() {
     return <p className="proto-status">Loading…</p>;
   }
 
-  if (screen.mode === 'flowchart') {
-    return (
+  function selectSearchResult(result: WorkspaceSearchResult) {
+    const requestId = Date.now();
+    if (result.kind === 'concept') {
+      navigate({ mode: 'graph', originFolderId: result.path.at(-1)?.id ?? null, trail: [{ id: result.concept_id ?? result.id, name: result.title }] });
+    } else {
+      setSearchTarget(result.kind === 'folder' ? { folderId: result.id, requestId } : { flowchartId: result.flowchart_id ?? result.id, nodeId: result.kind === 'node' ? result.node_id ?? result.id : undefined, requestId });
+      if (screen.mode !== 'flowchart') navigate({ mode: 'flowchart' });
+    }
+  }
+
+  const workspaceTools = <WorkspaceToolbar onSearch={() => setDialog('search')} onTrash={() => setDialog('trash')} />;
+  const content = screen.mode === 'flowchart' ? (
       <FlowchartPage
         entries={entries}
         viewStates={viewStates}
         onOpenKnowledge={() => navigate({ mode: 'filesystem', folderId: null })}
-        onOpenConceptExplorer={(conceptId, name) =>
-          navigate({ mode: 'graph', originFolderId: null, trail: [{ id: conceptId, name }] })
-        }
         onEntryCreated={handleEntryCreated}
+        onEntriesChanged={handleEntriesChanged}
+        workspaceTools={workspaceTools}
+        searchTarget={searchTarget}
       />
-    );
-  }
-
-  if (screen.mode === 'filesystem') {
-    return (
+    ) : screen.mode === 'filesystem' ? (
       <KnowledgePage
         folderId={screen.folderId}
         entries={entries}
+        workspaceTools={workspaceTools}
         onOpenFlowcharts={() => navigate({ mode: 'flowchart' })}
         onNavigateFolder={(folderId) => navigate({ mode: 'filesystem', folderId })}
         onOpenConcept={(conceptId, name, fromFolderId) =>
           navigate({ mode: 'graph', originFolderId: fromFolderId, trail: [{ id: conceptId, name }] })
         }
       />
-    );
-  }
-
-  return (
+    ) : (
     <GraphPage
       trail={screen.trail}
       filesystemBreadcrumb={ancestorPath(screen.originFolderId)}
       linkedConceptIds={linkedConceptIds}
+      workspaceTools={workspaceTools}
       onTrailChange={(trail) => navigate({ mode: 'graph', originFolderId: screen.originFolderId, trail })}
       onExitToFilesystem={(folderId) => navigate({ mode: 'filesystem', folderId })}
       onOpenFlowcharts={() => navigate({ mode: 'flowchart' })}
     />
   );
+  return <>{content}
+    {workspaceNotice && <div className="workspace-notice" role="status">{workspaceNotice}<button type="button" onClick={() => setWorkspaceNotice(null)} aria-label="Dismiss notice">Close</button></div>}
+    {dialog === 'search' && <WorkspaceSearch onClose={() => setDialog(null)} onSelect={selectSearchResult} />}
+    {dialog === 'trash' && <WorkspaceTrash onClose={() => setDialog(null)} />}
+  </>;
 }
 
 export default App;

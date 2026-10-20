@@ -1407,6 +1407,7 @@ textarea {
 /* --- navigator -------------------------------------------------------------------------------------------------- */
 
 .flow-nav {
+  position: relative;
   display: flex;
   width: 236px;
   flex-shrink: 0;
@@ -1414,6 +1415,68 @@ textarea {
   border-right: 1px solid rgba(255, 255, 255, 0.08);
   background: #0c0f14;
   font-size: 13px;
+}
+
+.flow-nav-entry { display: flex; align-items: center; position: relative; min-width: 0; }
+.flow-nav-entry > .flow-nav-row { flex: 1; min-width: 0; min-height: 32px; }
+.flow-nav-entry svg { flex-shrink: 0; }
+.flow-nav-entry .flow-nav-name { flex: 1; min-width: 0; }
+.flow-nav-counts { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; color: #b5becb; font-size: 10px; font-weight: 500; }
+.flow-nav [role='treeitem']:focus { outline: none; }
+.flow-nav [role='treeitem']:focus > .flow-nav-entry { outline: 2px solid #38d8cc; outline-offset: -2px; border-radius: 5px; }
+.flow-nav-resize { position: absolute; z-index: 30; top: 0; bottom: 0; right: -8px; width: 8px; cursor: col-resize; touch-action: none; }
+.flow-nav-resize:hover, .flow-nav-resize:focus-visible { background: #38d8cc66; outline: 2px solid #38d8cc; outline-offset: -2px; }
+.flow-zoom { position: absolute; z-index: 25; bottom: 16px; right: 16px; display: flex; height: 36px; align-items: center; border: 1px solid #45525f; border-radius: 6px; background: #151b22; color: #e4eaf0; box-shadow: 0 2px 8px #0004; }
+.flow-zoom button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-width: 34px; height: 34px; padding: 0 8px; color: inherit; font-size: 12px; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.flow-zoom button:hover { background: #2c3742; }
+.flow-zoom-value { display: inline-flex; align-items: center; font-size: 12px; }
+.flow-zoom-value input { width: 44px; padding: 4px 1px; border: 0; background: transparent; color: inherit; text-align: right; font-size: 12px; appearance: textfield; }
+.flow-zoom-value input::-webkit-inner-spin-button { appearance: none; }
+.flow-zoom-value span { padding-right: 5px; }
+.react-flow__node:focus-visible, .react-flow__edge:focus-visible { outline: 3px solid #38d8cc; outline-offset: 5px; }
+.workspace-tools { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.workspace-tools .flow-icon-btn { width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.workspace-tools button:disabled { opacity: 0.4; cursor: default; }
+.workspace-history-error { color: #ffb7a3; font-size: 12px; max-width: 230px; overflow-wrap: anywhere; }
+.workspace-backdrop { position: fixed; inset: 0; z-index: 150; display: flex; align-items: flex-start; justify-content: center; padding: min(12vh, 90px) 16px 24px; overflow-y: auto; background: #0009; }
+.workspace-dialog { width: min(580px, 100%); max-height: 80vh; overflow-y: auto; padding: 18px; border: 1px solid #4c5867; border-radius: 8px; color: #f3f6fa; background: #151a21; box-shadow: 0 18px 60px #0008; }
+.workspace-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.workspace-dialog h2 { margin: 0; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+.workspace-dialog .flow-form { gap: 12px; }
+.workspace-dialog .flow-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.workspace-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.workspace-search { width: 100%; min-height: 40px; }
+.workspace-results { max-height: 50vh; overflow-y: auto; margin-top: 12px; }
+.workspace-result { width: 100%; padding: 11px 9px; display: flex; align-items: center; gap: 12px; border: 0; border-bottom: 1px solid #323b46; border-radius: 4px; color: inherit; text-align: left; background: transparent; cursor: pointer; }
+.workspace-result[aria-selected='true'], .workspace-result:hover { background: #293740; }
+.workspace-result svg, .workspace-trash-row > svg { flex-shrink: 0; color: #a6cbd0; }
+.workspace-result > span, .workspace-trash-row > span { flex: 1; min-width: 0; }
+.workspace-result strong, .workspace-trash-row strong { display: block; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.workspace-result small, .workspace-trash-row small { display: block; margin-top: 3px; color: #b6c2cf; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.workspace-message { font-size: 13px; color: #bec9d5; margin: 12px 0 0; overflow-wrap: anywhere; }
+.workspace-trash-row { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid #323b46; }
+.workspace-notice { position: fixed; z-index: 200; left: 50%; transform: translateX(-50%); bottom: 20px; width: min(520px, calc(100% - 24px)); display: flex; align-items: center; gap: 12px; padding: 12px; background: #253b3a; border: 1px solid #58aea5; border-radius: 6px; color: #fff; font-size: 13px; }
+.workspace-notice button { margin-left: auto; color: inherit; background: transparent; border: 0; cursor: pointer; }
+.flow-app .proto-topbar { flex-wrap: wrap; gap: 8px; }
+.flow-app .proto-breadcrumb { min-width: 0; flex: 1; }
+.flow-app .proto-breadcrumb-item { overflow-wrap: anywhere; white-space: normal; }
+.flow-app .flow-toolbar { flex-wrap: wrap; flex-shrink: 1; max-width: 100%; }
+.workspace-dialog :focus-visible, .flow-zoom :focus-visible, .workspace-tools :focus-visible, .flow-context-menu :focus-visible { outline: 2px solid #38d8cc; outline-offset: 2px; }
+@media (max-width: 600px) {
+  .flow-app .proto-breadcrumb { flex: 0 0 100%; }
+  .flow-app .proto-breadcrumb-segment { min-width: 0; max-width: 100%; }
+  .flow-app .flow-toolbar { flex: 1 1 100%; }
+  .flow-toolbar { gap: 5px; }
+  .flow-zoom { right: 8px; bottom: 8px; }
+  .flow-inspector { max-height: calc(100% - 70px); }
+  .workspace-backdrop { padding: 16px 10px; }
+  .workspace-dialog { max-height: calc(100dvh - 32px); padding: 14px; }
+}
+@media (max-width: 500px) {
+  .flow-zoom { display: grid; grid-template-columns: 32px 50px 32px; height: 70px; }
+  .flow-zoom button { min-width: 32px; padding: 0 4px; }
+  .flow-zoom button:last-child { grid-column: 2 / 4; }
+  .flow-zoom-value input { width: 34px; }
 }
 
 .flow-nav-toggle {
@@ -1464,6 +1527,34 @@ textarea {
   min-height: 0;
   overflow: auto;
   padding: 0 6px 8px;
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: #56616d #0c0f14;
+}
+
+.flow-nav-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.flow-nav-scroll::-webkit-scrollbar-track,
+.flow-nav-scroll::-webkit-scrollbar-corner {
+  background: #0c0f14;
+}
+
+.flow-nav-scroll::-webkit-scrollbar-thumb {
+  min-height: 32px;
+  border: 2px solid #0c0f14;
+  border-radius: 6px;
+  background: #56616d;
+}
+
+.flow-nav-scroll::-webkit-scrollbar-thumb:hover {
+  background: #788491;
+}
+
+.flow-nav-scroll::-webkit-scrollbar-button {
+  display: none;
 }
 
 .flow-nav-row {
@@ -1523,6 +1614,67 @@ textarea {
 .flow-nav-empty {
   padding: 6px 10px;
   color: rgba(248, 247, 242, 0.45);
+}
+
+/* Drag-and-drop organization. Every state is drawn with colour and box-shadow only, so no row changes size. */
+
+.flow-nav-row[draggable='true'] {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.flow-nav-row[draggable='true']:active {
+  cursor: grabbing;
+}
+
+.flow-nav-row.flow-nav-dragging {
+  opacity: 0.4;
+}
+
+.flow-nav-row.flow-nav-drop-into {
+  background: rgba(56, 216, 204, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(56, 216, 204, 0.7);
+  color: #ffffff;
+}
+
+.flow-nav-row.flow-nav-drop-before {
+  box-shadow: inset 0 2px 0 #38d8cc;
+}
+
+.flow-nav-row.flow-nav-drop-after {
+  box-shadow: inset 0 -2px 0 #38d8cc;
+}
+
+.flow-nav-row.flow-nav-drop-invalid {
+  background: rgba(245, 159, 125, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(245, 159, 125, 0.55);
+  color: rgba(248, 247, 242, 0.45);
+  cursor: not-allowed;
+}
+
+/* Shown only while dragging, after the last row, pinned to the bottom of the list: rows above never move. */
+.flow-nav-root-drop {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 5px 8px;
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+  border-radius: 5px;
+  background: #0c0f14;
+  color: rgba(248, 247, 242, 0.55);
+  font-size: 12px;
+  font-weight: 700;
+  user-select: none;
+}
+
+.flow-nav-root-drop.flow-nav-drop-into {
+  border-color: rgba(56, 216, 204, 0.8);
+  background: #10262a;
+  color: #ffffff;
 }
 
 .flow-nav-search {

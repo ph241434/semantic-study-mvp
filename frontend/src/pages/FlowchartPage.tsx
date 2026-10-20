@@ -1,21 +1,26 @@
 import { ArrowLeft, Plus, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { api } from '../api/client';
 import { ConceptCard, EdgeInspector, NodeInspector, type EdgePatch, type NodePatch } from '../flowchart/FlowInspector';
 import { FlowNavigator, type CreationRequest } from '../flowchart/FlowNavigator';
 import { FlowchartCanvas } from '../flowchart/FlowchartCanvas';
-import { createViewStateStore, type FlowchartViewStateStore } from '../flowchart/viewStateStore';
+import { applyFlowchartMove, applyFolderMove, type SidebarMove } from '../flowchart/sidebarDnd';
+import { createViewStateStore, type FlowchartViewState, type FlowchartViewStateStore } from '../flowchart/viewStateStore';
 import type { Concept, FlowEdgeType, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Relationship } from '../types';
+import { registerHistoryContext, subscribeWorkspaceChanges } from '../workspace/history';
 
 type Props = {
   entries: KnowledgeEntry[];
   /** Kept by the app so a flowchart's pan / zoom / positions survive leaving and returning to this screen. */
   viewStates?: FlowchartViewStateStore;
   onOpenKnowledge: () => void;
-  onOpenConceptExplorer: (conceptId: number, name: string) => void;
   /** Optimistically merges a folder created from the sidebar into the app-wide entries list. */
   onEntryCreated?: (entry: KnowledgeEntry) => void;
+  /** Replaces the given entries (matched by id) in the app-wide entries list — used when folders are moved. */
+  onEntriesChanged?: (entries: KnowledgeEntry[]) => void;
+  workspaceTools?: ReactNode;
+  searchTarget?: { flowchartId?: number; nodeId?: number; folderId?: number; requestId: number };
 };
 
 type Selection = { kind: 'node'; id: number } | { kind: 'edge'; id: number } | null;
@@ -36,7 +41,15 @@ export function pickInitialFlowchart(flowcharts: Flowchart[], requestedId: numbe
  * The default screen is deliberately quiet: navigator, breadcrumb, canvas and two buttons. Everything else appears
  * only when something is selected.
  */
-export function FlowchartPage({ entries, viewStates: externalViewStates, onOpenKnowledge, onOpenConceptExplorer, onEntryCreated }: Props) {
+export function FlowchartPage({
+  entries,
+  viewStates: externalViewStates,
+  onOpenKnowledge,
+  onEntryCreated,
+  onEntriesChanged,
+  workspaceTools,
+  searchTarget,
+}: Props) {
   const ownViewStates = useRef(createViewStateStore());
   const viewStates = externalViewStates ?? ownViewStates.current;
 
@@ -52,11 +65,63 @@ export function FlowchartPage({ entries, viewStates: externalViewStates, onOpenK
   /** The one node currently in inline label-edit mode on the canvas, if any — set right after "Add step". */
   const [editingNodeId, setEditingNodeId] = useState<number | null>(null);
   const [layoutRevision, setLayoutRevision] = useState(0);
+  const [restoreRequest, setRestoreRequest] = useState<{ id: number; view?: FlowchartViewState }>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** True while a sidebar move is being saved; a second drag has to wait for the first to settle. */
+  const [moving, setMoving] = useState(false);
+  const moveInFlight = useRef(false);
   const selections = useRef(new Map<number, Selection>());
 
   const currentId = path.length ? path[path.length - 1] : null;
+  const live = useRef({ currentId, selection, detail, flowcharts });
+  live.current = { currentId, selection, detail, flowcharts };
+
+  useEffect(() => registerHistoryContext(() => ({ flowchartId: live.current.currentId, selection: live.current.selection, view: live.current.currentId !== null ? viewStates.get(live.current.currentId) : undefined })), [viewStates]);
+
+  useEffect(() => {
+    if (!searchTarget?.flowchartId) return;
+    setPath([searchTarget.flowchartId]);
+    setSelection(searchTarget.nodeId ? { kind: 'node', id: searchTarget.nodeId } : null);
+    setConceptId(null);
+  }, [searchTarget]);
+
+  useEffect(() => {
+    let active = true;
+    let revision = 0;
+    const unsubscribe = subscribeWorkspaceChanges((change) => {
+      const run = ++revision;
+      void (async () => {
+        const current = live.current;
+        const cached = current.currentId !== null ? viewStates.get(current.currentId) : undefined;
+        const list = change.changes.flowcharts ? await api.flowcharts() : current.flowcharts;
+        if (!active || run !== revision) return;
+        if (change.changes.flowcharts) setFlowcharts(list);
+        const context = change.changes.diagram_ids.length ? change.context : undefined;
+        let target = context?.flowchartId ?? current.currentId;
+        if (target !== null && !list.some((item) => item.id === target)) target = pickInitialFlowchart(list, null)?.id ?? null;
+        if (target === null) { setDetail(null); setPath([]); setSelection(null); return; }
+        const diagramChanged = change.changes.diagram_ids.includes(target);
+        if (diagramChanged || target !== current.currentId) {
+          const next = await api.flowchart(target);
+          if (!active || run !== revision || live.current.currentId !== current.currentId) return;
+          const selected = context ? context.selection : live.current.selection;
+          setSelection(selected && (selected.kind === 'node' ? next.nodes.some((node) => node.id === selected.id) : next.edges.some((edge) => edge.id === selected.id)) ? selected : null);
+          const view = context?.flowchartId === target ? context.view : !change.replay && target === current.currentId ? cached : undefined;
+          if (view) viewStates.save(target, view);
+          else viewStates.clear(target);
+          setDetail(next);
+          setRestoreRequest({ id: Date.now(), view });
+        } else if (change.changes.flowcharts) {
+          const chart = list.find((item) => item.id === target);
+          if (chart) setDetail((value) => value ? { ...value, flowchart: chart } : value);
+        }
+        if (target !== current.currentId) setPath([target]);
+        setError(null);
+      })().catch((err) => { if (active && run === revision) setError(err instanceof Error ? err.message : 'Could not refresh the workspace'); });
+    });
+    return () => { active = false; unsubscribe(); };
+  }, [viewStates]);
 
   const loadFlowcharts = useCallback(async () => {
     try {
@@ -156,16 +221,12 @@ export function FlowchartPage({ entries, viewStates: externalViewStates, onOpenK
   async function openDetail(node: FlowNode) {
     try {
       if (node.child_flowchart_id !== null) {
+        if (node.child_flowchart_deleted) { setError('This detail flowchart is in Trash. Restore it to open it.'); return; }
         enterChild(node.child_flowchart_id);
         return;
       }
-      const child = await api.createFlowchart({
-        name: node.label,
-        description: node.description,
-        folder_id: detail?.flowchart.folder_id ?? null,
-      });
-      const linked = await api.updateFlowNode(node.id, { child_flowchart_id: child.id });
-      patchLocalNode(linked);
+      const child = await api.createDetailedFlowchart(node.id);
+      patchLocalNode({ ...node, child_flowchart_id: child.id, child_flowchart_name: child.name, child_flowchart_deleted: false });
       setFlowcharts((current) => [...current, { ...child, used_by_count: 1 }]);
       enterChild(child.id);
     } catch (err) {
@@ -295,6 +356,61 @@ export function FlowchartPage({ entries, viewStates: externalViewStates, onOpenK
     setEditingNodeId(null);
   }
 
+  /**
+   * Persists a sidebar drag-and-drop. The sidebar shows the result at once; the backend's answer then replaces the
+   * guess, or — if the request fails — the affected rows go back to exactly where they were. Only organization
+   * changes (folder / parent / order), so the open flowchart, its selection and the canvas are left alone.
+   */
+  async function moveSidebarItem(move: SidebarMove, propagateError = false) {
+    if (moveInFlight.current) { if (propagateError) throw new Error('Another move is still saving.'); return; }
+    moveInFlight.current = true;
+    setMoving(true);
+    try {
+      if (move.kind === 'flowchart') {
+        const optimistic = applyFlowchartMove(flowcharts, move);
+        const before = new Map(flowcharts.filter((item, index) => optimistic[index] !== item).map((item) => [item.id, item]));
+        setFlowcharts(optimistic);
+        try {
+          const saved = new Map((await api.moveFlowchart(move.id, { folder_id: move.folderId, position: move.position })).map((item) => [item.id, item]));
+          setFlowcharts((current) => current.map((item) => saved.get(item.id) ?? item));
+          const moved = saved.get(move.id);
+          if (moved) {
+            setDetail((current) =>
+              current && current.flowchart.id === moved.id
+                ? { ...current, flowchart: { ...current.flowchart, folder_id: moved.folder_id, sort_order: moved.sort_order } }
+                : current,
+            );
+          }
+          setError(null);
+        } catch (err) {
+          setFlowcharts((current) =>
+            current.map((item) => {
+              const original = before.get(item.id);
+              return original ? { ...item, folder_id: original.folder_id, sort_order: original.sort_order } : item;
+            }),
+          );
+          setError(err instanceof Error ? err.message : 'Could not move the flowchart');
+          if (propagateError) throw err;
+        }
+      } else {
+        const optimistic = applyFolderMove(entries, move);
+        const before = entries.filter((entry, index) => optimistic[index] !== entry);
+        onEntriesChanged?.(optimistic.filter((entry, index) => entries[index] !== entry));
+        try {
+          onEntriesChanged?.(await api.moveKnowledgeEntry(move.id, { parent_id: move.parentId, position: move.position }));
+          setError(null);
+        } catch (err) {
+          onEntriesChanged?.(before);
+          setError(err instanceof Error ? err.message : 'Could not move the folder');
+          if (propagateError) throw err;
+        }
+      }
+    } finally {
+      moveInFlight.current = false;
+      setMoving(false);
+    }
+  }
+
   return (
     <div className="proto-app flow-app" data-testid="flowchart-page">
       <header className="proto-topbar flow-topbar">
@@ -315,6 +431,7 @@ export function FlowchartPage({ entries, viewStates: externalViewStates, onOpenK
           ))}
         </nav>
         <div className="flow-toolbar">
+          {workspaceTools}
           {(loading || error) && <span className={`flow-status${error ? ' flow-status-error' : ''}`}>{error ?? 'Loading…'}</span>}
           {path.length > 1 && (
             <button type="button" className="flow-tool-btn" onClick={goBack} aria-label="Back to parent flowchart" title="Back to parent flowchart">
@@ -348,6 +465,14 @@ export function FlowchartPage({ entries, viewStates: externalViewStates, onOpenK
           onEntryCreated={(entry) => onEntryCreated?.(entry)}
           onFlowchartCreated={(flowchart) => void handleFlowchartCreated(flowchart)}
           onAddStep={(flowchartId) => void addStep(flowchartId)}
+          onMoveItem={(move) => void moveSidebarItem(move)}
+          moveDisabled={moving}
+          allowCreationRoot
+          revealFolderId={searchTarget?.folderId}
+          revealRequestId={searchTarget?.requestId}
+          onRenameItem={async (item, name) => { if (item.kind === 'folder') await api.renameFolder(item.id, name); else await api.renameFlowchart(item.id, name); }}
+          onTrashItem={async (item) => { if (item.kind === 'folder') await api.trashFolder(item.id); else await api.deleteFlowchart(item.id); }}
+          onMoveTo={async (item, folderId) => moveSidebarItem(item.kind === 'folder' ? { kind: 'folder', id: item.id, parentId: folderId, position: null } : { kind: 'flowchart', id: item.id, folderId, position: null }, true)}
         />
 
         <main className="flow-stage">
@@ -359,6 +484,8 @@ export function FlowchartPage({ entries, viewStates: externalViewStates, onOpenK
               selectedNodeId={selection?.kind === 'node' ? selection.id : null}
               selectedEdgeId={selection?.kind === 'edge' ? selection.id : null}
               editingNodeId={editingNodeId}
+              restoreRequest={restoreRequest}
+              focusRequest={searchTarget?.nodeId && searchTarget.flowchartId === detail.flowchart.id ? { nodeId: searchTarget.nodeId, requestId: searchTarget.requestId } : undefined}
               onSelectNode={(id) => {
                 setConceptId(null);
                 setSelection({ kind: 'node', id });
@@ -373,7 +500,7 @@ export function FlowchartPage({ entries, viewStates: externalViewStates, onOpenK
               }}
               onOpenDetail={(id) => {
                 const node = nodesById.get(id);
-                if (node && node.child_flowchart_id !== null) enterChild(node.child_flowchart_id);
+                if (node && node.child_flowchart_id !== null) void openDetail(node);
               }}
               onNodeMoved={saveNodePosition}
               onConnect={(source, target) => void connect(source, target)}
@@ -428,7 +555,6 @@ export function FlowchartPage({ entries, viewStates: externalViewStates, onOpenK
               concept={conceptCard}
               concepts={concepts}
               relationships={relationships}
-              onOpenExplorer={(concept) => onOpenConceptExplorer(concept.id, concept.name)}
               onClose={() => setConceptId(null)}
             />
           )}

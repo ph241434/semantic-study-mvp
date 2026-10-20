@@ -7,6 +7,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -81,7 +82,12 @@ class Relationship(Base):
     review_attempts = orm_relationship("ReviewAttempt", back_populates="relationship")
 
 
-class KnowledgeEntry(Base):
+class Trashable:
+    deleted_at = Column(DateTime(timezone=True), nullable=True, index=True)
+    trash_batch_id = Column(Integer, ForeignKey("workspace_trash.id"), nullable=True, index=True)
+
+
+class KnowledgeEntry(Trashable, Base):
     __tablename__ = "knowledge_entries"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -206,7 +212,7 @@ class GraphViewEdge(Base):
     )
 
 
-class Flowchart(Base):
+class Flowchart(Trashable, Base):
     """One directed process graph. Any node may open another Flowchart via FlowNode.child_flowchart_id."""
 
     __tablename__ = "flowcharts"
@@ -216,6 +222,8 @@ class Flowchart(Base):
     description = Column(Text, nullable=False, default="")
     # Optional home in the knowledge filesystem (must be a "folder" entry). Nullable so a flowchart can stand alone.
     folder_id = Column(Integer, ForeignKey("knowledge_entries.id"), nullable=True, index=True)
+    # Position among the flowcharts that share this folder_id (NULL = the unfiled/top-level group).
+    sort_order = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
@@ -235,7 +243,7 @@ class Flowchart(Base):
     )
 
 
-class FlowNode(Base):
+class FlowNode(Trashable, Base):
     """One occurrence of a step inside one Flowchart.
 
     concept_id points at a global, reusable Concept that the node never owns or deletes. The same Concept may
@@ -275,7 +283,7 @@ class FlowNode(Base):
     )
 
 
-class FlowEdge(Base):
+class FlowEdge(Trashable, Base):
     """Directed process/control-flow edge, local to ONE Flowchart. Not a semantic Relationship."""
 
     __tablename__ = "flow_edges"
@@ -294,3 +302,26 @@ class FlowEdge(Base):
     flowchart = orm_relationship("Flowchart", back_populates="edges")
     source_node = orm_relationship("FlowNode", back_populates="outgoing_edges", foreign_keys=[source_node_id])
     target_node = orm_relationship("FlowNode", back_populates="incoming_edges", foreign_keys=[target_node_id])
+
+
+class WorkspaceTrash(Base):
+    __tablename__ = "workspace_trash"
+
+    id = Column(Integer, primary_key=True)
+    kind = Column(String(30), nullable=False)
+    item_id = Column(Integer, nullable=False)
+    name = Column(String(140), nullable=False)
+    deleted_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class WorkspaceAction(Base):
+    __tablename__ = "workspace_actions"
+
+    id = Column(Integer, primary_key=True)
+    session_id = Column(String(80), nullable=False, index=True)
+    label = Column(String(160), nullable=False)
+    before_rows = Column(JSON, nullable=False)
+    after_rows = Column(JSON, nullable=False)
+    expected_rows = Column(JSON, nullable=False)
+    state = Column(String(20), nullable=False, default="applied")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)

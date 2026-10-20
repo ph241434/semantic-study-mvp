@@ -9,6 +9,7 @@ import {
   type OnMoveEnd,
 } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { Maximize, Minus, Plus } from 'lucide-react';
 
 import type { FlowchartDetail } from '../types';
 import { FlowEdgeView } from './FlowEdgeView';
@@ -28,7 +29,8 @@ import {
 import type { Point } from './elkLayout';
 import { layoutFlowchart, type ValidatedFlowLayout } from './flowLayout';
 import { GRID_SIZE, lodForZoom } from './flowStyles';
-import type { FlowchartViewStateStore, Viewport } from './viewStateStore';
+import type { FlowchartViewState, FlowchartViewStateStore, Viewport } from './viewStateStore';
+import { rememberGestureStart } from '../workspace/history';
 
 const nodeTypes = { flow: FlowchartNode };
 const edgeTypes = { flow: FlowEdgeView };
@@ -51,6 +53,8 @@ type Props = {
   onConnect: (sourceNodeId: number, targetNodeId: number) => void;
   onRenameNode: (nodeId: number, label: string) => void;
   onCancelEditNode: () => void;
+  focusRequest?: { nodeId: number; requestId: number };
+  restoreRequest?: { id: number; view?: FlowchartViewState };
 };
 
 /**
@@ -88,6 +92,33 @@ function ViewportEffects({ containerRef }: { containerRef: RefObject<HTMLElement
   return null;
 }
 
+function ZoomControls({ containerRef }: { containerRef: RefObject<HTMLDivElement | null> }) {
+  const rf = useReactFlow();
+  const store = useStoreApi();
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const update = () => { if (input.current && document.activeElement !== input.current) input.current.value = String(Math.round(store.getState().transform[2] * 100)); };
+    update();
+    return store.subscribe((state, previous) => { if (state.transform[2] !== previous.transform[2]) update(); });
+  }, [store]);
+  function zoom(value: number) {
+    const previous = rf.getViewport();
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const next = Math.max(0.1, Math.min(2.2, value));
+    const ratio = next / previous.zoom;
+    void rf.setViewport({ x: rect.width / 2 - (rect.width / 2 - previous.x) * ratio, y: rect.height / 2 - (rect.height / 2 - previous.y) * ratio, zoom: next });
+    if (input.current) input.current.value = String(Math.round(next * 100));
+  }
+  return <div className="flow-zoom" role="group" aria-label="Diagram zoom">
+    <button type="button" title="Zoom out" aria-label="Zoom out" onClick={() => zoom(rf.getViewport().zoom / 1.2)}><Minus size={16} /></button>
+    <label className="flow-zoom-value"><input ref={input} type="number" min={10} max={220} step={10} defaultValue="100" aria-label="Zoom percentage" onBlur={(event) => zoom((Number(event.currentTarget.value) || 100) / 100)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.currentTarget.value = String(Math.round(rf.getViewport().zoom * 100)); event.currentTarget.blur(); } }} /><span>%</span></label>
+    <button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => zoom(rf.getViewport().zoom * 1.2)}><Plus size={16} /></button>
+    <button type="button" title="Fit diagram" aria-label="Fit diagram" onClick={() => void rf.fitView({ ...FIT_OPTIONS, minZoom: 0.1, maxZoom: 2.2 })}><Maximize size={16} /></button>
+    <button type="button" title="100%" aria-label="100%" onClick={() => zoom(1)}>100%</button>
+  </div>;
+}
+
 export function FlowchartCanvas(props: Props) {
   // One canvas instance per flowchart: switching flowcharts replaces the whole graph (nothing can accumulate).
   return (
@@ -112,6 +143,8 @@ function FlowchartCanvasInner({
   onConnect,
   onRenameNode,
   onCancelEditNode,
+  focusRequest,
+  restoreRequest,
 }: Props) {
   const flowchartId = detail.flowchart.id;
   const rf = useReactFlow();
@@ -160,9 +193,49 @@ function FlowchartCanvasInner({
   }, [flowchartId, viewStates]);
   const saveStateRef = useRef(saveState);
   saveStateRef.current = saveState;
+  const keyboardMove = useRef<{ id: string; position: Point } | null>(null);
+  const finishKeyboardMove = () => {
+    const moved = keyboardMove.current;
+    keyboardMove.current = null;
+    if (!moved) return;
+    saveStateRef.current();
+    const id = parseNodeElementId(moved.id);
+    if (id !== null) callbacks.current.onNodeMoved(id, moved.position);
+  };
 
   // Save the view when leaving this flowchart (the component is replaced on switch).
   useEffect(() => () => saveStateRef.current(), []);
+  useEffect(() => { if (ready) saveStateRef.current(); }, [ready, nodes, layout, routed]);
+
+  useEffect(() => {
+    if (!restoreRequest) return;
+    const saved = restoreRequest.view;
+    if (saved && saved.signature === signature) {
+      appliedSignature.current = signature;
+      appliedRevision.current = layoutRevision;
+      manualIds.current = new Set(saved.manualIds);
+      viewportRef.current = saved.viewport;
+      const restored = buildFlowNodes(detailRef.current, saved.positions);
+      nodesRef.current = restored; layoutRef.current = saved.layout; routedRef.current = saved.routed;
+      setNodes(restored); setLayout(saved.layout); setRouted(saved.routed); setReady(true);
+      void rf.setViewport(saved.viewport);
+      viewStates.save(flowchartId, saved);
+    } else {
+      appliedSignature.current = null;
+      manualIds.current = new Set(Object.keys(manualPositions(detailRef.current)));
+      nodesRef.current = [];
+    }
+  // The request is a snapshot for this replay, not a live input to subsequent graph edits.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoreRequest]);
+
+  useEffect(() => {
+    if (!ready || !focusRequest) return;
+    const node = nodesRef.current.find((item) => parseNodeElementId(item.id) === focusRequest.nodeId);
+    if (!node) return;
+    void rf.setCenter(node.position.x + (node.width ?? 160) / 2, node.position.y + (node.height ?? 64) / 2, { zoom: rf.getViewport().zoom });
+    containerRef.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${node.id}"]`)?.focus();
+  }, [focusRequest?.nodeId, focusRequest?.requestId, ready, rf]);
 
   // Layout runs ONLY here: on first display, when the graph's structure changes, or on Reorganize.
   useEffect(() => {
@@ -198,7 +271,7 @@ function FlowchartCanvasInner({
     return () => {
       cancelled = true;
     };
-  }, [signature, layoutRevision, rf]);
+  }, [signature, layoutRevision, rf, restoreRequest]);
 
   // Non-structural edits (child link, concept name) refresh node data in place: no layout, no new elements.
   useEffect(() => {
@@ -277,6 +350,32 @@ function FlowchartCanvasInner({
       data-edge-count={edges.length}
       data-layout-valid={layout ? String(layout.validation.valid) : 'restored'}
       data-layout-aspect={layout ? layout.aspectRatio.toFixed(2) : ''}
+      onKeyDownCapture={(event) => {
+        if ((event.target as HTMLElement).closest('input,textarea,select,button,[contenteditable="true"]') || event.ctrlKey || event.metaKey || event.altKey) return;
+        const element = (event.target as HTMLElement).closest<HTMLElement>('.react-flow__node, .react-flow__edge');
+        if (!element?.dataset.id) return;
+        const nodeId = parseNodeElementId(element.dataset.id);
+        const edgeId = parseEdgeElementId(element.dataset.id);
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault(); event.stopPropagation();
+          if (element.classList.contains('react-flow__node') && nodeId !== null) callbacks.current.onSelectNode(nodeId);
+          else if (edgeId !== null) callbacks.current.onSelectEdge(edgeId);
+        } else if (element.classList.contains('react-flow__node') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+          event.preventDefault(); event.stopPropagation();
+          const node = nodesRef.current.find((item) => item.id === element.dataset.id);
+          if (!node) return;
+          if (!keyboardMove.current) { saveStateRef.current(); rememberGestureStart(); }
+          const delta = event.shiftKey ? 40 : 10;
+          const position = { x: node.position.x + (event.key === 'ArrowLeft' ? -delta : event.key === 'ArrowRight' ? delta : 0), y: node.position.y + (event.key === 'ArrowUp' ? -delta : event.key === 'ArrowDown' ? delta : 0) };
+          keyboardMove.current = { id: node.id, position };
+          manualIds.current.add(node.id);
+          nodesRef.current = nodesRef.current.map((item) => item.id === node.id ? { ...item, position } : item);
+          setNodes(nodesRef.current); setRouted(false); routedRef.current = false;
+          if (nodeId !== null) callbacks.current.onSelectNode(nodeId);
+        }
+      }}
+      onKeyUpCapture={(event) => { if (event.key.startsWith('Arrow')) finishKeyboardMove(); }}
+      onBlurCapture={(event) => { if (!(event.currentTarget.contains(event.relatedTarget as globalThis.Node | null))) finishKeyboardMove(); }}
     >
       <ReactFlow<FlowRfNode>
         nodes={renderNodes}
@@ -297,14 +396,14 @@ function FlowchartCanvasInner({
           if (id !== null) callbacks.current.onSelectEdge(id);
         }}
         onPaneClick={() => callbacks.current.onClearSelection()}
-        onNodeDragStart={() => setRouted(false)}
+        onNodeDragStart={() => { saveStateRef.current(); rememberGestureStart(); setRouted(false); }}
         onNodeDragStop={(_event, node) => {
           manualIds.current.add(node.id);
           const id = parseNodeElementId(node.id);
-          if (id !== null) callbacks.current.onNodeMoved(id, { ...node.position });
           nodesRef.current = nodesRef.current.map((item) => (item.id === node.id ? { ...item, position: { ...node.position } } : item));
           routedRef.current = false;
           saveStateRef.current();
+          if (id !== null) callbacks.current.onNodeMoved(id, { ...node.position });
         }}
         onConnect={onConnectNodes}
         onMoveEnd={onMoveEnd}
@@ -321,12 +420,13 @@ function FlowchartCanvasInner({
         selectNodesOnDrag={false}
         zoomOnDoubleClick={false}
         panOnScroll={false}
-        nodesFocusable={false}
-        edgesFocusable={false}
+        nodesFocusable
+        edgesFocusable
         proOptions={{ hideAttribution: true }}
       >
         <ViewportEffects containerRef={containerRef} />
       </ReactFlow>
+      <ZoomControls containerRef={containerRef} />
     </div>
   );
 }

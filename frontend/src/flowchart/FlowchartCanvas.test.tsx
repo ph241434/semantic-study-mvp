@@ -48,6 +48,9 @@ vi.mock('@xyflow/react', async () => {
           {props.nodes.map((node: any) => (
             <div
               key={node.id}
+              className="react-flow__node"
+              data-id={node.id}
+              tabIndex={0}
               data-testid={`node-${node.id}`}
               data-selected={String(Boolean(node.selected))}
               data-x={node.position.x}
@@ -69,7 +72,7 @@ vi.mock('@xyflow/react', async () => {
             </div>
           ))}
           {props.edges.map((edge: any) => (
-            <div key={edge.id} data-testid={`edge-${edge.id}`} data-routed={String(Boolean(edge.data.points))} data-back={String(edge.data.backEdge)} />
+            <div key={edge.id} className="react-flow__edge" data-id={edge.id} tabIndex={0} data-testid={`edge-${edge.id}`} data-routed={String(Boolean(edge.data.points))} data-back={String(edge.data.backEdge)} />
           ))}
           <StoreProbe />
           {props.children}
@@ -102,7 +105,7 @@ function node(id: number, flowchartId: number, label: string, extra: Partial<Flo
 
 function chart(id: number, nodes: FlowNode[], edges: Array<[number, number, number]>): FlowchartDetail {
   return {
-    flowchart: { id, name: `Chart ${id}`, description: '', folder_id: null, node_count: nodes.length, edge_count: edges.length, used_by_count: 0, created_at: '', updated_at: '' },
+    flowchart: { id, name: `Chart ${id}`, description: '', folder_id: null, sort_order: 0, node_count: nodes.length, edge_count: edges.length, used_by_count: 0, created_at: '', updated_at: '' },
     nodes,
     edges: edges.map(([edgeId, source, target]) => ({
       id: edgeId,
@@ -152,6 +155,70 @@ describe('FlowchartCanvas', () => {
     rf.props = null;
   });
   afterEach(cleanup);
+
+  it('changes zoom around the visible center within 10–220% without laying out or moving nodes', async () => {
+    render(<FlowchartCanvas detail={parent} {...baseProps()} />); await ready();
+    canvas().getBoundingClientRect = () => ({ width: 800, height: 600 } as DOMRect);
+    const setViewport = vi.fn(async (viewport) => rf.store.setState({ transform: [viewport.x, viewport.y, viewport.zoom] }));
+    act(() => rf.store.setState({ panZoom: { setViewport }, transform: [100, 50, 0.5] }));
+    const before = rf.props.nodes.map((node: any) => ({ ...node.position }));
+    fireEvent.click(screen.getByRole('button', { name: '100%' }));
+    expect(setViewport).toHaveBeenLastCalledWith({ x: -200, y: -200, zoom: 1 }, undefined);
+    const input = screen.getByRole('spinbutton', { name: 'Zoom percentage' });
+    fireEvent.change(input, { target: { value: '999' } }); fireEvent.blur(input);
+    expect(rf.store.getState().transform[2]).toBe(2.2);
+    fireEvent.change(input, { target: { value: '1' } }); fireEvent.blur(input);
+    expect(rf.store.getState().transform[2]).toBe(0.1);
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(rf.store.getState().transform[2]).toBeCloseTo(0.12);
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+    expect(rf.store.getState().transform[2]).toBeCloseTo(0.1);
+    expect(rf.props.nodes.map((node: any) => node.position)).toEqual(before);
+    expect(spies.layout).toBe(1); expect(spies.validate).toBe(1);
+  });
+
+  it('selects nodes and edges by keyboard and saves repeated arrow movements once per key sequence', async () => {
+    const props = { ...baseProps(), onSelectNode: vi.fn(), onSelectEdge: vi.fn(), onNodeMoved: vi.fn() };
+    render(<FlowchartCanvas detail={parent} {...props} />); await ready();
+    expect(rf.props.nodesFocusable).toBe(true); expect(rf.props.edgesFocusable).toBe(true);
+    const element = screen.getByTestId('node-n2'); element.focus();
+    fireEvent.keyDown(element, { key: 'Enter' }); expect(props.onSelectNode).toHaveBeenCalledWith(2);
+    const x = Number(element.getAttribute('data-x'));
+    for (let i = 0; i < 5; i++) fireEvent.keyDown(element, { key: 'ArrowRight', repeat: i > 0 });
+    expect(props.onNodeMoved).not.toHaveBeenCalled();
+    fireEvent.keyUp(element, { key: 'ArrowRight' });
+    expect(props.onNodeMoved).toHaveBeenCalledOnce();
+    expect(props.onNodeMoved).toHaveBeenCalledWith(2, expect.objectContaining({ x: x + 50 }));
+    fireEvent.keyDown(screen.getByTestId('edge-e1'), { key: 'Enter' });
+    expect(props.onSelectEdge).toHaveBeenCalledWith(1);
+    expect(spies.layout).toBe(1);
+  });
+
+  it('restores exact cached positions during history replay without rerunning layout', async () => {
+    const props = baseProps();
+    const view = render(<FlowchartCanvas detail={parent} {...props} />); await ready();
+    const saved = props.viewStates.get(1)!;
+    const original = saved.positions.n2;
+    act(() => rf.props.onNodeDragStart());
+    act(() => rf.props.onNodesChange([{ type: 'position', id: 'n2', position: { x: 888, y: 333 } }]));
+    act(() => rf.props.onNodeDragStop(null, { id: 'n2', position: { x: 888, y: 333 } }));
+    view.rerender(<FlowchartCanvas detail={parent} {...props} restoreRequest={{ id: 1, view: saved }} />);
+    expect(screen.getByTestId('node-n2')).toHaveAttribute('data-x', String(original.x));
+    expect(screen.getByTestId('node-n2')).toHaveAttribute('data-y', String(original.y));
+    expect(spies.layout).toBe(1);
+  });
+
+  it('centers a search result once and does not recenter for later selection renders', async () => {
+    const props = baseProps();
+    const view = render(<FlowchartCanvas detail={parent} {...props} />); await ready();
+    const center = vi.fn().mockResolvedValue(true);
+    act(() => rf.store.setState({ setCenter: center }));
+    view.rerender(<FlowchartCanvas detail={parent} {...props} focusRequest={{ nodeId: 2, requestId: 1 }} />);
+    expect(center).toHaveBeenCalledOnce();
+    view.rerender(<FlowchartCanvas detail={{ ...parent }} {...props} selectedNodeId={3} focusRequest={{ nodeId: 2, requestId: 1 }} />);
+    expect(center).toHaveBeenCalledOnce();
+    expect(spies.layout).toBe(1);
+  });
 
   it('lays out once, validates the result, and flows top to bottom', async () => {
     render(<FlowchartCanvas detail={parent} {...baseProps()} />);

@@ -1,5 +1,5 @@
 import { FileText, Folder } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 
 import type { FilesystemBreadcrumbSegment, KnowledgeEntry } from '../types';
 
@@ -9,9 +9,10 @@ type Props = {
   onNavigateFolder: (folderId: number | null) => void;
   onOpenConcept: (conceptId: number, name: string, fromFolderId: number | null) => void;
   onOpenFlowcharts?: () => void;
+  workspaceTools?: ReactNode;
 };
 
-export function KnowledgePage({ folderId, entries, onNavigateFolder, onOpenConcept, onOpenFlowcharts }: Props) {
+export function KnowledgePage({ folderId, entries, onNavigateFolder, onOpenConcept, onOpenFlowcharts, workspaceTools }: Props) {
   const entriesById = useMemo(() => new Map(entries.map((entry) => [entry.id, entry])), [entries]);
 
   const children = useMemo(
@@ -28,6 +29,7 @@ export function KnowledgePage({ folderId, entries, onNavigateFolder, onOpenConce
   return (
     <div className="proto-app">
       <header className="proto-topbar">
+        {workspaceTools}
         <nav className="proto-breadcrumb" aria-label="Breadcrumb" data-testid="knowledge-breadcrumb">
           {breadcrumb.map((segment, index) => (
             <span key={`${segment.id ?? 'root'}-${index}`} className="proto-breadcrumb-segment">

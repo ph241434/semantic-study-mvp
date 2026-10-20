@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { GraphResponse } from './types';
+import type { GraphResponse, WorkspaceSearchResult } from './types';
 
 vi.mock('./components/GraphCanvas', () => ({
   GraphCanvas: () => <div data-testid="mock-graph-canvas" />,
@@ -13,8 +13,8 @@ vi.mock('./components/PersonalGraphPane', () => ({
 }));
 
 vi.mock('./flowchart/FlowchartCanvas', () => ({
-  FlowchartCanvas: ({ detail }: { detail: { flowchart: { id: number; name: string } } }) => (
-    <div data-testid="mock-flowchart-canvas" data-flowchart-id={detail.flowchart.id} />
+  FlowchartCanvas: ({ detail, selectedNodeId }: { detail: { flowchart: { id: number; name: string } }; selectedNodeId?: number }) => (
+    <div data-testid="mock-flowchart-canvas" data-flowchart-id={detail.flowchart.id} data-selected-node={selectedNodeId ?? ''} />
   ),
 }));
 
@@ -26,6 +26,7 @@ vi.mock('./api/client', () => ({
     flowchart: vi.fn(),
     concepts: vi.fn(),
     relationships: vi.fn(),
+    workspaceSearch: vi.fn(),
   },
 }));
 
@@ -72,6 +73,7 @@ const flowchartSummary = {
   name: 'Gmail Encryption System',
   description: '',
   folder_id: 3,
+  sort_order: 0,
   node_count: 1,
   edge_count: 0,
   used_by_count: 0,
@@ -162,5 +164,27 @@ describe('App top-level navigation', () => {
 
     window.dispatchEvent(new PopStateEvent('popstate', { state: { mode: 'flowchart' } }));
     expect(await screen.findByTestId('mock-flowchart-canvas')).toBeInTheDocument();
+  });
+
+  it.each(['folder', 'flowchart', 'node', 'concept'] as const)('routes global %s search results from the knowledge browser', async (kind) => {
+    const targetChart = { ...flowchartSummary, id: 6, name: 'Target diagram' };
+    const result: WorkspaceSearchResult = { kind, id: kind === 'folder' ? 3 : kind === 'concept' ? 101 : kind === 'node' ? 12 : 6, title: 'Target result', path: [{ id: 2, name: 'Cybersecurity' }, { id: 3, name: 'Cryptography' }], flowchart_id: 6, node_id: 12, concept_id: 101 };
+    vi.mocked(api.workspaceSearch).mockResolvedValue([result]);
+    vi.mocked(api.flowcharts).mockResolvedValue([flowchartSummary, targetChart]);
+    vi.mocked(api.flowchart).mockImplementation(async (id) => ({ flowchart: id === 6 ? targetChart : flowchartSummary, nodes: [], edges: [] }));
+    render(<App />); await openKnowledgeBrowser();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Target' } });
+    fireEvent.click(await screen.findByRole('option', { name: /Target result/ }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    if (kind === 'concept') {
+      expect(await screen.findByTestId('graph-breadcrumb')).toHaveTextContent('Target result');
+      expect(api.graph).toHaveBeenCalledWith(101, 1);
+    } else if (kind === 'folder') {
+      expect(await screen.findByRole('treeitem', { name: 'Cryptography' })).toHaveAttribute('aria-expanded', 'true');
+    } else {
+      await waitFor(() => expect(screen.getByTestId('mock-flowchart-canvas')).toHaveAttribute('data-flowchart-id', '6'));
+      expect(screen.getByTestId('mock-flowchart-canvas')).toHaveAttribute('data-selected-node', kind === 'node' ? '12' : '');
+    }
   });
 });

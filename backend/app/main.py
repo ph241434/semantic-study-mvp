@@ -16,6 +16,7 @@ from .routers import (
     relationships,
     search,
     study,
+    workspace,
 )
 from .seed import seed_database
 
@@ -50,7 +51,28 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Workspace-Action", "X-Workspace-Label", "X-Workspace-Changes"],
 )
+
+
+@app.middleware("http")
+async def workspace_metadata(request, call_next):
+    from urllib.parse import quote
+    import json
+    from .workspace_service import current_request
+
+    token = current_request.set(request)
+    try:
+        response = await call_next(request)
+        metadata = getattr(request.state, "workspace_action", None)
+        if metadata and response.status_code < 400:
+            action_id, label, changes = metadata
+            response.headers["X-Workspace-Action"] = str(action_id)
+            response.headers["X-Workspace-Label"] = quote(label)
+            response.headers["X-Workspace-Changes"] = json.dumps(changes)
+        return response
+    finally:
+        current_request.reset(token)
 
 app.include_router(concepts.router)
 app.include_router(relationships.router)
@@ -60,6 +82,7 @@ app.include_router(flowcharts.router)
 app.include_router(knowledge.router)
 app.include_router(questions.router)
 app.include_router(study.router)
+app.include_router(workspace.router)
 app.include_router(dashboard.router)
 app.include_router(search.router)
 

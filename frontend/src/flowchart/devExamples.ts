@@ -58,6 +58,7 @@ export function loadExampleDetails(): Record<string, FlowchartDetail> {
           name: chart.name,
           description: chart.description,
           folder_id: 1,
+          sort_order: 0,
           node_count: nodes.length,
           edge_count: edges.length,
           used_by_count: file.flowcharts.some((other) => other.nodes.some((node) => node.child === chart.key)) ? 1 : 0,

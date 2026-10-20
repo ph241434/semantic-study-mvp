@@ -74,9 +74,25 @@ def list_flowcharts(db: Session, folder_id: int | None = None) -> list[schemas.F
     return [_read(flowchart, counts) for flowchart in flowcharts]
 
 
+def _folder_flowcharts(db: Session, folder_id: int | None) -> list[models.Flowchart]:
+    """The flowcharts that sit directly in folder_id (None = outside every folder), in display order."""
+    query = db.query(models.Flowchart)
+    if folder_id is None:
+        query = query.filter(models.Flowchart.folder_id.is_(None))
+    else:
+        query = query.filter(models.Flowchart.folder_id == folder_id)
+    return query.order_by(models.Flowchart.sort_order.asc(), models.Flowchart.id.asc()).all()
+
+
+def _next_sort_order(db: Session, folder_id: int | None) -> int:
+    return max((flowchart.sort_order for flowchart in _folder_flowcharts(db, folder_id)), default=-1) + 1
+
+
 def create_flowchart(db: Session, flowchart_in: schemas.FlowchartCreate) -> models.Flowchart:
     _require_folder(db, flowchart_in.folder_id)
-    flowchart = models.Flowchart(**flowchart_in.model_dump())
+    flowchart = models.Flowchart(
+        **flowchart_in.model_dump(), sort_order=_next_sort_order(db, flowchart_in.folder_id)
+    )
     db.add(flowchart)
     db.commit()
     db.refresh(flowchart)
@@ -89,6 +105,8 @@ def update_flowchart(
     changes = flowchart_in.model_dump(exclude_unset=True)
     if "folder_id" in changes:
         _require_folder(db, changes["folder_id"])
+        if changes["folder_id"] != flowchart.folder_id:
+            flowchart.sort_order = _next_sort_order(db, changes["folder_id"])
     for key, value in changes.items():
         if key in {"name", "description"} and value is None:
             continue
@@ -99,23 +117,44 @@ def update_flowchart(
     return flowchart
 
 
-def delete_flowchart(db: Session, flowchart: models.Flowchart) -> None:
-    """Delete the flowchart with its own nodes and edges.
+def move_flowchart(
+    db: Session, flowchart: models.Flowchart, move_in: schemas.FlowchartMove
+) -> list[schemas.FlowchartRead]:
+    """Move a flowchart into a folder (or out of every folder) and/or reorder it among that folder's flowcharts.
 
-    Nodes elsewhere that opened this flowchart keep existing and simply lose their detailed view. Concepts, their
-    semantic relationships and all other flowcharts are untouched.
+    Only folder_id and sort_order change: nodes, edges and "detailed flowchart" links are untouched. The move and
+    the renumbering of the destination are one commit. Returns the destination's flowcharts in their new order.
     """
-    db.query(models.FlowNode).filter(models.FlowNode.child_flowchart_id == flowchart.id).update(
-        {"child_flowchart_id": None}, synchronize_session=False
-    )
-    db.expire_all()
-    db.delete(flowchart)
-    db.commit()
+    _require_folder(db, move_in.folder_id)
+    siblings = [item for item in _folder_flowcharts(db, move_in.folder_id) if item.id != flowchart.id]
+    position = len(siblings) if move_in.position is None else min(move_in.position, len(siblings))
+    siblings.insert(position, flowchart)
+
+    try:
+        flowchart.folder_id = move_in.folder_id
+        for index, item in enumerate(siblings):
+            item.sort_order = index
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    counts = _counts(db)
+    return [_read(item, counts) for item in siblings]
+
+
+def delete_flowchart(db: Session, flowchart: models.Flowchart) -> None:
+    """Trash the flowchart and its graph, retaining external detail links for restoration.
+
+    Concepts, semantic relationships, and other flowcharts remain intact.
+    """
+    from .workspace_service import trash
+
+    trash(db, "flowchart", flowchart.id)
 
 
 def clear_manual_positions(db: Session, flowchart: models.Flowchart) -> None:
     """Forget every hand-placed node position so the next display uses the automatic layout ("Reorganize")."""
-    db.query(models.FlowNode).filter(models.FlowNode.flowchart_id == flowchart.id).update(
+    db.query(models.FlowNode).filter(models.FlowNode.flowchart_id == flowchart.id, models.FlowNode.deleted_at.is_(None)).update(
         {"x": None, "y": None}, synchronize_session=False
     )
     db.commit()
@@ -167,6 +206,7 @@ def flow_node_read(node: models.FlowNode) -> schemas.FlowNodeRead:
         node_type=node.node_type,
         child_flowchart_id=node.child_flowchart_id,
         child_flowchart_name=node.child_flowchart.name if node.child_flowchart else None,
+        child_flowchart_deleted=node.child_flowchart_id is not None and node.child_flowchart is None,
         x=node.x,
         y=node.y,
     )
@@ -240,8 +280,9 @@ def update_flow_node(db: Session, node: models.FlowNode, node_in: schemas.FlowNo
 
 def delete_flow_node(db: Session, node: models.FlowNode) -> None:
     """Delete the node and its incident flow edges. The referenced Concept and child flowchart are left alone."""
-    db.delete(node)
-    db.commit()
+    from .workspace_service import trash
+
+    trash(db, "node", node.id)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -282,5 +323,6 @@ def update_flow_edge(db: Session, edge: models.FlowEdge, edge_in: schemas.FlowEd
 
 
 def delete_flow_edge(db: Session, edge: models.FlowEdge) -> None:
-    db.delete(edge)
-    db.commit()
+    from .workspace_service import trash
+
+    trash(db, "edge", edge.id)

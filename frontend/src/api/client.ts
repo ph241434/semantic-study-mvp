@@ -20,29 +20,48 @@ import type {
   ReconstructionResponse,
   Relationship,
   ReviewResponse,
+  TrashItem,
+  WorkspaceSearchResult,
 } from '../types';
+import { beginWorkspaceEdit, captureHistoryContext, emitWorkspaceChange, historyStore, recordHistory, workspaceSession, type WorkspaceChanges } from '../workspace/history';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
-    ...options,
-  });
+const creationActions = new Map<number, number>();
 
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({ detail: response.statusText }));
-    throw new Error(detail.detail ?? 'Request failed');
+async function request<T>(path: string, options: RequestInit = {}, notify = false): Promise<T> {
+  const editing = Boolean(options.method && options.method !== 'GET' && /^\/(knowledge|flowcharts|flow-nodes|flow-edges|workspace\/trash)(\/|$)/.test(path));
+  const finish = editing ? beginWorkspaceEdit() : undefined;
+  try {
+    const before = options.method && options.method !== 'GET' ? captureHistoryContext() : undefined;
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Workspace-Session': workspaceSession,
+        ...options.headers,
+      },
+    });
+
+    if (!response.ok) {
+      const detail = await response.json().catch(() => ({ detail: response.statusText }));
+      throw new Error(detail.detail ?? 'Request failed');
+    }
+
+    const actionId = Number(response.headers?.get('X-Workspace-Action'));
+    const changesHeader = response.headers?.get('X-Workspace-Changes');
+    const changes: WorkspaceChanges = changesHeader ? JSON.parse(changesHeader) : { entries: true, flowcharts: true, diagram_ids: [] };
+    if (actionId) {
+      recordHistory({ id: actionId, label: decodeURIComponent(response.headers.get('X-Workspace-Label') ?? 'Edit'), changes, before });
+    }
+
+    const result = response.status === 204 ? undefined : await response.json();
+    if (notify) emitWorkspaceChange({ changes, notice: result?.notice });
+
+    return result as T;
+  } finally {
+    finish?.();
   }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  return response.json() as Promise<T>;
 }
 
 export const api = {
@@ -87,15 +106,29 @@ export const api = {
   dashboard: () => request<Dashboard>('/dashboard'),
   search: (q: string) => request<Concept[]>(`/search?q=${encodeURIComponent(q)}`),
   knowledge: () => request<KnowledgeEntry[]>('/knowledge'),
+  renameFolder: (id: number, name: string) => request<KnowledgeEntry>(`/knowledge/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }, true),
+  trashFolder: (id: number) => request<void>(`/knowledge/${id}`, { method: 'DELETE' }, true),
   createKnowledgeEntry: (payload: { name: string; parent_id: number | null }) =>
     request<KnowledgeEntry>('/knowledge', { method: 'POST', body: JSON.stringify(payload) }),
+  /** Moves/reorders a folder. Resolves to the destination's entries in their new order. */
+  moveKnowledgeEntry: (id: number, payload: { parent_id: number | null; position: number | null }) =>
+    request<KnowledgeEntry[]>(`/knowledge/${id}/move`, { method: 'POST', body: JSON.stringify(payload) }),
   flowcharts: () => request<Flowchart[]>('/flowcharts'),
   flowchart: (id: number) => request<FlowchartDetail>(`/flowcharts/${id}`),
   createFlowchart: (payload: { name: string; description?: string; folder_id?: number | null }) =>
     request<Flowchart>('/flowcharts', { method: 'POST', body: JSON.stringify(payload) }),
   updateFlowchart: (id: number, payload: Partial<{ name: string; description: string; folder_id: number | null }>) =>
     request<Flowchart>(`/flowcharts/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
-  deleteFlowchart: (id: number) => request<void>(`/flowcharts/${id}`, { method: 'DELETE' }),
+  /** Moves/reorders a flowchart. Resolves to the destination folder's flowcharts in their new order. */
+  moveFlowchart: (id: number, payload: { folder_id: number | null; position: number | null }) =>
+    request<Flowchart[]>(`/flowcharts/${id}/move`, { method: 'POST', body: JSON.stringify(payload) }),
+  renameFlowchart: (id: number, name: string) => request<Flowchart>(`/flowcharts/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }, true),
+  deleteFlowchart: (id: number) => request<void>(`/flowcharts/${id}`, { method: 'DELETE' }, true),
+  createDetailedFlowchart: (nodeId: number) => request<Flowchart>(`/flow-nodes/${nodeId}/detail`, { method: 'POST' }),
+  workspaceSearch: (q: string, signal?: AbortSignal) => request<WorkspaceSearchResult[]>(`/workspace/search?q=${encodeURIComponent(q)}`, { signal }),
+  trash: () => request<TrashItem[]>('/workspace/trash'),
+  restoreTrash: (id: number) => request<{ notice: string | null }>(`/workspace/trash/${id}/restore`, { method: 'POST' }, true),
+  replayWorkspace: (id: number, redo: boolean) => request<{ changes: WorkspaceChanges }>(`/workspace/history/${id}/${redo ? 'redo' : 'undo'}`, { method: 'POST' }),
   reorganizeFlowchart: (id: number) => request<void>(`/flowcharts/${id}/reorganize`, { method: 'POST' }),
   createFlowNode: (
     flowchartId: number,
@@ -108,7 +141,11 @@ export const api = {
       x?: number | null;
       y?: number | null;
     },
-  ) => request<FlowNode>(`/flowcharts/${flowchartId}/nodes`, { method: 'POST', body: JSON.stringify(payload) }),
+  ) => request<FlowNode>(`/flowcharts/${flowchartId}/nodes`, { method: 'POST', body: JSON.stringify(payload) }).then((created) => {
+    const action = historyStore.getSnapshot().undo.at(-1);
+    if (action) creationActions.set(created.id, action.id);
+    return created;
+  }),
   updateFlowNode: (
     id: number,
     payload: Partial<{
@@ -120,7 +157,11 @@ export const api = {
       x: number | null;
       y: number | null;
     }>,
-  ) => request<FlowNode>(`/flow-nodes/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  ) => {
+    const group = Object.keys(payload).length === 1 && payload.label !== undefined ? creationActions.get(id) : undefined;
+    creationActions.delete(id);
+    return request<FlowNode>(`/flow-nodes/${id}`, { method: 'PATCH', body: JSON.stringify(payload), ...(group ? { headers: { 'X-Workspace-Group': String(group) } } : {}) });
+  },
   deleteFlowNode: (id: number) => request<void>(`/flow-nodes/${id}`, { method: 'DELETE' }),
   createFlowEdge: (
     flowchartId: number,

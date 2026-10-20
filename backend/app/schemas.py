@@ -226,6 +226,16 @@ class KnowledgeEntryCreate(BaseModel):
         return value.strip()
 
 
+class KnowledgeEntryMove(BaseModel):
+    """POST body for moving a folder. parent_id null moves it to the top level.
+
+    position is the index among the destination's folders (the moved folder not counted); null appends.
+    """
+
+    parent_id: int | None = None
+    position: int | None = Field(default=None, ge=0)
+
+
 class GraphResponse(BaseModel):
     center_id: int
     depth: int
@@ -331,6 +341,15 @@ FlowNodeType = Literal[
 FlowEdgeType = Literal["normal", "yes", "no", "success", "failure", "retry"]
 
 
+class KnowledgeEntryRename(BaseModel):
+    name: str = Field(min_length=1, max_length=140)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
+
+
 class FlowchartBase(BaseModel):
     name: str = Field(min_length=1, max_length=140)
     description: str = ""
@@ -358,11 +377,22 @@ class FlowchartUpdate(BaseModel):
         return value.strip() if value is not None else value
 
 
+class FlowchartMove(BaseModel):
+    """POST body for moving a flowchart. folder_id null moves it out of every folder.
+
+    position is the index among the destination's flowcharts (the moved flowchart not counted); null appends.
+    """
+
+    folder_id: int | None = None
+    position: int | None = Field(default=None, ge=0)
+
+
 class FlowchartRead(FlowchartBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     folder_id: int | None
+    sort_order: int = 0
     node_count: int = 0
     edge_count: int = 0
     # How many nodes open this flowchart as their detailed flowchart. 0 means it is a top-level flowchart.
@@ -415,6 +445,7 @@ class FlowNodeRead(BaseModel):
     node_type: FlowNodeType
     child_flowchart_id: int | None
     child_flowchart_name: str | None = None
+    child_flowchart_deleted: bool = False
     x: float | None
     y: float | None
 

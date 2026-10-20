@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,13 +14,14 @@ vi.mock('../api/client', () => ({
 }));
 
 import { buildFolderTree, FlowNavigator, type CreationRequest } from './FlowNavigator';
+import { api } from '../api/client';
 
-function folder(id: number, name: string, parentId: number | null): KnowledgeEntry {
-  return { id, parent_id: parentId, name, entry_type: 'folder', concept_id: null, sort_order: 0 };
+function folder(id: number, name: string, parentId: number | null, sortOrder = 0): KnowledgeEntry {
+  return { id, parent_id: parentId, name, entry_type: 'folder', concept_id: null, sort_order: sortOrder };
 }
 
-function flowchart(id: number, name: string, folderId: number | null): Flowchart {
-  return { id, name, description: '', folder_id: folderId, node_count: 0, edge_count: 0, used_by_count: 0, created_at: '', updated_at: '' };
+function flowchart(id: number, name: string, folderId: number | null, sortOrder = 0): Flowchart {
+  return { id, name, description: '', folder_id: folderId, sort_order: sortOrder, node_count: 0, edge_count: 0, used_by_count: 0, created_at: '', updated_at: '' };
 }
 
 const noop = () => {};
@@ -114,6 +115,376 @@ describe('FlowNavigator: context menus', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Algorithms' }));
     expect(screen.getByText('Sorting')).toBeInTheDocument();
+  });
+});
+
+describe('FlowNavigator: uncluttered rows', () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it.each([false, true])('does not show duplicate names or action buttons (clipped: %s)', (clipped) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(clipped ? 200 : 120);
+    renderNav({
+      entries: [folder(1, 'Folder name', null), { id: 2, parent_id: 1, name: 'Concept name', entry_type: 'concept', concept_id: 7, sort_order: 0 }],
+      flowcharts: [flowchart(3, 'Flowchart name', 1)],
+    });
+    for (const name of ['Folder name', 'Concept name', 'Flowchart name']) {
+      const item = screen.getByRole('treeitem', { name });
+      const entry = item.querySelector(':scope > .flow-nav-entry');
+      fireEvent.mouseEnter(entry!);
+      act(() => item.focus());
+      expect(item).toHaveFocus();
+      expect(entry).not.toHaveAttribute('data-fullname');
+      expect(entry).not.toHaveAttribute('data-truncated');
+      expect(within(item).getByRole('button', { name })).not.toHaveAttribute('title');
+    }
+    expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument();
+  });
+
+  it.each(['folder', 'flowchart'] as const)('keeps organization actions accessible by right click and keyboard for a %s', (kind) => {
+    renderNav({ entries: [folder(1, 'Folder', null)], flowcharts: [flowchart(2, 'Diagram', 1)], onRenameItem: vi.fn(), onMoveTo: vi.fn(), onTrashItem: vi.fn() });
+    const name = kind === 'folder' ? 'Folder' : 'Diagram';
+    fireEvent.contextMenu(screen.getByRole('button', { name }));
+    for (const action of ['Rename', 'Move to…', 'Move to Trash']) expect(screen.getByRole('menuitem', { name: action })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    const item = screen.getByRole('treeitem', { name });
+    act(() => item.focus());
+    fireEvent.keyDown(item, { key: 'F10', shiftKey: true });
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(item, { key: 'ContextMenu' });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to…' }));
+    expect(screen.getByRole('dialog', { name: 'Move to' })).toBeInTheDocument();
+  });
+
+  it.each(['folder', 'flowchart'] as const)('moves a %s straight to Trash without a confirmation dialog', async (kind) => {
+    const onTrashItem = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderNav({ entries: [folder(1, 'Folder', null)], flowcharts: [flowchart(2, 'Diagram', 1)], onTrashItem });
+    fireEvent.contextMenu(screen.getByRole('button', { name: kind === 'folder' ? 'Folder' : 'Diagram' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
+    await waitFor(() => expect(onTrashItem).toHaveBeenCalledOnce());
+    expect(onTrashItem).toHaveBeenCalledWith({ kind, id: kind === 'folder' ? 1 : 2, name: kind === 'folder' ? 'Folder' : 'Diagram' });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('reports failed Trash requests and allows retrying without losing the item', async () => {
+    const onTrashItem = vi.fn().mockRejectedValueOnce(new Error('Trash failed')).mockResolvedValue(undefined);
+    renderNav({ entries: [folder(1, 'Folder', null)], onTrashItem });
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Folder' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Trash failed');
+    expect(screen.getByRole('treeitem', { name: 'Folder' })).toBeInTheDocument();
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Folder' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
+    await waitFor(() => expect(onTrashItem).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('prevents duplicate Trash requests while the first request is pending', async () => {
+    let finish!: () => void;
+    const onTrashItem = vi.fn().mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+    renderNav({ entries: [folder(1, 'Folder', null)], onTrashItem });
+    for (let i = 0; i < 2; i++) {
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'Folder' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
+    }
+    expect(onTrashItem).toHaveBeenCalledOnce();
+    await act(async () => finish());
+  });
+});
+
+// --- drag and drop ---------------------------------------------------------------------------------------------------
+
+const transfer = () => ({ effectAllowed: 'none', dropEffect: 'none', setData: vi.fn(), getData: vi.fn() });
+
+describe('approved sidebar controls', () => {
+  afterEach(() => { cleanup(); localStorage.removeItem('semanticStudy.sidebarWidth'); vi.unstubAllGlobals(); });
+  it('resizes by keyboard, persists the width, and reserves 320px for the canvas', () => {
+    vi.stubGlobal('innerWidth', 1100);
+    const view = renderNav();
+    const separator = screen.getByRole('separator', { name: 'Resize sidebar' });
+    expect(screen.getByTestId('flow-navigator')).toHaveStyle({ width: '236px' });
+    fireEvent.keyDown(separator, { key: 'End' });
+    expect(separator).toHaveAttribute('aria-valuenow', '420');
+    expect(localStorage.getItem('semanticStudy.sidebarWidth')).toBe('420');
+    view.unmount(); renderNav();
+    expect(screen.getByTestId('flow-navigator')).toHaveStyle({ width: '420px' });
+    vi.stubGlobal('innerWidth', 600); fireEvent(window, new Event('resize'));
+    expect(screen.getByRole('separator')).toHaveAttribute('aria-valuemax', '280');
+    expect(screen.getByTestId('flow-navigator')).toHaveStyle({ width: '280px' });
+    fireEvent.keyDown(screen.getByRole('separator'), { key: 'Home' });
+    fireEvent.keyDown(screen.getByRole('separator'), { key: 'ArrowLeft' });
+    expect(screen.getByTestId('flow-navigator')).toHaveStyle({ width: '180px' });
+    vi.stubGlobal('innerWidth', 390); fireEvent(window, new Event('resize'));
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide navigator' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show navigator' }));
+    expect(screen.getByTestId('flow-navigator')).toHaveStyle({ width: '190px' });
+  });
+
+  it('supports pointer/touch resizing with the same limits', () => {
+    vi.stubGlobal('innerWidth', 1000); vi.stubGlobal('PointerEvent', MouseEvent);
+    renderNav();
+    fireEvent.pointerDown(screen.getByRole('separator'), { clientX: 236, pointerType: 'touch' });
+    fireEvent.pointerMove(window, { clientX: 450, pointerType: 'touch' });
+    fireEvent.pointerUp(window);
+    expect(screen.getByRole('separator')).toHaveAttribute('aria-valuenow', '420');
+  });
+
+  it('uses the current folder for the plus menu without including row actions', () => {
+    const onRequestCreation = vi.fn();
+    renderNav({ entries: [folder(1, 'Security', null)], currentFolderId: 1, onRequestCreation, onRenameItem: vi.fn(), onMoveTo: vi.fn(), onTrashItem: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'New item' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New folder', 'New flowchart']);
+    expect(screen.getByRole('menuitem', { name: 'New folder' })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('menuitem', { name: 'New folder' }), { key: 'ArrowDown' });
+    expect(screen.getByRole('menuitem', { name: 'New flowchart' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New flowchart' }));
+    expect(onRequestCreation).toHaveBeenCalledWith({ kind: 'flowchart', parentId: 1 });
+  });
+
+  it('creates at the top level when the inline destination is changed', async () => {
+    vi.mocked(api.createKnowledgeEntry).mockResolvedValue(folder(8, 'New root', null));
+    const onEntryCreated = vi.fn();
+    renderNav({ entries: [folder(1, 'Security', null)], creationRequest: { kind: 'folder', parentId: 1 }, allowCreationRoot: true, onEntryCreated });
+    expect(screen.getByLabelText('Creation destination')).toHaveValue('1');
+    fireEvent.change(screen.getByLabelText('Creation destination'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Folder name'), { target: { value: 'New root' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create folder' }));
+    await waitFor(() => expect(onEntryCreated).toHaveBeenCalledWith(expect.objectContaining({ parent_id: null })));
+    expect(api.createKnowledgeEntry).toHaveBeenCalledWith({ name: 'New root', parent_id: null });
+  });
+
+  it('navigates the tree, supports keyboard context menus, and reveals collapsed folders', () => {
+    const entries = [folder(1, 'Security', null), folder(2, 'Nested', 1), folder(3, 'Other', null)];
+    const view = renderNav({ entries, flowcharts: [flowchart(7, 'Diagram', 2)], onRenameItem: vi.fn() });
+    const security = screen.getByRole('treeitem', { name: 'Security' });
+    security.focus(); fireEvent.keyDown(security, { key: 'ArrowRight' });
+    expect(screen.getByRole('treeitem', { name: 'Nested' })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    expect(screen.getByRole('treeitem', { name: 'Diagram' })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(screen.getByRole('treeitem', { name: 'Nested' })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: 'F10', shiftKey: true });
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+    expect(screen.queryByRole('treeitem', { name: 'Nested' })).not.toBeInTheDocument();
+    view.rerender(<FlowNavigator {...navProps({ entries, revealFolderId: 2, revealRequestId: 1 })} />);
+    expect(screen.getByRole('treeitem', { name: 'Nested' })).toBeInTheDocument();
+    expect(screen.getByRole('treeitem', { name: 'Security' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('appends read-only concept files in saved order and counts distinct concepts in the subtree', () => {
+    const entries: KnowledgeEntry[] = [folder(1, 'Project', null), folder(2, 'Child', 1),
+      { id: 3, parent_id: 1, name: 'Second file', entry_type: 'concept', concept_id: 7, sort_order: 2 },
+      { id: 4, parent_id: 1, name: 'First file', entry_type: 'concept', concept_id: 7, sort_order: 1 },
+      { id: 5, parent_id: 2, name: 'Unique', entry_type: 'concept', concept_id: 8, sort_order: 0 }];
+    const onSelectConcept = vi.fn();
+    renderNav({ entries, flowcharts: [flowchart(1, 'One chart', 2)], onSelectConcept, onMoveItem: vi.fn() });
+    const root = screen.getByRole('treeitem', { name: 'Project' });
+    expect(root).toHaveAttribute('aria-description', '1 flowcharts and 2 concepts including subfolders');
+    const labels = Array.from(root.querySelectorAll('[data-item-kind="concept"]')).map((item) => item.getAttribute('data-label'));
+    expect(labels).toEqual(['Unique', 'First file', 'Second file']);
+    const file = screen.getByRole('button', { name: 'First file' });
+    expect(file).not.toHaveAttribute('draggable');
+    fireEvent.click(file); expect(onSelectConcept).toHaveBeenCalledWith(7);
+    expect(screen.getByRole('treeitem', { name: 'First file' }).querySelector('.flow-nav-more')).toBeNull();
+  });
+});
+
+/** jsdom lays nothing out, so a row gets a fake 20px-tall box and the pointer a position inside it. */
+function dragEvent(type: 'dragOver' | 'drop', target: HTMLElement, dataTransfer: object, offsetY?: number) {
+  const event = createEvent[type](target, { dataTransfer });
+  if (offsetY !== undefined) {
+    target.getBoundingClientRect = () => ({ top: 0, bottom: 20, left: 0, right: 200, width: 200, height: 20, x: 0, y: 0, toJSON: () => ({}) });
+    Object.defineProperty(event, 'clientY', { value: offsetY });
+  }
+  return event;
+}
+
+/** Hovers `target` while dragging `source`. Returns true when the target accepted the drag (preventDefault). */
+function dragOver(source: HTMLElement, target: HTMLElement, offsetY?: number) {
+  const dataTransfer = transfer();
+  fireEvent.dragStart(source, { dataTransfer });
+  return !fireEvent(target, dragEvent('dragOver', target, dataTransfer, offsetY));
+}
+
+function dragAndDrop(source: HTMLElement, target: HTMLElement, offsetY?: number) {
+  const accepted = dragOver(source, target, offsetY);
+  // A browser only fires drop on a target that accepted the dragover.
+  if (accepted) fireEvent(target, dragEvent('drop', target, transfer(), offsetY));
+  fireEvent.dragEnd(source);
+  return accepted;
+}
+
+const row = (name: string | RegExp) => screen.getByRole('button', { name });
+
+describe('FlowNavigator: drag-and-drop organization', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it('dragging a flowchart onto a folder asks to move it into that folder', () => {
+    const onMoveItem = vi.fn();
+    renderNav({ entries: [folder(1, 'Algorithms', null)], flowcharts: [flowchart(7, 'Dijkstra', null)], onMoveItem });
+    expect(dragAndDrop(row(/Dijkstra/), row('Algorithms'))).toBe(true);
+    expect(onMoveItem).toHaveBeenCalledTimes(1);
+    expect(onMoveItem).toHaveBeenCalledWith({ kind: 'flowchart', id: 7, folderId: 1, position: null });
+  });
+
+  it('dragging a flowchart to the root target asks to take it out of its folder', () => {
+    const onMoveItem = vi.fn();
+    renderNav({ entries: [folder(1, 'Algorithms', null)], flowcharts: [flowchart(7, 'Dijkstra', 1)], onMoveItem });
+    expect(screen.queryByTestId('flow-nav-root-drop')).not.toBeInTheDocument(); // only while dragging
+
+    fireEvent.dragStart(row(/Dijkstra/), { dataTransfer: transfer() });
+    const root = screen.getByTestId('flow-nav-root-drop');
+    expect(root).toHaveTextContent('Top level');
+    expect(fireEvent(root, dragEvent('dragOver', root, transfer()))).toBe(false); // accepted
+    expect(root).toHaveClass('flow-nav-drop-into');
+    fireEvent(root, dragEvent('drop', root, transfer()));
+
+    expect(onMoveItem).toHaveBeenCalledWith({ kind: 'flowchart', id: 7, folderId: null, position: null });
+    expect(screen.queryByTestId('flow-nav-root-drop')).not.toBeInTheDocument();
+  });
+
+  it('dragging a folder onto another folder nests it; dragging it to the background makes it top-level', () => {
+    const onMoveItem = vi.fn();
+    renderNav({ entries: [folder(1, 'Algorithms', null), folder(2, 'Security', null, 1), folder(3, 'Sorting', 1)], onMoveItem });
+
+    dragAndDrop(row('Security'), row('Algorithms'));
+    expect(onMoveItem).toHaveBeenLastCalledWith({ kind: 'folder', id: 2, parentId: 1, position: null });
+
+    dragAndDrop(row('Sorting'), screen.getByTestId('flow-nav-scroll'));
+    expect(onMoveItem).toHaveBeenLastCalledWith({ kind: 'folder', id: 3, parentId: null, position: null });
+  });
+
+  it('reorders siblings with an insertion indicator on the edge of the hovered row', () => {
+    const onMoveItem = vi.fn();
+    const entries = [folder(1, 'One', null, 0), folder(2, 'Two', null, 1), folder(3, 'Three', null, 2)];
+    const flowcharts = [flowchart(7, 'First', 1, 0), flowchart(8, 'Second', 1, 1), flowchart(9, 'Third', 1, 2)];
+    renderNav({ entries, flowcharts, onMoveItem });
+
+    expect(dragOver(row('Three'), row('One'), 2)).toBe(true); // top edge of "One"
+    expect(row('One')).toHaveClass('flow-nav-drop-before');
+    fireEvent(row('One'), dragEvent('drop', row('One'), transfer(), 2));
+    expect(onMoveItem).toHaveBeenLastCalledWith({ kind: 'folder', id: 3, parentId: null, position: 0 });
+
+    expect(dragOver(row('One'), row('Two'), 18)).toBe(true); // bottom edge of "Two"
+    expect(row('Two')).toHaveClass('flow-nav-drop-after');
+    fireEvent(row('Two'), dragEvent('drop', row('Two'), transfer(), 18));
+    expect(onMoveItem).toHaveBeenLastCalledWith({ kind: 'folder', id: 1, parentId: null, position: 1 });
+
+    dragAndDrop(row(/First/), row(/Third/), 15); // lower half
+    expect(onMoveItem).toHaveBeenLastCalledWith({ kind: 'flowchart', id: 7, folderId: 1, position: 2 });
+    dragAndDrop(row(/Third/), row(/First/), 5); // upper half
+    expect(onMoveItem).toHaveBeenLastCalledWith({ kind: 'flowchart', id: 9, folderId: 1, position: 0 });
+  });
+
+  it('marks the dragged row and the valid target while dragging, and clears both when the drag ends', () => {
+    renderNav({ entries: [folder(1, 'Algorithms', null)], flowcharts: [flowchart(7, 'Dijkstra', null)], onMoveItem: vi.fn() });
+    expect(row(/Dijkstra/)).toHaveAttribute('draggable', 'true');
+
+    expect(dragOver(row(/Dijkstra/), row('Algorithms'))).toBe(true);
+    expect(row(/Dijkstra/)).toHaveClass('flow-nav-dragging');
+    expect(row('Algorithms')).toHaveClass('flow-nav-drop-into');
+
+    fireEvent.dragLeave(row('Algorithms'));
+    expect(row('Algorithms')).not.toHaveClass('flow-nav-drop-into');
+
+    fireEvent.dragEnd(row(/Dijkstra/));
+    expect(row(/Dijkstra/)).not.toHaveClass('flow-nav-dragging');
+    expect(screen.queryByTestId('flow-nav-root-drop')).not.toBeInTheDocument();
+  });
+
+  it('refuses a folder dropped into its own subfolder or onto a flowchart, and shows it as invalid', () => {
+    const onMoveItem = vi.fn();
+    renderNav({ entries: [folder(1, 'Algorithms', null), folder(2, 'Sorting', 1)], flowcharts: [flowchart(7, 'Dijkstra', null)], onMoveItem });
+
+    expect(dragOver(row('Algorithms'), row('Sorting'))).toBe(false); // not accepted: the browser shows "not allowed"
+    expect(row('Sorting')).toHaveClass('flow-nav-drop-invalid');
+    fireEvent.dragEnd(row('Algorithms'));
+    expect(row('Sorting')).not.toHaveClass('flow-nav-drop-invalid');
+
+    expect(dragAndDrop(row('Algorithms'), row(/Dijkstra/))).toBe(false);
+    expect(dragAndDrop(row('Algorithms'), row('Algorithms'))).toBe(false);
+    expect(onMoveItem).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when an item is dropped where it already is', () => {
+    const onMoveItem = vi.fn();
+    renderNav({ entries: [folder(1, 'Algorithms', null)], flowcharts: [flowchart(7, 'Dijkstra', 1)], onMoveItem });
+    expect(dragAndDrop(row(/Dijkstra/), row('Algorithms'))).toBe(false);
+    expect(row('Algorithms')).not.toHaveClass('flow-nav-drop-invalid');
+    expect(onMoveItem).not.toHaveBeenCalled();
+  });
+
+  it('a drag never opens the item, and clicks, context menus and expand/collapse keep working afterwards', () => {
+    const onOpenFlowchart = vi.fn();
+    const onMoveItem = vi.fn();
+    renderNav({
+      entries: [folder(1, 'Algorithms', null), folder(2, 'Sorting', 1)],
+      flowcharts: [flowchart(7, 'Dijkstra', null)],
+      onOpenFlowchart,
+      onMoveItem,
+    });
+
+    dragAndDrop(row(/Dijkstra/), row('Sorting'));
+    expect(onMoveItem).toHaveBeenCalledTimes(1);
+    expect(onOpenFlowchart).not.toHaveBeenCalled();
+    expect(screen.getByText('Sorting')).toBeInTheDocument(); // no folder was collapsed by the drag
+
+    fireEvent.click(row(/Dijkstra/));
+    expect(onOpenFlowchart).toHaveBeenCalledWith(7);
+
+    fireEvent.click(row('Algorithms'));
+    expect(screen.queryByText('Sorting')).not.toBeInTheDocument();
+    fireEvent.click(row('Algorithms'));
+    expect(screen.getByText('Sorting')).toBeInTheDocument();
+
+    fireEvent.contextMenu(row('Algorithms'));
+    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'New folder' })).toBeInTheDocument();
+    fireEvent.dragStart(row(/Dijkstra/), { dataTransfer: transfer() }); // starting a drag dismisses an open menu
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('opens a collapsed folder after hovering over it, and when something is dropped into it', () => {
+    vi.useFakeTimers();
+    const entries = [folder(1, 'Algorithms', null), folder(2, 'Sorting', 1)];
+    renderNav({ entries, flowcharts: [flowchart(7, 'Dijkstra', null)], onMoveItem: vi.fn() });
+    fireEvent.click(row('Algorithms'));
+    expect(screen.queryByText('Sorting')).not.toBeInTheDocument();
+
+    dragOver(row(/Dijkstra/), row('Algorithms'));
+    act(() => void vi.advanceTimersByTime(300));
+    expect(screen.queryByText('Sorting')).not.toBeInTheDocument(); // not yet
+    act(() => void vi.advanceTimersByTime(400));
+    expect(screen.getByText('Sorting')).toBeInTheDocument();
+    fireEvent.dragEnd(row(/Dijkstra/));
+
+    fireEvent.click(row('Algorithms')); // collapse again
+    dragAndDrop(row(/Dijkstra/), row('Algorithms'));
+    expect(screen.getByText('Sorting')).toBeInTheDocument(); // the destination is revealed
+  });
+
+  it('rows are not draggable while a move is being saved, or when moving is not wired up', () => {
+    const props = { entries: [folder(1, 'Algorithms', null)], flowcharts: [flowchart(7, 'Dijkstra', null)] };
+    const { rerender } = renderNav({ ...props, onMoveItem: vi.fn(), moveDisabled: true });
+    expect(row(/Dijkstra/)).toHaveAttribute('draggable', 'false');
+    expect(row('Algorithms')).toHaveAttribute('draggable', 'false');
+
+    rerender(<FlowNavigator {...navProps(props)} />);
+    expect(row(/Dijkstra/)).toHaveAttribute('draggable', 'false');
+  });
+
+  it('orders flowcharts by their saved position', () => {
+    const tree = buildFolderTree([folder(1, 'Algorithms', null)], [flowchart(7, 'Later', 1, 1), flowchart(8, 'Earlier', 1, 0), flowchart(9, 'Loose', null, 0)]);
+    expect(tree.folders[0].flowcharts.map((item) => item.name)).toEqual(['Earlier', 'Later']);
+    expect(tree.unfiled.map((item) => item.name)).toEqual(['Loose']);
   });
 });
 

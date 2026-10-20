@@ -4,9 +4,10 @@ from sqlalchemy.orm import Session
 from .. import flowchart_service as service
 from .. import schemas
 from ..database import get_db
+from ..workspace_service import WorkspaceRoute
 
 
-router = APIRouter(tags=["flowcharts"])
+router = APIRouter(tags=["flowcharts"], route_class=WorkspaceRoute)
 
 
 def _flowchart_or_404(db: Session, flowchart_id: int):
@@ -60,6 +61,15 @@ def patch_flowchart(flowchart_id: int, flowchart_in: schemas.FlowchartUpdate, db
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return service.flowchart_read(db, flowchart)
+
+
+@router.post("/flowcharts/{flowchart_id}/move", response_model=list[schemas.FlowchartRead])
+def move_flowchart(flowchart_id: int, move_in: schemas.FlowchartMove, db: Session = Depends(get_db)):
+    flowchart = _flowchart_or_404(db, flowchart_id)
+    try:
+        return service.move_flowchart(db, flowchart, move_in)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/flowcharts/{flowchart_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -124,3 +134,17 @@ def patch_flow_edge(edge_id: int, edge_in: schemas.FlowEdgeUpdate, db: Session =
 def delete_flow_edge(edge_id: int, db: Session = Depends(get_db)):
     service.delete_flow_edge(db, _edge_or_404(db, edge_id))
     return None
+
+
+@router.post("/flow-nodes/{node_id}/detail", response_model=schemas.FlowchartRead, status_code=201)
+def create_detailed_flowchart(node_id: int, db: Session = Depends(get_db)):
+    node = _node_or_404(db, node_id)
+    if node.child_flowchart_id is not None:
+        child = service.get_flowchart(db, node.child_flowchart_id)
+        if child is None:
+            raise HTTPException(409, detail="Restore the detailed flowchart from Trash first")
+        return service.flowchart_read(db, child)
+    parent = _flowchart_or_404(db, node.flowchart_id)
+    child = service.create_flowchart(db, schemas.FlowchartCreate(name=node.label, folder_id=parent.folder_id))
+    service.update_flow_node(db, node, schemas.FlowNodeUpdate(child_flowchart_id=child.id))
+    return service.flowchart_read(db, child)

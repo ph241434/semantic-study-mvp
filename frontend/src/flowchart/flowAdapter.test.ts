@@ -40,7 +40,7 @@ function edge(id: number, source: number, target: number, type: FlowchartDetail[
 /** A -> B -> Decision -> (Done | Retry -> B), plus a merge into D from two inputs. */
 function detail(): FlowchartDetail {
   return {
-    flowchart: { id: 1, name: 'Loop', description: '', folder_id: null, node_count: 5, edge_count: 6, used_by_count: 0, created_at: '', updated_at: '' },
+    flowchart: { id: 1, name: 'Loop', description: '', folder_id: null, sort_order: 0, node_count: 5, edge_count: 6, used_by_count: 0, created_at: '', updated_at: '' },
     nodes: [
       node(1, 'A', 'process'),
       node(2, 'B', 'process'),

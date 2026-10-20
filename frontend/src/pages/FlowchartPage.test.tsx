@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Concept, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Relationship } from '../types';
@@ -76,9 +77,12 @@ vi.mock('../api/client', () => ({
     concepts: vi.fn(),
     relationships: vi.fn(),
     createFlowchart: vi.fn(),
+    createDetailedFlowchart: vi.fn(),
     createFlowNode: vi.fn(),
     createFlowEdge: vi.fn(),
     createKnowledgeEntry: vi.fn(),
+    moveFlowchart: vi.fn(),
+    moveKnowledgeEntry: vi.fn(),
     updateFlowNode: vi.fn(),
     updateFlowEdge: vi.fn(),
     deleteFlowNode: vi.fn(),
@@ -143,7 +147,7 @@ function concept(id: number, name: string, description: string): Concept {
 }
 
 function flowchart(id: number, name: string, folderId: number | null, usedBy: number): Flowchart {
-  return { id, name, description: '', folder_id: folderId, node_count: 0, edge_count: 0, used_by_count: usedBy, created_at: '', updated_at: '' };
+  return { id, name, description: '', folder_id: folderId, sort_order: 0, node_count: 0, edge_count: 0, used_by_count: usedBy, created_at: '', updated_at: '' };
 }
 
 function node(id: number, flowchartId: number, label: string, type: FlowNode['node_type'], extra: Partial<FlowNode> = {}): FlowNode {
@@ -166,7 +170,7 @@ function detail(chart: Flowchart, nodes: FlowNode[]): FlowchartDetail {
 const canvas = () => screen.getByTestId('mock-canvas');
 const breadcrumb = () => screen.getByTestId('flow-breadcrumb');
 const openPage = async (overrides: Partial<Parameters<typeof FlowchartPage>[0]> = {}) => {
-  render(<FlowchartPage entries={entries} onOpenKnowledge={vi.fn()} onOpenConceptExplorer={vi.fn()} {...overrides} />);
+  render(<FlowchartPage entries={entries} onOpenKnowledge={vi.fn()} {...overrides} />);
   await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
 };
 
@@ -179,9 +183,9 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
     vi.mocked(api.concepts).mockResolvedValue([aesGcm, nonce]);
     vi.mocked(api.relationships).mockResolvedValue([relationship]);
     vi.mocked(api.flowchart).mockImplementation(async (id: number) => (id === 1 ? project : encryption));
-    vi.mocked(api.updateFlowNode).mockImplementation(async (id: number, patch) => ({ ...project.nodes[0], id, ...patch }) as FlowNode);
+    vi.mocked(api.updateFlowNode).mockImplementation(async (id: number, patch) => ({ ...(project.nodes.find((item) => item.id === id) ?? project.nodes[0]), id, ...patch }) as FlowNode);
   });
-  afterEach(cleanup);
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
   describe('opening a project', () => {
     it('opens the first top-level flowchart, not a detail flowchart', async () => {
@@ -196,7 +200,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
 
     it('offers to create the first flowchart when there are none', async () => {
       vi.mocked(api.flowcharts).mockResolvedValue([]);
-      render(<FlowchartPage entries={entries} onOpenKnowledge={vi.fn()} onOpenConceptExplorer={vi.fn()} />);
+      render(<FlowchartPage entries={entries} onOpenKnowledge={vi.fn()} />);
       expect(await screen.findByRole('button', { name: /Create your first flowchart/ })).toBeInTheDocument();
       expect(screen.queryByTestId('mock-canvas')).not.toBeInTheDocument();
     });
@@ -283,19 +287,21 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(vi.mocked(api.flowchart).mock.calls.length).toBe(loadsBefore);
     });
 
-    it("opens a concept card from the registry without changing the flowchart, with a link to the concept explorer", async () => {
-      const onOpenConceptExplorer = vi.fn();
-      await openPage({ onOpenConceptExplorer });
+    it('opens a concept card without an explorer action or changing the flowchart', async () => {
+      await openPage();
       const navigator = screen.getByTestId('flow-navigator');
       fireEvent.click(within(navigator).getByRole('button', { name: /Concepts/ }));
-      fireEvent.click(await within(navigator).findByRole('button', { name: 'AES-GCM' }));
+      fireEvent.click((await within(navigator).findAllByRole('button', { name: 'AES-GCM' })).find((button) => !button.classList.contains('flow-nav-concept'))!);
 
       const card = await screen.findByTestId('flow-concept-card');
       expect(card).toHaveTextContent('Authenticated encryption mode.');
       expect(card).toHaveTextContent('AES-GCM USES Nonce');
       expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
-      fireEvent.click(within(card).getByRole('button', { name: 'Open in concept explorer' }));
-      expect(onOpenConceptExplorer).toHaveBeenCalledWith(1, 'AES-GCM');
+      expect(within(card).queryByRole('button', { name: /concept explorer/i })).not.toBeInTheDocument();
+      fireEvent.click(within(card).getByRole('button', { name: 'Close inspector' }));
+      fireEvent.click(within(screen.getByRole('treeitem', { name: 'AES-GCM' })).getByRole('button', { name: 'AES-GCM' }));
+      expect(await screen.findByTestId('flow-concept-card')).toHaveTextContent('Authenticated encryption mode.');
+      expect(screen.queryByRole('button', { name: /concept explorer/i })).not.toBeInTheDocument();
     });
 
     it('links out to the knowledge browser', async () => {
@@ -317,12 +323,12 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    it("right-clicking a flowchart shows only Add step", async () => {
+    it('right-clicking a flowchart retains Add step alongside organization actions', async () => {
       await openPage();
       const navigator = screen.getByTestId('flow-navigator');
       fireEvent.contextMenu(within(navigator).getByRole('button', { name: /Gmail Encryption System/ }));
       const menu = await screen.findByRole('menu');
-      expect(within(menu).getAllByRole('menuitem')).toHaveLength(1);
+      expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Add step', 'Rename', 'Move to…', 'Move to Trash']);
       expect(within(menu).getByRole('menuitem', { name: 'Add step' })).toBeInTheDocument();
     });
 
@@ -338,7 +344,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
 
       await waitFor(() => expect(api.createFlowNode).toHaveBeenCalledWith(1, { label: 'New step' }));
       expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-      expect(screen.queryByRole('group')).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: /^New (folder|flowchart)$/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       await waitFor(() => expect(canvas()).toHaveAttribute('data-editing', '30')); // inline-editing on the canvas, not the form
       expect(screen.queryByTestId('flow-inspector')).not.toBeInTheDocument();
@@ -364,7 +370,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(screen.queryByTestId('flow-inspector')).not.toBeInTheDocument();
     });
 
-    it("creates a nested flowchart from a folder's context menu, with no folder dropdown, assigning folder_id automatically", async () => {
+    it('creates a nested flowchart with a visible destination and a top-level alternative', async () => {
       const created = flowchart(8, 'Gmail E2EE v2', 2, 0);
       vi.mocked(api.createFlowchart).mockResolvedValue(created);
       vi.mocked(api.flowchart).mockImplementation(async (id: number) => (id === 8 ? detail(created, []) : id === 1 ? project : encryption));
@@ -376,7 +382,8 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
 
       const panel = await within(navigator).findByRole('group', { name: 'New flowchart' });
       expect(within(panel).queryByLabelText('Folder')).not.toBeInTheDocument();
-      expect(within(panel).queryByRole('combobox')).not.toBeInTheDocument();
+      expect(within(panel).getByRole('combobox', { name: 'Creation destination' })).toHaveValue('2');
+      expect(within(panel).getByRole('option', { name: 'Top level' })).toBeInTheDocument();
       fireEvent.change(within(panel).getByLabelText('Flowchart name'), { target: { value: 'Gmail E2EE v2' } });
       fireEvent.click(within(panel).getByRole('button', { name: /Create flowchart/ }));
 
@@ -400,6 +407,159 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
 
       fireEvent.click(within(navigator).getByRole('button', { name: /Encryption Process/ }));
       await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '2'));
+    });
+  });
+
+  describe('sidebar drag-and-drop organization', () => {
+    const transfer = () => ({ effectAllowed: 'none', dropEffect: 'none', setData: vi.fn(), getData: vi.fn() });
+    const nav = () => screen.getByTestId('flow-navigator');
+    const row = (name: RegExp) => within(nav()).getByRole('button', { name });
+    const dragAndDrop = (source: HTMLElement, target: HTMLElement) => {
+      fireEvent.dragStart(source, { dataTransfer: transfer() });
+      fireEvent.dragOver(target, { dataTransfer: transfer() });
+      fireEvent.drop(target, { dataTransfer: transfer() });
+      fireEvent.dragEnd(source);
+    };
+    /** Folder rows are indented 14px per level, so the indent says where a folder sits in the tree. */
+    const indent = (name: RegExp) => row(name).style.paddingLeft;
+
+    /** The app owns the folder list; this stands in for it so folder moves (and rollbacks) are visible. */
+    function PageWithEntries() {
+      const [list, setList] = useState(entries);
+      return (
+        <FlowchartPage
+          entries={list}
+          onOpenKnowledge={vi.fn()}
+          onEntriesChanged={(changed) => setList((current) => current.map((entry) => changed.find((item) => item.id === entry.id) ?? entry))}
+        />
+      );
+    }
+
+    it('moves a flowchart into a folder through the backend, without touching the open flowchart, its selection or the canvas', async () => {
+      vi.mocked(api.moveFlowchart).mockResolvedValue([{ ...flowcharts[2], folder_id: 3, sort_order: 0 }]);
+      await openPage();
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Encrypt message' }));
+      await screen.findByTestId('flow-inspector');
+      const loads = vi.mocked(api.flowchart).mock.calls.length;
+      const lists = vi.mocked(api.flowcharts).mock.calls.length;
+      expect(within(nav()).getByText('Unfiled')).toBeInTheDocument();
+
+      dragAndDrop(row(/Loose notes/), row(/Empty folder/));
+
+      expect(api.moveFlowchart).toHaveBeenCalledWith(3, { folder_id: 3, position: null });
+      await waitFor(() => expect(row(/Loose notes/)).toHaveAttribute('draggable', 'true')); // the save has settled
+      expect(within(nav()).queryByText('Unfiled')).not.toBeInTheDocument(); // it now lives in "Empty folder"
+      expect(row(/Loose notes/).style.paddingLeft).toBe('26px');
+      expect(within(nav()).getAllByRole('button', { name: /Loose notes/ })).toHaveLength(1); // moved, not duplicated
+
+      expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
+      expect(canvas()).toHaveAttribute('data-selected', '11');
+      expect(screen.getByTestId('flow-inspector')).toBeInTheDocument();
+      expect(vi.mocked(api.flowchart).mock.calls.length).toBe(loads); // no reload of the graph
+      expect(vi.mocked(api.flowcharts).mock.calls.length).toBe(lists); // no reload of the list
+      expect(screen.queryByText(/Could not/)).not.toBeInTheDocument();
+    });
+
+    it('moves the open flowchart to the root and keeps it open', async () => {
+      vi.mocked(api.moveFlowchart).mockResolvedValue([{ ...flowcharts[2], sort_order: 0 }, { ...flowcharts[0], folder_id: null, sort_order: 1 }]);
+      await openPage();
+      const loads = vi.mocked(api.flowchart).mock.calls.length;
+
+      fireEvent.dragStart(row(/Gmail Encryption System/), { dataTransfer: transfer() });
+      const root = within(nav()).getByTestId('flow-nav-root-drop');
+      fireEvent.dragOver(root, { dataTransfer: transfer() });
+      fireEvent.drop(root, { dataTransfer: transfer() });
+
+      expect(api.moveFlowchart).toHaveBeenCalledWith(1, { folder_id: null, position: null });
+      await waitFor(() => expect(row(/Gmail Encryption System/)).toHaveAttribute('draggable', 'true'));
+      expect(row(/Gmail Encryption System/).style.paddingLeft).toBe('12px'); // top level
+      expect(row(/Gmail Encryption System/)).toHaveClass('flow-nav-active');
+      expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
+      expect(breadcrumb()).toHaveTextContent('Gmail Encryption System');
+      expect(vi.mocked(api.flowchart).mock.calls.length).toBe(loads);
+    });
+
+    it('shows the move at once, pauses dragging while it saves, and puts the flowchart back if the backend refuses', async () => {
+      let reject: (error: Error) => void = () => undefined;
+      vi.mocked(api.moveFlowchart).mockReturnValue(new Promise((_resolve, fail) => (reject = fail)));
+      await openPage();
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Encrypt message' }));
+
+      dragAndDrop(row(/Loose notes/), row(/Empty folder/));
+
+      await waitFor(() => expect(within(nav()).queryByText('Unfiled')).not.toBeInTheDocument()); // optimistic
+      expect(row(/Loose notes/)).toHaveAttribute('draggable', 'false');
+      dragAndDrop(row(/Encryption Process/), row(/Empty folder/)); // ignored: a move is already in flight
+      expect(api.moveFlowchart).toHaveBeenCalledTimes(1);
+
+      reject(new Error('folder_id does not exist'));
+
+      expect(await screen.findByText('folder_id does not exist')).toBeInTheDocument();
+      expect(within(nav()).getByText('Unfiled')).toBeInTheDocument(); // back where it was
+      expect(row(/Loose notes/).style.paddingLeft).toBe('12px');
+      expect(within(nav()).getAllByRole('button', { name: /Loose notes/ })).toHaveLength(1);
+      expect(row(/Loose notes/)).toHaveAttribute('draggable', 'true'); // usable again without a refresh
+      expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
+      expect(canvas()).toHaveAttribute('data-selected', '11');
+    });
+
+    it('moves a folder under another folder through the backend and keeps the rest of the tree', async () => {
+      vi.mocked(api.moveKnowledgeEntry).mockResolvedValue([
+        { ...entries[1], sort_order: 0 },
+        { ...entries[2], parent_id: 1, sort_order: 1 },
+      ]);
+      render(<PageWithEntries />);
+      await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
+      const loads = vi.mocked(api.flowchart).mock.calls.length;
+      expect(indent(/Empty folder/)).toBe('8px');
+
+      dragAndDrop(row(/Empty folder/), row(/Security/));
+
+      expect(api.moveKnowledgeEntry).toHaveBeenCalledWith(3, { parent_id: 1, position: null });
+      await waitFor(() => expect(row(/Empty folder/)).toHaveAttribute('draggable', 'true'));
+      expect(indent(/Empty folder/)).toBe('22px'); // one level down, inside Security
+      expect(indent(/Gmail E2EE/)).toBe('22px');
+      expect(row(/Encryption Process/)).toBeInTheDocument();
+      expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
+      expect(vi.mocked(api.flowchart).mock.calls.length).toBe(loads);
+    });
+
+    it('moves a nested folder to the root', async () => {
+      vi.mocked(api.moveKnowledgeEntry).mockResolvedValue([entries[0], entries[2], { ...entries[1], parent_id: null, sort_order: 2 }]);
+      render(<PageWithEntries />);
+      await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
+
+      dragAndDrop(row(/Gmail E2EE/), within(nav()).getByTestId('flow-nav-scroll'));
+
+      expect(api.moveKnowledgeEntry).toHaveBeenCalledWith(2, { parent_id: null, position: null });
+      await waitFor(() => expect(row(/Gmail E2EE/)).toHaveAttribute('draggable', 'true'));
+      expect(indent(/Gmail E2EE/)).toBe('8px');
+      expect(row(/Gmail Encryption System/).style.paddingLeft).toBe('26px'); // its flowcharts came along
+    });
+
+    it('puts a folder back when the backend refuses the move, and reports why', async () => {
+      vi.mocked(api.moveKnowledgeEntry).mockRejectedValue(new Error('A folder cannot be moved into one of its own subfolders'));
+      render(<PageWithEntries />);
+      await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
+
+      dragAndDrop(row(/Empty folder/), row(/Security/));
+
+      expect(await screen.findByText('A folder cannot be moved into one of its own subfolders')).toBeInTheDocument();
+      expect(indent(/Empty folder/)).toBe('8px');
+      expect(within(nav()).getAllByRole('button', { name: /Empty folder/ })).toHaveLength(1);
+      expect(row(/Empty folder/)).toHaveAttribute('draggable', 'true');
+    });
+
+    it('never calls the backend for a drop the sidebar already knows is invalid', async () => {
+      render(<PageWithEntries />);
+      await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
+
+      dragAndDrop(row(/Security/), row(/Gmail E2EE/)); // into its own subfolder
+      dragAndDrop(row(/Security/), row(/Loose notes/)); // onto a flowchart
+
+      expect(api.moveKnowledgeEntry).not.toHaveBeenCalled();
+      expect(api.moveFlowchart).not.toHaveBeenCalled();
+      expect(indent(/Security/)).toBe('8px');
     });
   });
 
@@ -436,16 +596,16 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
 
     it('creates an empty detailed flowchart for a step that has none, then opens it', async () => {
       const created = flowchart(7, 'Valid?', 2, 0);
-      vi.mocked(api.createFlowchart).mockResolvedValue(created);
-      vi.mocked(api.updateFlowNode).mockResolvedValue({ ...project.nodes[2], child_flowchart_id: 7, child_flowchart_name: 'Valid?' });
+      vi.mocked(api.createDetailedFlowchart).mockResolvedValue(created);
       vi.mocked(api.flowchart).mockImplementation(async (id: number) => (id === 1 ? project : id === 7 ? detail(created, []) : encryption));
       await openPage();
 
       fireEvent.click(within(canvas()).getByRole('button', { name: 'Valid?' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Create detailed flowchart' }));
 
-      await waitFor(() => expect(api.createFlowchart).toHaveBeenCalledWith({ name: 'Valid?', description: '', folder_id: 2 }));
-      expect(api.updateFlowNode).toHaveBeenCalledWith(12, { child_flowchart_id: 7 });
+      await waitFor(() => expect(api.createDetailedFlowchart).toHaveBeenCalledWith(12));
+      expect(api.createFlowchart).not.toHaveBeenCalled();
+      expect(api.updateFlowNode).not.toHaveBeenCalled();
       await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '7'));
       expect(canvas()).toHaveAttribute('data-node-count', '0');
       expect(breadcrumb()).toHaveTextContent('Gmail Encryption System›Valid?');
@@ -516,7 +676,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       fireEvent.click(screen.getByRole('button', { name: /Add step/ }));
 
       await waitFor(() => expect(api.createFlowNode).toHaveBeenCalledWith(1, { label: 'New step' }));
-      expect(screen.queryByRole('group')).not.toBeInTheDocument(); // no AddNodeForm, no sidebar form anywhere
+      expect(screen.queryByRole('group', { name: /^New (folder|flowchart)$/ })).not.toBeInTheDocument(); // tree groups are navigation, not creation forms
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       await waitFor(() => expect(canvas()).toHaveAttribute('data-editing', '30'));
       expect(canvas()).toHaveAttribute('data-selected', '30');
@@ -565,6 +725,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       fireEvent.click(within(inspector).getByRole('button', { name: /Save/ }));
       await waitFor(() => expect(api.updateFlowNode).toHaveBeenCalledWith(11, expect.objectContaining({ description: 'New text' })));
       expect(vi.mocked(api.flowchart).mock.calls.length).toBe(loads); // description only: no reload, no relayout
+      await waitFor(() => expect(within(inspector).getByRole('button', { name: /Save/ })).toBeEnabled());
 
       fireEvent.change(within(inspector).getByLabelText('Step name'), { target: { value: 'Encrypt the message' } });
       fireEvent.click(within(inspector).getByRole('button', { name: /Save/ }));
@@ -588,10 +749,10 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       await waitFor(() => expect(api.updateFlowEdge).toHaveBeenCalledWith(100, { edge_type: 'failure', label: 'FAIL' }));
     });
 
-    it('deletes a step and an edge after confirmation-free edge delete', async () => {
+    it('moves a step and edge to Trash without asking for confirmation', async () => {
       vi.mocked(api.deleteFlowNode).mockResolvedValue(undefined);
       vi.mocked(api.deleteFlowEdge).mockResolvedValue(undefined);
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
       await openPage();
 
       fireEvent.click(within(canvas()).getByRole('button', { name: 'edge 100' }));
@@ -601,6 +762,18 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       fireEvent.click(within(canvas()).getByRole('button', { name: 'Send' }));
       fireEvent.click(await screen.findByRole('button', { name: /Delete step/ }));
       await waitFor(() => expect(api.deleteFlowNode).toHaveBeenCalledWith(13));
+      expect(confirm).not.toHaveBeenCalled();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('keeps the step and reports a failed Trash request without a confirmation', async () => {
+      vi.mocked(api.deleteFlowNode).mockRejectedValueOnce(new Error('Could not move step to Trash'));
+      await openPage();
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Send' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Delete step/ }));
+      expect(await screen.findByText('Could not move step to Trash')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Delete step/ })).toBeEnabled();
+      expect(canvas()).toHaveAttribute('data-node-count', '4');
     });
   });
 });

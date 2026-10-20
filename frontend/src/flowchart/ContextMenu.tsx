@@ -7,7 +7,19 @@ type Props = { x: number; y: number; items: ContextMenuItem[]; onClose: () => vo
 /** A small, dependency-free right-click menu. Clamped to the viewport; closes on outside click, Escape, or scroll. */
 export function ContextMenu({ x, y, items, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef(document.activeElement as HTMLElement | null);
   const [style, setStyle] = useState<CSSProperties>({ position: 'fixed', top: y, left: x, visibility: 'hidden' });
+
+  useLayoutEffect(() => {
+    return () => {
+      const target = returnFocus.current;
+      queueMicrotask(() => { if (document.activeElement === document.body && target?.isConnected) target.focus(); });
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (style.visibility === 'visible') ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
+  }, [style.visibility]);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -23,7 +35,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
       if (ref.current && !ref.current.contains(event.target as Node)) onClose();
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); }
     }
     window.addEventListener('mousedown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown);
@@ -38,7 +50,14 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   }, [onClose]);
 
   return (
-    <div ref={ref} className="flow-context-menu" style={style} role="menu" data-testid="flow-context-menu">
+    <div ref={ref} className="flow-context-menu" style={style} role="menu" data-testid="flow-context-menu" onKeyDown={(event) => {
+      const buttons = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('button') ?? []);
+      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+      } else if (event.key === 'Tab') onClose();
+    }}>
       {items.map((item, index) => (
         <button
           key={index}
@@ -46,6 +65,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
           role="menuitem"
           className="flow-context-menu-item"
           onClick={() => {
+            if (returnFocus.current?.isConnected) returnFocus.current.focus();
             item.onSelect();
             onClose();
           }}

@@ -25,4 +25,15 @@ describe('workspace response metadata', () => {
     await api.createConcept({ name: 'Outside history', description: '', concept_type: 'concept' });
     expect(history.historyStore.getSnapshot().undo).toEqual([]);
   });
+
+  it('records and announces concept renames and file moves through the workspace API', async () => {
+    const listener = vi.fn(); history.subscribeWorkspaceChanges(listener);
+    vi.mocked(fetch).mockResolvedValueOnce(response({ id: 7, name: 'Renamed' }, 8)).mockResolvedValueOnce(response({ id: 42, concept_id: 7, parent_id: 2 }, 9));
+    await api.renameConcept(7, 'Renamed');
+    await api.moveConcept(7, { folder_id: 2, entry_id: 42 });
+    expect(vi.mocked(fetch).mock.calls[0][0]).toMatch(/\/workspace\/concepts\/7$/);
+    expect(vi.mocked(fetch).mock.calls[1][1]).toMatchObject({ method: 'POST', body: JSON.stringify({ folder_id: 2, entry_id: 42 }) });
+    expect(history.historyStore.getSnapshot().undo.map((action) => action.id)).toEqual([8, 9]);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
 });

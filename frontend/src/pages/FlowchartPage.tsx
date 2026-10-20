@@ -94,6 +94,11 @@ export function FlowchartPage({
       void (async () => {
         const current = live.current;
         const cached = current.currentId !== null ? viewStates.get(current.currentId) : undefined;
+        if (change.changes.concepts) {
+          const [nextConcepts, nextRelationships] = await Promise.all([api.concepts(), api.relationships()]);
+          if (!active || run !== revision) return;
+          setConcepts(nextConcepts); setRelationships(nextRelationships);
+        }
         const list = change.changes.flowcharts ? await api.flowcharts() : current.flowcharts;
         if (!active || run !== revision) return;
         if (change.changes.flowcharts) setFlowcharts(list);
@@ -470,9 +475,13 @@ export function FlowchartPage({
           allowCreationRoot
           revealFolderId={searchTarget?.folderId}
           revealRequestId={searchTarget?.requestId}
-          onRenameItem={async (item, name) => { if (item.kind === 'folder') await api.renameFolder(item.id, name); else await api.renameFlowchart(item.id, name); }}
+          onRenameItem={async (item, name) => { if (item.kind === 'concept') await api.renameConcept(item.id, name); else if (item.kind === 'folder') await api.renameFolder(item.id, name); else await api.renameFlowchart(item.id, name); }}
           onTrashItem={async (item) => { if (item.kind === 'folder') await api.trashFolder(item.id); else await api.deleteFlowchart(item.id); }}
-          onMoveTo={async (item, folderId) => moveSidebarItem(item.kind === 'folder' ? { kind: 'folder', id: item.id, parentId: folderId, position: null } : { kind: 'flowchart', id: item.id, folderId, position: null }, true)}
+          onTrashConcept={(id) => api.trashConcept(id)}
+          onMoveTo={async (item, folderId, entryId) => {
+            if (item.kind === 'concept') { await api.moveConcept(item.id, { folder_id: folderId, entry_id: entryId }); return; }
+            await moveSidebarItem(item.kind === 'folder' ? { kind: 'folder', id: item.id, parentId: folderId, position: null } : { kind: 'flowchart', id: item.id, folderId, position: null }, true);
+          }}
         />
 
         <main className="flow-stage">

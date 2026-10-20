@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -88,6 +88,9 @@ vi.mock('../api/client', () => ({
     deleteFlowNode: vi.fn(),
     deleteFlowEdge: vi.fn(),
     reorganizeFlowchart: vi.fn(),
+    trashConcept: vi.fn(),
+    renameConcept: vi.fn(),
+    moveConcept: vi.fn(),
   },
 }));
 
@@ -95,6 +98,7 @@ import { api } from '../api/client';
 import { buildFolderTree } from '../flowchart/FlowNavigator';
 import { createViewStateStore } from '../flowchart/viewStateStore';
 import { FlowchartPage, pickInitialFlowchart } from './FlowchartPage';
+import { emitWorkspaceChange } from '../workspace/history';
 
 const aesGcm: Concept = concept(1, 'AES-GCM', 'Authenticated encryption mode.');
 const nonce: Concept = concept(2, 'Nonce', '');
@@ -248,6 +252,47 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
   });
 
   describe('navigation is filesystem-style and never a graph', () => {
+    it('renames a shared concept and moves its selected file through the workspace API', async () => {
+      vi.mocked(api.renameConcept).mockResolvedValue({ ...aesGcm, name: 'Renamed concept' });
+      vi.mocked(api.moveConcept).mockResolvedValue({ ...entries[3], parent_id: null });
+      await openPage();
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'AES-GCM' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Renamed concept' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+      await waitFor(() => expect(api.renameConcept).toHaveBeenCalledWith(1, 'Renamed concept'));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'AES-GCM' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Move to…' }));
+      fireEvent.change(screen.getByRole('combobox', { name: 'Destination folder' }), { target: { value: '' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Move to' }));
+      await waitFor(() => expect(api.moveConcept).toHaveBeenCalledWith(1, { folder_id: null, entry_id: 4 }));
+      expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
+      expect(canvas()).toHaveAttribute('data-node-count', '4');
+    });
+
+    it('refreshes the concept list and card after Trash and restoration without changing the diagram', async () => {
+      vi.mocked(api.trashConcept).mockResolvedValue(undefined);
+      await openPage();
+      const navigator = screen.getByTestId('flow-navigator');
+      fireEvent.click(within(navigator).getByRole('button', { name: /Concepts/ }));
+      fireEvent.click(within(navigator).getByRole('button', { name: 'Nonce' }));
+      expect(await screen.findByTestId('flow-concept-card')).toHaveTextContent('Nonce');
+      fireEvent.contextMenu(within(navigator).getByRole('button', { name: 'Nonce' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
+      expect(api.trashConcept).toHaveBeenCalledWith(2);
+      vi.mocked(api.concepts).mockResolvedValue([aesGcm]);
+      vi.mocked(api.relationships).mockResolvedValue([]);
+      await act(async () => emitWorkspaceChange({ changes: { entries: true, flowcharts: false, diagram_ids: [], concepts: true } }));
+      expect(screen.queryByTestId('flow-concept-card')).not.toBeInTheDocument();
+      expect(within(navigator).queryByRole('button', { name: 'Nonce' })).not.toBeInTheDocument();
+      expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
+      vi.mocked(api.concepts).mockResolvedValue([aesGcm, nonce]);
+      await act(async () => emitWorkspaceChange({ changes: { entries: true, flowcharts: false, diagram_ids: [], concepts: true } }));
+      expect(within(navigator).getByRole('button', { name: 'Nonce' })).toBeInTheDocument();
+      expect(await screen.findByTestId('flow-concept-card')).toHaveTextContent('Nonce');
+    });
+
     it('lists folders that hold flowcharts, marks detail flowcharts, and lists the concept registry', async () => {
       await openPage();
       const navigator = screen.getByTestId('flow-navigator');

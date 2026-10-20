@@ -240,7 +240,7 @@ export type WorkspaceSearchResult = {
 
 export type TrashItem = {
   id: number;
-  kind: 'folder' | 'flowchart' | 'node' | 'edge';
+  kind: 'folder' | 'flowchart' | 'node' | 'edge' | 'concept' | 'concept_file';
   name: string;
   deleted_at: string;
   counts: Record<string, number>;

@@ -172,7 +172,7 @@ export function GraphCanvas({ graph, rootId, hidden, linkedConceptIds, onSelectC
   );
 
   return (
-    <div className="proto-canvas" data-testid="graph-canvas">
+    <div className="proto-canvas" data-testid="graph-canvas" onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}>
       <ReactFlow<SemanticNode, SemanticEdge>
         nodes={nodes}
         edges={edges}

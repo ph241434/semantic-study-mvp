@@ -1,6 +1,6 @@
 import type { FlowchartViewState } from '../flowchart/viewStateStore';
 
-export type WorkspaceChanges = { entries: boolean; flowcharts: boolean; diagram_ids: number[]; trash?: boolean };
+export type WorkspaceChanges = { entries: boolean; flowcharts: boolean; diagram_ids: number[]; trash?: boolean; concepts?: boolean };
 export type HistoryContext = {
   flowchartId: number | null;
   selection: { kind: 'node' | 'edge'; id: number } | null;

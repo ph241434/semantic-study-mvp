@@ -265,7 +265,7 @@ def update_flow_node(db: Session, node: models.FlowNode, node_in: schemas.FlowNo
     _validate_node_references(
         db,
         node.flowchart_id,
-        changes.get("concept_id"),
+        changes.get("concept_id") if changes.get("concept_id") != node.concept_id else None,
         changes.get("child_flowchart_id"),
     )
     for key, value in changes.items():

@@ -49,6 +49,7 @@ export function ConceptSelect({
       onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
     >
       <option value="">No linked concept</option>
+      {value !== null && !concepts.some((concept) => concept.id === value) && <option value={value} disabled>Concept in Trash</option>}
       {concepts.map((concept) => (
         <option key={concept.id} value={concept.id}>
           {concept.name}

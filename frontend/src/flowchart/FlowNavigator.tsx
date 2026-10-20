@@ -30,14 +30,15 @@ type Props = {
   moveDisabled?: boolean;
   onRenameItem?: (item: SidebarItem, name: string) => Promise<void>;
   onTrashItem?: (item: SidebarItem) => Promise<void>;
-  onMoveTo?: (item: SidebarItem, folderId: number | null) => Promise<void>;
+  onTrashConcept?: (conceptId: number) => Promise<void>;
+  onMoveTo?: (item: SidebarItem, folderId: number | null, entryId?: number | null) => Promise<void>;
   revealFolderId?: number;
   revealRequestId?: number;
   allowCreationRoot?: boolean;
 };
 
 type FolderNode = { entry: KnowledgeEntry; children: FolderNode[]; flowcharts: Flowchart[]; concepts: KnowledgeEntry[]; conceptCount: number; flowchartCount: number };
-type MenuTarget = { kind: 'root' } | { kind: 'folder'; id: number; name: string } | { kind: 'flowchart'; id: number; name: string };
+type MenuTarget = { kind: 'root' } | SidebarItem;
 type DropHint = { target: DropTarget; zone: DropZone; state: 'valid' | 'invalid' | 'noop' };
 
 /** How long a dragged item must hover over a collapsed folder before it opens. */
@@ -60,7 +61,7 @@ function dropZone(event: ReactDragEvent<HTMLElement>, dragKind: DragItem['kind']
  * depth and however many flowcharts it holds (including none) — the sidebar mirrors the database, like a real
  * filesystem, so a folder stays visible across a refresh or a restart because it exists, not because of what it
  * currently contains. */
-export function buildFolderTree(entries: KnowledgeEntry[], flowcharts: Flowchart[]): { folders: FolderNode[]; unfiled: Flowchart[] } {
+export function buildFolderTree(entries: KnowledgeEntry[], flowcharts: Flowchart[]): { folders: FolderNode[]; unfiled: Flowchart[]; unfiledConcepts: KnowledgeEntry[] } {
   const byParent = new Map<number | null, KnowledgeEntry[]>();
   for (const entry of entries) {
     if (entry.entry_type !== 'folder') continue;
@@ -87,6 +88,7 @@ export function buildFolderTree(entries: KnowledgeEntry[], flowcharts: Flowchart
   return {
     folders: build(null),
     unfiled: ordered(flowcharts.filter((item) => item.folder_id === null || !knownFolders.has(item.folder_id))),
+    unfiledConcepts: sortEntries(entries.filter((entry) => entry.entry_type === 'concept' && (entry.parent_id === null || !knownFolders.has(entry.parent_id)))),
   };
 }
 
@@ -121,6 +123,7 @@ export function FlowNavigator({
   moveDisabled = false,
   onRenameItem,
   onTrashItem,
+  onTrashConcept,
   onMoveTo,
   revealFolderId,
   revealRequestId,
@@ -227,13 +230,15 @@ export function FlowNavigator({
     else if (event.key === 'Enter' || event.key === ' ') primary?.click();
     else if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
       const kind = target.dataset.itemKind;
-      if (kind !== 'folder' && kind !== 'flowchart') return;
+      if (kind !== 'folder' && kind !== 'flowchart' && kind !== 'concept') return;
+      if (kind === 'concept' && !target.dataset.conceptId) return;
       const rect = target.getBoundingClientRect();
-      setMenu({ x: rect.left + 10, y: rect.top + 24, target: { kind, id: Number(target.dataset.itemId), name: target.dataset.label ?? '' } });
+      setMenu({ x: rect.left + 10, y: rect.top + 24, target: { kind, id: Number(kind === 'concept' ? target.dataset.conceptId : target.dataset.itemId), name: target.dataset.label ?? '', ...(kind === 'concept' ? { entryId: Number(target.dataset.itemId) } : {}) } });
     } else if (event.key === 'F2' && onRenameItem) {
       const kind = target.dataset.itemKind;
-      if (kind !== 'folder' && kind !== 'flowchart') return;
-      setDialog({ mode: 'rename', item: { kind, id: Number(target.dataset.itemId), name: target.dataset.label ?? '' } });
+      if (kind !== 'folder' && kind !== 'flowchart' && kind !== 'concept') return;
+      if (kind === 'concept' && !target.dataset.conceptId) return;
+      setDialog({ mode: 'rename', item: { kind, id: Number(kind === 'concept' ? target.dataset.conceptId : target.dataset.itemId), name: target.dataset.label ?? '' } });
     } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
       const now = Date.now();
       typeahead.current = { text: (now - typeahead.current.time < 600 ? typeahead.current.text : '') + event.key.toLowerCase(), time: now };
@@ -242,7 +247,7 @@ export function FlowNavigator({
     event.preventDefault(); event.stopPropagation();
   }
 
-  const firstKey = tree.folders[0] ? `folder-${tree.folders[0].entry.id}` : tree.unfiled[0] ? `flowchart-${tree.unfiled[0].id}` : null;
+  const firstKey = tree.folders[0] ? `folder-${tree.folders[0].entry.id}` : tree.unfiled[0] ? `flowchart-${tree.unfiled[0].id}` : tree.unfiledConcepts[0] ? `concept-${tree.unfiledConcepts[0].id}` : null;
   useEffect(() => {
     if (focusedKey && !treeRef.current?.querySelector(`[data-tree-key="${focusedKey}"]`)) setFocusedKey(firstKey);
   }, [closed, entries, flowcharts, focusedKey, firstKey]);
@@ -268,10 +273,10 @@ export function FlowNavigator({
   }
 
   async function trashItem(item: SidebarItem) {
-    if (!onTrashItem || trashInFlight.current) return;
+    if (trashInFlight.current || (item.kind === 'concept' ? !onTrashConcept : !onTrashItem)) return;
     trashInFlight.current = true;
     setTrashError(null);
-    try { await onTrashItem(item); }
+    try { if (item.kind === 'concept') await onTrashConcept!(item.id); else await onTrashItem!(item); }
     catch (err) { setTrashError(err instanceof Error ? err.message : 'Could not move to Trash'); }
     finally { trashInFlight.current = false; }
   }
@@ -280,8 +285,9 @@ export function FlowNavigator({
     const actions = target.kind === 'root' ? [] : [
       ...(onRenameItem ? [{ label: 'Rename', onSelect: () => setDialog({ mode: 'rename', item: target }) }] : []),
       ...(onMoveTo ? [{ label: 'Move to…', onSelect: () => setDialog({ mode: 'move', item: target }) }] : []),
-      ...(onTrashItem ? [{ label: 'Move to Trash', onSelect: () => void trashItem(target) }] : []),
+      ...((target.kind === 'concept' ? onTrashConcept : onTrashItem) ? [{ label: 'Move to Trash', onSelect: () => void trashItem(target) }] : []),
     ];
+    if (target.kind === 'concept') return actions;
     if (target.kind === 'flowchart') return [{ label: 'Add step', onSelect: () => onAddStep(target.id) }, ...actions];
     const parentId = target.kind === 'folder' ? target.id : null;
     return [
@@ -423,6 +429,17 @@ export function FlowNavigator({
     </div>
   );
 
+  const conceptRow = (entry: KnowledgeEntry, depth: number) => (
+    <div key={entry.id} {...itemProps('concept', entry.id, entry.name, depth)} data-concept-id={entry.concept_id ?? undefined} onDragOver={(event) => event.stopPropagation()} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
+      <div className="flow-nav-entry">
+        <button type="button" tabIndex={-1} className="flow-nav-row flow-nav-file flow-nav-concept" style={{ paddingLeft: 12 + depth * 14 }} onClick={() => entry.concept_id !== null && onSelectConcept(entry.concept_id)} onContextMenu={(event) => {
+          event.preventDefault(); event.stopPropagation();
+          if (entry.concept_id !== null) openMenu(event, { kind: 'concept', id: entry.concept_id, entryId: entry.id, name: entry.name });
+        }}><BookOpen size={14} /><span id={`flow-name-concept-${entry.id}`} className="flow-nav-name">{entry.name}</span></button>
+      </div>
+    </div>
+  );
+
   const folderRow = (node: FolderNode, depth: number) => {
     const key = `folder-${node.entry.id}`;
     const isClosed = closed.has(key);
@@ -481,7 +498,7 @@ export function FlowNavigator({
           <div role="group">
             {node.flowcharts.map((flowchart) => flowchartRow(flowchart, depth + 1))}
             {node.children.map((child) => folderRow(child, depth + 1))}
-            {node.concepts.map((entry) => <div key={entry.id} {...itemProps('concept', entry.id, entry.name, depth + 1)} onDragOver={(event) => event.stopPropagation()} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}><div className="flow-nav-entry"><button type="button" tabIndex={-1} className="flow-nav-row flow-nav-file flow-nav-concept" style={{ paddingLeft: 12 + (depth + 1) * 14 }} onClick={() => entry.concept_id !== null && onSelectConcept(entry.concept_id)}><BookOpen size={14} /><span id={`flow-name-concept-${entry.id}`} className="flow-nav-name">{entry.name}</span></button></div></div>)}
+            {node.concepts.map((entry) => conceptRow(entry, depth + 1))}
           </div>
         )}
       </div>
@@ -542,12 +559,13 @@ export function FlowNavigator({
             />
           </InlineCreatePanel>
         )}
-        {tree.folders.length === 0 && tree.unfiled.length === 0 && <p className="flow-nav-empty">No flowcharts yet.</p>}
+        {tree.folders.length === 0 && tree.unfiled.length === 0 && tree.unfiledConcepts.length === 0 && <p className="flow-nav-empty">No flowcharts yet.</p>}
         {tree.folders.map((node) => folderRow(node, 0))}
-        {tree.unfiled.length > 0 && (
+        {(tree.unfiled.length > 0 || tree.unfiledConcepts.length > 0) && (
           <div>
             <div className="flow-nav-row flow-nav-section">Unfiled</div>
             {tree.unfiled.map((flowchart) => flowchartRow(flowchart, 0))}
+            {tree.unfiledConcepts.map((entry) => conceptRow(entry, 0))}
           </div>
         )}
 
@@ -566,7 +584,17 @@ export function FlowNavigator({
               onChange={(event) => setQuery(event.target.value)}
             />
             {matchingConcepts.map((concept) => (
-              <button key={concept.id} type="button" className="flow-nav-row flow-nav-file" onClick={() => onSelectConcept(concept.id)}>
+              <button key={concept.id} type="button" className="flow-nav-row flow-nav-file" onClick={() => onSelectConcept(concept.id)} onContextMenu={(event) => openMenu(event, { kind: 'concept', id: concept.id, name: concept.name })} onKeyDown={(event) => {
+                if (event.key === 'F2' && onRenameItem) {
+                  event.preventDefault(); event.stopPropagation();
+                  setDialog({ mode: 'rename', item: { kind: 'concept', id: concept.id, name: concept.name } });
+                }
+                if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                  event.preventDefault(); event.stopPropagation();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setMenu({ x: rect.left, y: rect.bottom, target: { kind: 'concept', id: concept.id, name: concept.name } });
+                }
+              }}>
                 <span className="flow-nav-name">{concept.name}</span>
               </button>
             ))}
@@ -584,7 +612,7 @@ export function FlowNavigator({
       </button>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.creationOnly ? menuItems(menu.target).slice(0, 2) : menuItems(menu.target)} onClose={() => setMenu(null)} />}
       {trashError && <p role="alert" className="flow-error">{trashError}</p>}
-      {dialog && <ItemDialog {...dialog} entries={entries} onClose={() => setDialog(null)} onRename={(name) => onRenameItem!(dialog.item, name)} onMove={(folderId) => onMoveTo!(dialog.item, folderId)} />}
+      {dialog && <ItemDialog {...dialog} entries={entries} onClose={() => setDialog(null)} onRename={(name) => onRenameItem!(dialog.item, name)} onMove={(folderId, entryId) => dialog.item.kind === 'concept' ? onMoveTo!(dialog.item, folderId, entryId) : onMoveTo!(dialog.item, folderId)} />}
       {viewportWidth >= 500 && <div className="flow-nav-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin={180} aria-valuemax={maxWidth} aria-valuenow={width} tabIndex={0} onKeyDown={(event) => {
         if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventDefault(); resizeSidebar(event.key === 'Home' ? 180 : event.key === 'End' ? maxWidth : width + (event.key === 'ArrowRight' ? 16 : -16)); }
       }} onPointerDown={(event) => {

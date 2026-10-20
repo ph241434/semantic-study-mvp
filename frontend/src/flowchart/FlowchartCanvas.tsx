@@ -348,6 +348,7 @@ function FlowchartCanvasInner({
       data-flowchart-id={flowchartId}
       data-node-count={nodes.length}
       data-edge-count={edges.length}
+      onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
       data-layout-valid={layout ? String(layout.validation.valid) : 'restored'}
       data-layout-aspect={layout ? layout.aspectRatio.toFixed(2) : ''}
       onKeyDownCapture={(event) => {

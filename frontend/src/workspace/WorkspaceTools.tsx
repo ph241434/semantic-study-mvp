@@ -121,7 +121,7 @@ export function WorkspaceSearch({ onClose, onSelect }: { onClose: () => void; on
   );
 }
 
-const kindNames: Record<string, string> = { knowledge_entries: 'entries', flowcharts: 'flowcharts', flow_nodes: 'steps', flow_edges: 'connections' };
+const kindNames: Record<string, string> = { knowledge_entries: 'entries', flowcharts: 'flowcharts', flow_nodes: 'steps', flow_edges: 'connections', concepts: 'concepts' };
 
 export function WorkspaceTrash({ onClose }: { onClose: () => void }) {
   const [items, setItems] = useState<TrashItem[]>([]);
@@ -146,7 +146,7 @@ export function WorkspaceTrash({ onClose }: { onClose: () => void }) {
   return <WorkspaceDialog title="Trash" onClose={onClose}>
     <div className="workspace-trash-list">
       {items.map((item) => <div className="workspace-trash-row" key={item.id}>
-        <Trash2 size={17} /><span><strong>{item.name}</strong><small>{item.kind} · {Object.entries(item.counts).map(([kind, count]) => `${count} ${kindNames[kind] ?? kind}`).join(', ')}</small></span>
+        <Trash2 size={17} /><span><strong>{item.name}</strong><small>{item.kind === 'concept_file' ? 'concept file' : item.kind} · {Object.entries(item.counts).map(([kind, count]) => `${count} ${kindNames[kind] ?? kind}`).join(', ')}</small></span>
         <button type="button" className="flow-icon-btn" disabled={busy !== null} aria-label={`Restore ${item.name}`} title="Restore" onClick={() => void restore(item.id)}><RotateCcw size={17} /></button>
       </div>)}
       {!loading && !items.length && <p className="workspace-message">Trash is empty</p>}

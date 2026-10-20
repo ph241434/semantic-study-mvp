@@ -79,6 +79,12 @@ const graph: GraphResponse = {
 const linkedConceptIds = new Set([1, 2]);
 
 describe('GraphCanvas add-to-personal-view affordance', () => {
+  it('suppresses context menus on the semantic graph and its nodes', () => {
+    render(<GraphCanvas graph={graph} rootId={1} hidden={null} linkedConceptIds={linkedConceptIds} onSelectConcept={vi.fn()} />);
+    expect(fireEvent.contextMenu(screen.getByTestId('graph-canvas'))).toBe(false);
+    expect(fireEvent.contextMenu(screen.getByTestId('node-1'))).toBe(false);
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
   });

@@ -6,7 +6,7 @@ from . import models
 
 
 def seed_database(db: Session) -> None:
-    if db.query(models.Concept).count() > 0:
+    if db.query(models.Concept).execution_options(include_deleted=True).count() > 0:
         return
 
     now = datetime.now(timezone.utc)

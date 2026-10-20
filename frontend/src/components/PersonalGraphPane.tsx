@@ -243,7 +243,7 @@ export const PersonalGraphPane = forwardRef<PersonalGraphPaneHandle, Props>(func
           + Add Node
         </button>
       </div>
-      <div className="proto-personal-canvas" data-testid="personal-graph-canvas">
+      <div className="proto-personal-canvas" data-testid="personal-graph-canvas" onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}>
         {loading && !activeView && (
           <p className="proto-status" data-testid="personal-graph-loading">
             Loading…

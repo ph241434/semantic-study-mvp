@@ -3,14 +3,17 @@ import { FolderInput, Save } from 'lucide-react';
 import type { KnowledgeEntry } from '../types';
 import { WorkspaceDialog } from './WorkspaceTools';
 
-export type SidebarItem = { kind: 'folder' | 'flowchart'; id: number; name: string };
+export type SidebarItem = { kind: 'folder' | 'flowchart'; id: number; name: string } | { kind: 'concept'; id: number; name: string; entryId?: number };
 
 export function ItemDialog({ mode, item, entries, onClose, onRename, onMove }: {
   mode: 'rename' | 'move'; item: SidebarItem; entries: KnowledgeEntry[]; onClose: () => void;
-  onRename: (name: string) => Promise<void>; onMove: (folderId: number | null) => Promise<void>;
+  onRename: (name: string) => Promise<void>; onMove: (folderId: number | null, entryId?: number | null) => Promise<void>;
 }) {
+  const conceptFiles = useMemo(() => item.kind === 'concept' ? entries.filter((entry) => entry.entry_type === 'concept' && entry.concept_id === item.id).sort((a, b) => a.id - b.id) : [], [entries, item.kind, item.id]);
+  const initialFile = item.kind === 'concept' && item.entryId !== undefined ? conceptFiles.find((entry) => entry.id === item.entryId) : conceptFiles[0];
+  const [sourceId, setSourceId] = useState<number | null>(item.kind === 'concept' ? item.entryId ?? initialFile?.id ?? null : null);
   const [name, setName] = useState(item.name);
-  const [destination, setDestination] = useState('');
+  const [destination, setDestination] = useState(item.kind === 'concept' && initialFile?.parent_id != null ? String(initialFile.parent_id) : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const folders = useMemo(() => {
@@ -32,6 +35,7 @@ export function ItemDialog({ mode, item, entries, onClose, onRename, onMove }: {
     event.preventDefault(); setBusy(true); setError(null);
     try {
       if (mode === 'rename') await onRename(name.trim());
+      else if (item.kind === 'concept') await onMove(destination ? Number(destination) : null, sourceId);
       else await onMove(destination ? Number(destination) : null);
       onClose();
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not save'); }
@@ -42,6 +46,10 @@ export function ItemDialog({ mode, item, entries, onClose, onRename, onMove }: {
     <form className="flow-form" onSubmit={submit}>
       <p className="workspace-item-name">{item.name}</p>
       {mode === 'rename' && <input className="flow-input" autoFocus value={name} aria-label="Name" maxLength={140} onChange={(event) => setName(event.target.value)} />}
+      {mode === 'move' && item.kind === 'concept' && item.entryId === undefined && conceptFiles.length > 1 && <label>File location<select className="flow-input" aria-label="File to move" value={sourceId ?? ''} onChange={(event) => {
+        const file = conceptFiles.find((entry) => entry.id === Number(event.target.value));
+        setSourceId(file?.id ?? null); setDestination(file?.parent_id != null ? String(file.parent_id) : '');
+      }}>{conceptFiles.map((entry) => <option key={entry.id} value={entry.id}>{folders.find((folder) => folder.id === entry.parent_id)?.path ?? 'Top level'} / {entry.name}</option>)}</select></label>}
       {mode === 'move' && <select className="flow-input" autoFocus aria-label="Destination folder" value={destination} onChange={(event) => setDestination(event.target.value)}><option value="">Top level</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.path}</option>)}</select>}
       {error && <p role="alert" className="flow-error">{error}</p>}
       <button type="submit" className="flow-btn flow-btn-primary" disabled={busy || (mode === 'rename' && !name.trim())}>{mode === 'rename' ? <Save size={15} /> : <FolderInput size={15} />}{busy ? 'Saving…' : title}</button>

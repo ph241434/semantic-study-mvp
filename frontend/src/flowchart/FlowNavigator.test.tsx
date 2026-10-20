@@ -199,6 +199,66 @@ describe('FlowNavigator: uncluttered rows', () => {
 
 const transfer = () => ({ effectAllowed: 'none', dropEffect: 'none', setData: vi.fn(), getData: vi.fn() });
 
+describe('concept organization menus', () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it('uses the shared concept id, not the folder-entry id, and never offers folder creation', async () => {
+    const onTrashConcept = vi.fn().mockResolvedValue(undefined);
+    renderNav({ entries: [folder(1, 'Folder', null), { id: 42, parent_id: 1, name: 'Concept file', entry_type: 'concept', concept_id: 7, sort_order: 0 }], onTrashConcept });
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Concept file' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Move to Trash']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
+    await waitFor(() => expect(onTrashConcept).toHaveBeenCalledWith(7));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const file = screen.getByRole('treeitem', { name: 'Concept file' });
+    fireEvent.keyDown(file, { key: 'F10', shiftKey: true });
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+  });
+
+  it('offers Trash from the expanded Concepts list by right click or keyboard', async () => {
+    const onTrashConcept = vi.fn().mockResolvedValue(undefined);
+    renderNav({ concepts: [{ id: 7, name: 'Library concept' } as Concept], onTrashConcept });
+    fireEvent.click(screen.getByRole('button', { name: 'Concepts 1' }));
+    const concept = screen.getByRole('button', { name: 'Library concept' });
+    fireEvent.contextMenu(concept);
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Move to Trash']);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(concept, { key: 'ContextMenu' });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
+    await waitFor(() => expect(onTrashConcept).toHaveBeenCalledWith(7));
+  });
+
+  it.each(['file', 'library'])('offers Rename and Move to for a concept %s, using the shared id and chosen file', async (source) => {
+    const onRenameItem = vi.fn().mockResolvedValue(undefined), onMoveTo = vi.fn().mockResolvedValue(undefined);
+    renderNav({ entries: [folder(1, 'Folder', null), folder(2, 'Destination', null), { id: 42, parent_id: 1, name: 'Shared', entry_type: 'concept', concept_id: 7, sort_order: 0 }], concepts: [{ id: 7, name: 'Shared' } as Concept], onRenameItem, onMoveTo, onTrashConcept: vi.fn() });
+    if (source === 'library') fireEvent.click(screen.getByRole('button', { name: 'Concepts 1' }));
+    const target = screen.getAllByRole('button', { name: 'Shared' }).find((button) => source === 'file' ? button.classList.contains('flow-nav-concept') : !button.classList.contains('flow-nav-concept'))!;
+    fireEvent.contextMenu(target);
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Move to…', 'Move to Trash']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Renamed' } });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rename' }));
+    await waitFor(() => expect(onRenameItem).toHaveBeenCalledWith(expect.objectContaining({ kind: 'concept', id: 7 }), 'Renamed'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.contextMenu(target);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to…' }));
+    expect(screen.getByRole('combobox', { name: 'Destination folder' })).toHaveValue('1');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Destination folder' }), { target: { value: '2' } });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Move to' }));
+    await waitFor(() => expect(onMoveTo).toHaveBeenCalledWith(expect.objectContaining({ kind: 'concept', id: 7 }), 2, 42));
+  });
+
+  it('keeps root-level concept files visible, focusable, and renameable by F2', () => {
+    renderNav({ entries: [{ id: 42, parent_id: null, name: 'Root concept', entry_type: 'concept', concept_id: 7, sort_order: 0 }], onRenameItem: vi.fn() });
+    const item = screen.getByRole('treeitem', { name: 'Root concept' });
+    expect(item).toHaveAttribute('tabindex', '0');
+    expect(screen.getByText('Unfiled')).toBeInTheDocument();
+    expect(screen.queryByText('No flowcharts yet.')).not.toBeInTheDocument();
+    fireEvent.keyDown(item, { key: 'F2' });
+    expect(screen.getByRole('dialog', { name: 'Rename' })).toBeInTheDocument();
+  });
+});
+
 describe('approved sidebar controls', () => {
   afterEach(() => { cleanup(); localStorage.removeItem('semanticStudy.sidebarWidth'); vi.unstubAllGlobals(); });
   it('resizes by keyboard, persists the width, and reserves 320px for the canvas', () => {
@@ -277,7 +337,7 @@ describe('approved sidebar controls', () => {
     expect(screen.getByRole('treeitem', { name: 'Security' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('appends read-only concept files in saved order and counts distinct concepts in the subtree', () => {
+  it('appends concept files in saved order and counts distinct concepts in the subtree', () => {
     const entries: KnowledgeEntry[] = [folder(1, 'Project', null), folder(2, 'Child', 1),
       { id: 3, parent_id: 1, name: 'Second file', entry_type: 'concept', concept_id: 7, sort_order: 2 },
       { id: 4, parent_id: 1, name: 'First file', entry_type: 'concept', concept_id: 7, sort_order: 1 },

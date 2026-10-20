@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from .. import workspace_service as service
+from .. import schemas, workspace_service as service
 
 
 router = APIRouter(prefix="/workspace", tags=["workspace"], route_class=service.WorkspaceRoute)
@@ -16,6 +17,25 @@ def workspace_search(q: str = Query(min_length=1, max_length=200), limit: int = 
 @router.get("/trash")
 def workspace_trash(db: Session = Depends(get_db)):
     return service.trash_list(db)
+
+
+@router.patch("/concepts/{concept_id}", response_model=schemas.ConceptRead)
+def rename_concept(concept_id: int, payload: schemas.WorkspaceConceptRename, db: Session = Depends(get_db)):
+    try:
+        return service.rename_concept(db, concept_id, payload.name)
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "A concept with that name already exists") from exc
+
+
+@router.post("/concepts/{concept_id}/move", response_model=schemas.KnowledgeEntryRead)
+def move_concept_file(concept_id: int, payload: schemas.WorkspaceConceptMove, db: Session = Depends(get_db)):
+    return service.move_concept_file(db, concept_id, payload.folder_id, payload.entry_id)
+
+
+@router.delete("/concepts/{concept_id}", status_code=204)
+def trash_concept(concept_id: int, db: Session = Depends(get_db)):
+    service.trash(db, "concept", concept_id)
 
 
 @router.post("/trash/{batch_id}/restore")

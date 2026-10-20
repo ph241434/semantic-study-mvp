@@ -30,7 +30,7 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
 const creationActions = new Map<number, number>();
 
 async function request<T>(path: string, options: RequestInit = {}, notify = false): Promise<T> {
-  const editing = Boolean(options.method && options.method !== 'GET' && /^\/(knowledge|flowcharts|flow-nodes|flow-edges|workspace\/trash)(\/|$)/.test(path));
+  const editing = Boolean(options.method && options.method !== 'GET' && /^\/(knowledge|flowcharts|flow-nodes|flow-edges|workspace\/trash|workspace\/concepts)(\/|$)/.test(path));
   const finish = editing ? beginWorkspaceEdit() : undefined;
   try {
     const before = options.method && options.method !== 'GET' ? captureHistoryContext() : undefined;
@@ -127,6 +127,9 @@ export const api = {
   createDetailedFlowchart: (nodeId: number) => request<Flowchart>(`/flow-nodes/${nodeId}/detail`, { method: 'POST' }),
   workspaceSearch: (q: string, signal?: AbortSignal) => request<WorkspaceSearchResult[]>(`/workspace/search?q=${encodeURIComponent(q)}`, { signal }),
   trash: () => request<TrashItem[]>('/workspace/trash'),
+  trashConcept: (id: number) => request<void>(`/workspace/concepts/${id}`, { method: 'DELETE' }, true),
+  renameConcept: (id: number, name: string) => request<Concept>(`/workspace/concepts/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }, true),
+  moveConcept: (id: number, payload: { folder_id: number | null; entry_id?: number | null }) => request<KnowledgeEntry>(`/workspace/concepts/${id}/move`, { method: 'POST', body: JSON.stringify(payload) }, true),
   restoreTrash: (id: number) => request<{ notice: string | null }>(`/workspace/trash/${id}/restore`, { method: 'POST' }, true),
   replayWorkspace: (id: number, redo: boolean) => request<{ changes: WorkspaceChanges }>(`/workspace/history/${id}/${redo ? 'redo' : 'undo'}`, { method: 'POST' }),
   reorganizeFlowchart: (id: number) => request<void>(`/flowcharts/${id}/reorganize`, { method: 'POST' }),

@@ -21,7 +21,12 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class Concept(Base):
+class Trashable:
+    deleted_at = Column(DateTime(timezone=True), nullable=True, index=True)
+    trash_batch_id = Column(Integer, ForeignKey("workspace_trash.id"), nullable=True, index=True)
+
+
+class Concept(Trashable, Base):
     __tablename__ = "concepts"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -80,11 +85,6 @@ class Relationship(Base):
     )
     questions = orm_relationship("Question", back_populates="relationship")
     review_attempts = orm_relationship("ReviewAttempt", back_populates="relationship")
-
-
-class Trashable:
-    deleted_at = Column(DateTime(timezone=True), nullable=True, index=True)
-    trash_batch_id = Column(Integer, ForeignKey("workspace_trash.id"), nullable=True, index=True)
 
 
 class KnowledgeEntry(Trashable, Base):

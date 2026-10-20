@@ -91,6 +91,22 @@ class ConceptUpdate(BaseModel):
         return normalized
 
 
+class WorkspaceConceptRename(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=140)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
+
+
+class WorkspaceConceptMove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    folder_id: int | None = Field(default=None, ge=1)
+    entry_id: int | None = Field(default=None, ge=1)
+
+
 class ConceptRead(ConceptBase):
     model_config = ConfigDict(from_attributes=True)
 

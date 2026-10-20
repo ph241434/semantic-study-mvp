@@ -54,7 +54,7 @@ def ensure_workspace_recovery(engine: Engine) -> None:
     WorkspaceAction.__table__.create(engine, checkfirst=True)
     inspector = inspect(engine)
     with engine.begin() as connection:
-        for table in ("knowledge_entries", "flowcharts", "flow_nodes", "flow_edges"):
+        for table in ("knowledge_entries", "flowcharts", "flow_nodes", "flow_edges", "concepts"):
             if not inspector.has_table(table):
                 continue
             names = {column["name"] for column in inspector.get_columns(table)}

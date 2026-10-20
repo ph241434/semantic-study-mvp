@@ -148,6 +148,17 @@ const ready = () => waitFor(() => expect(screen.getByTestId('rf')).toBeInTheDocu
 const setTransform = (transform: [number, number, number]) => act(() => rf.store.setState({ transform }));
 
 describe('FlowchartCanvas', () => {
+  it('suppresses context menus on the graph, nodes, and edges without relayout', async () => {
+    render(<FlowchartCanvas detail={parent} {...baseProps()} />);
+    await ready();
+    const layouts = spies.layout;
+    expect(fireEvent.contextMenu(canvas())).toBe(false);
+    expect(fireEvent.contextMenu(screen.getByTestId('node-n1'))).toBe(false);
+    expect(fireEvent.contextMenu(screen.getByTestId('edge-e1'))).toBe(false);
+    expect(spies.layout).toBe(layouts);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     spies.layout = 0;
     spies.validate = 0;

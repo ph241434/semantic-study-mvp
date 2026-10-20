@@ -87,4 +87,43 @@ describe('workspace search and accessible dialogs', () => {
     expect(await screen.findByText('Trash is empty')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Restored to the top level.');
   });
+
+  it('lets the library choose which concept file to move without restricting valid folders', async () => {
+    const entries = [
+      { id: 1, name: 'First', parent_id: null, entry_type: 'folder' as const, concept_id: null, sort_order: 0 },
+      { id: 2, name: 'Second', parent_id: null, entry_type: 'folder' as const, concept_id: null, sort_order: 1 },
+      { id: 10, name: 'Shared', parent_id: 1, entry_type: 'concept' as const, concept_id: 1, sort_order: 0 },
+      { id: 11, name: 'Shared', parent_id: 2, entry_type: 'concept' as const, concept_id: 1, sort_order: 0 },
+    ];
+    const onMove = vi.fn().mockResolvedValue(undefined);
+    render(<ItemDialog mode="move" item={{ kind: 'concept', id: 1, name: 'Shared' }} entries={entries} onClose={vi.fn()} onRename={vi.fn()} onMove={onMove} />);
+    expect(screen.getByRole('combobox', { name: 'File to move' })).toHaveValue('10');
+    expect(within(screen.getByRole('combobox', { name: 'Destination folder' })).getAllByRole('option').map((item) => item.textContent)).toEqual(['Top level', 'First', 'Second']);
+    fireEvent.change(screen.getByRole('combobox', { name: 'File to move' }), { target: { value: '11' } });
+    expect(screen.getByRole('combobox', { name: 'Destination folder' })).toHaveValue('2');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Destination folder' }), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Move to' }));
+    await waitFor(() => expect(onMove).toHaveBeenCalledWith(null, 11));
+  });
+
+  it('files a library-only concept and keeps rejected renames open', async () => {
+    const onMove = vi.fn().mockResolvedValue(undefined);
+    const props = { item: { kind: 'concept' as const, id: 7, name: 'Unfiled' }, entries: [], onClose: vi.fn(), onRename: vi.fn().mockRejectedValue(new Error('Name already exists')), onMove };
+    const view = render(<ItemDialog mode="move" {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Move to' }));
+    await waitFor(() => expect(onMove).toHaveBeenCalledWith(null, null));
+    view.rerender(<ItemDialog mode="rename" {...props} />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Taken' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Name already exists');
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Taken');
+  });
+
+  it('does not silently switch to another concept file if the originally selected file disappears', async () => {
+    const onMove = vi.fn().mockRejectedValue(new Error('Concept file not found'));
+    render(<ItemDialog mode="move" item={{ kind: 'concept', id: 7, name: 'Shared', entryId: 42 }} entries={[{ id: 43, name: 'Shared', entry_type: 'concept', concept_id: 7, parent_id: null, sort_order: 0 }]} onMove={onMove} onRename={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Move to' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Concept file not found');
+    expect(onMove).toHaveBeenCalledWith(null, 42);
+  });
 });

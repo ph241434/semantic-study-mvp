@@ -94,6 +94,8 @@ describe('PersonalGraphPane', () => {
     const node = await screen.findByTestId('node-100');
     expect(node).toHaveAttribute('data-x', '250');
     expect(node).toHaveAttribute('data-y', '175');
+    expect(fireEvent.contextMenu(screen.getByTestId('personal-graph-canvas'))).toBe(false);
+    expect(fireEvent.contextMenu(node)).toBe(false);
   });
 
   it('calls updateGraphViewNode exactly once on drag stop', async () => {

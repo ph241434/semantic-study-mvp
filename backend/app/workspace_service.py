@@ -16,7 +16,7 @@ from . import models
 current_request = ContextVar("workspace_request", default=None)
 ROW_MODELS = {
     model.__tablename__: model
-    for model in (models.KnowledgeEntry, models.Flowchart, models.FlowNode, models.FlowEdge)
+    for model in (models.KnowledgeEntry, models.Flowchart, models.FlowNode, models.FlowEdge, models.Concept)
 }
 CONTENT_MODELS = tuple(ROW_MODELS.values())
 
@@ -66,6 +66,14 @@ def difference(before: dict, after: dict) -> tuple[dict, dict]:
 
 def affected(db, before: dict, after: dict) -> dict:
     diagrams = set()
+    changed_concepts = {int(item_id) for item_id in before.get("concepts", {})}
+    if changed_concepts:
+        diagrams.update(row[0] for row in db.execute(
+            select(models.FlowNode.__table__.c.flowchart_id).where(
+                models.FlowNode.__table__.c.concept_id.in_(changed_concepts),
+                models.FlowNode.__table__.c.deleted_at.is_(None),
+            )
+        ))
     for table in ("flow_nodes", "flow_edges"):
         for row in list(before.get(table, {}).values()) + list(after.get(table, {}).values()):
             if row:
@@ -86,7 +94,8 @@ def affected(db, before: dict, after: dict) -> dict:
             )
         )
     return {
-        "entries": bool(before.get("knowledge_entries")),
+        "entries": bool(before.get("knowledge_entries") or changed_concepts),
+        "concepts": bool(changed_concepts),
         "flowcharts": bool(before.get("flowcharts") or before.get("flow_nodes") or before.get("flow_edges")),
         "diagram_ids": sorted(diagrams),
         "trash": any(
@@ -101,12 +110,16 @@ def mutation_label(request) -> str:
     if path.endswith('/detail'):
         return 'Create detailed flowchart'
     if path.endswith("/move"):
+        if path.startswith("/workspace/concepts/"):
+            return "Move concept file"
         return "Move folder" if path.startswith("/knowledge") else "Move flowchart"
     if path.endswith("/reorganize"):
         return "Reorganize diagram"
     if path.endswith("/restore"):
         return "Restore from Trash"
-    noun = "folder" if path.startswith("/knowledge") else "step" if "flow-nodes" in path or path.endswith("/nodes") else "connection" if "edge" in path else "flowchart"
+    if path.startswith("/workspace/concepts/") and request.method == "PATCH":
+        return "Rename concept"
+    noun = "concept" if path.startswith("/workspace/concepts/") else "folder" if path.startswith("/knowledge") else "step" if "flow-nodes" in path or path.endswith("/nodes") else "connection" if "edge" in path else "flowchart"
     return f"{'Move to Trash:' if request.method == 'DELETE' else 'Create' if request.method == 'POST' else 'Edit'} {noun}"
 
 
@@ -181,8 +194,58 @@ def raw_item(db, model, item_id):
     return db.query(model).execution_options(include_deleted=True).filter(model.id == item_id).first()
 
 
+def rename_concept(db, concept_id: int, name: str):
+    concept = db.query(models.Concept).filter_by(id=concept_id).first()
+    if concept is None:
+        raise HTTPException(404, "Concept not found")
+    if concept.name == name:
+        return concept
+    duplicate = db.query(models.Concept).execution_options(include_deleted=True).filter(
+        models.Concept.name == name, models.Concept.id != concept_id,
+    ).first()
+    if duplicate is not None:
+        raise HTTPException(409, "A concept with that name already exists, possibly in Trash")
+    concept.name = name
+    # A concept has one shared name, including file entries awaiting restoration.
+    for entry in db.query(models.KnowledgeEntry).execution_options(include_deleted=True).filter_by(concept_id=concept_id, entry_type="concept"):
+        entry.name = name
+    db.flush()
+    return concept
+
+
+def move_concept_file(db, concept_id: int, folder_id: int | None, entry_id: int | None):
+    concept = db.query(models.Concept).filter_by(id=concept_id).first()
+    if concept is None:
+        raise HTTPException(404, "Concept not found")
+    if folder_id is not None:
+        folder = db.query(models.KnowledgeEntry).filter_by(id=folder_id, entry_type="folder").first()
+        if folder is None:
+            raise HTTPException(400, "Destination must be an available folder")
+    files = db.query(models.KnowledgeEntry).filter_by(concept_id=concept_id, entry_type="concept")
+    if entry_id is not None:
+        entry = files.filter_by(id=entry_id).first()
+        if entry is None:
+            raise HTTPException(404, "Concept file not found")
+    else:
+        existing = files.order_by(models.KnowledgeEntry.id).all()
+        if len(existing) > 1:
+            raise HTTPException(409, "Choose which concept file to move")
+        entry = existing[0] if existing else None
+    if entry is not None and entry.parent_id == folder_id:
+        return entry
+    siblings = db.query(models.KnowledgeEntry).filter_by(parent_id=folder_id).all()
+    order = max((item.sort_order for item in siblings), default=-1) + 1
+    if entry is None:
+        entry = models.KnowledgeEntry(name=concept.name, concept_id=concept_id, entry_type="concept", parent_id=folder_id, sort_order=order)
+        db.add(entry)
+    else:
+        entry.parent_id, entry.sort_order = folder_id, order
+    db.flush()
+    return entry
+
+
 def trash(db, kind: str, item_id: int):
-    model = {"folder": models.KnowledgeEntry, "flowchart": models.Flowchart, "node": models.FlowNode, "edge": models.FlowEdge}[kind]
+    model = {"folder": models.KnowledgeEntry, "flowchart": models.Flowchart, "node": models.FlowNode, "edge": models.FlowEdge, "concept": models.Concept}[kind]
     item = db.query(model).filter(model.id == item_id).first()
     if item is None:
         raise HTTPException(404, "Item not found")
@@ -194,7 +257,7 @@ def trash(db, kind: str, item_id: int):
     records = [item]
     chart_ids = {item_id} if kind == "flowchart" else set()
     if kind == "folder":
-        entries = db.query(models.KnowledgeEntry).all()
+        entries = db.query(models.KnowledgeEntry).execution_options(include_deleted=True).filter(models.KnowledgeEntry.deleted_at.is_(None)).all()
         ids = {item_id}
         while True:
             children = {entry.id for entry in entries if entry.parent_id in ids}
@@ -330,7 +393,8 @@ def replay(db, action_id: int, redo: bool):
             if values is None:
                 if record is None:
                     continue
-                batch = models.WorkspaceTrash(kind={"knowledge_entries": "folder", "flowcharts": "flowchart", "flow_nodes": "node", "flow_edges": "edge"}[table], item_id=record.id, name=getattr(record, "name", getattr(record, "label", None)) or "Connection")
+                kind = "concept_file" if table == "knowledge_entries" and record.entry_type == "concept" else {"knowledge_entries": "folder", "flowcharts": "flowchart", "flow_nodes": "node", "flow_edges": "edge", "concepts": "concept"}[table]
+                batch = models.WorkspaceTrash(kind=kind, item_id=record.id, name=getattr(record, "name", getattr(record, "label", None)) or "Connection")
                 db.add(batch)
                 db.flush()
                 record.deleted_at, record.trash_batch_id = models.utc_now(), batch.id

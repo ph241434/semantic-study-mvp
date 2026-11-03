@@ -25,6 +25,7 @@ import {
   parseEdgeElementId,
   parseNodeElementId,
   type FlowRfNode,
+  type RecallNodeState,
 } from './flowAdapter';
 import type { Point } from './elkLayout';
 import { layoutFlowchart, type ValidatedFlowLayout } from './flowLayout';
@@ -55,6 +56,9 @@ type Props = {
   onCancelEditNode: () => void;
   focusRequest?: { nodeId: number; requestId: number };
   restoreRequest?: { id: number; view?: FlowchartViewState };
+  /** Present while a memory recall test runs: the steps taking part, by node id. Editing gestures are switched off. */
+  recall?: ReadonlyMap<number, RecallNodeState>;
+  onRecallAnswer?: (nodeId: number, knew: boolean) => void;
 };
 
 /**
@@ -145,6 +149,8 @@ function FlowchartCanvasInner({
   onCancelEditNode,
   focusRequest,
   restoreRequest,
+  recall,
+  onRecallAnswer,
 }: Props) {
   const flowchartId = detail.flowchart.id;
   const rf = useReactFlow();
@@ -175,8 +181,8 @@ function FlowchartCanvasInner({
   const viewportRef = useRef<Viewport>(initial?.viewport ?? { x: 0, y: 0, zoom: 1 });
   const appliedSignature = useRef<string | null>(initial ? signature : null);
   const appliedRevision = useRef(layoutRevision);
-  const callbacks = useRef({ onSelectNode, onSelectEdge, onClearSelection, onOpenDetail, onNodeMoved, onConnect, onRenameNode, onCancelEditNode });
-  callbacks.current = { onSelectNode, onSelectEdge, onClearSelection, onOpenDetail, onNodeMoved, onConnect, onRenameNode, onCancelEditNode };
+  const callbacks = useRef({ onSelectNode, onSelectEdge, onClearSelection, onOpenDetail, onNodeMoved, onConnect, onRenameNode, onCancelEditNode, onRecallAnswer });
+  callbacks.current = { onSelectNode, onSelectEdge, onClearSelection, onOpenDetail, onNodeMoved, onConnect, onRenameNode, onCancelEditNode, onRecallAnswer };
 
   const saveState = useCallback(() => {
     if (appliedSignature.current === null) return;
@@ -300,6 +306,12 @@ function FlowchartCanvasInner({
     const selectedElementId = selectedNodeId !== null ? nodeElementId(selectedNodeId) : null;
     const editingElementId = editingNodeId !== null ? nodeElementId(editingNodeId) : null;
     return nodes.map((node) => {
+      const recallId = recall ? parseNodeElementId(node.id) : null;
+      const recallState = recallId !== null ? recall?.get(recallId) : undefined;
+      if (recallId !== null && recallState) {
+        // The real label stays in data.label so the box keeps its size and the layout never re-runs.
+        return { ...node, data: { ...node.data, recall: { state: recallState, onAnswer: (knew: boolean) => callbacks.current.onRecallAnswer?.(recallId, knew) } } };
+      }
       if (node.id !== selectedElementId && node.id !== editingElementId) return node;
       const next = node.id === selectedElementId ? { ...node, selected: true } : node;
       if (node.id !== editingElementId) return next;
@@ -316,7 +328,7 @@ function FlowchartCanvasInner({
         },
       };
     });
-  }, [nodes, selectedNodeId, editingNodeId]);
+  }, [nodes, selectedNodeId, editingNodeId, recall]);
 
   const edges = useMemo(() => {
     const built = buildFlowEdges(detail, layout, routed);
@@ -348,6 +360,7 @@ function FlowchartCanvasInner({
       data-flowchart-id={flowchartId}
       data-node-count={nodes.length}
       data-edge-count={edges.length}
+      data-recall={recall ? 'true' : undefined}
       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
       data-layout-valid={layout ? String(layout.validation.valid) : 'restored'}
       data-layout-aspect={layout ? layout.aspectRatio.toFixed(2) : ''}
@@ -361,7 +374,7 @@ function FlowchartCanvasInner({
           event.preventDefault(); event.stopPropagation();
           if (element.classList.contains('react-flow__node') && nodeId !== null) callbacks.current.onSelectNode(nodeId);
           else if (edgeId !== null) callbacks.current.onSelectEdge(edgeId);
-        } else if (element.classList.contains('react-flow__node') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+        } else if (!recall && element.classList.contains('react-flow__node') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
           event.preventDefault(); event.stopPropagation();
           const node = nodesRef.current.find((item) => item.id === element.dataset.id);
           if (!node) return;
@@ -407,6 +420,8 @@ function FlowchartCanvasInner({
           if (id !== null) callbacks.current.onNodeMoved(id, { ...node.position });
         }}
         onConnect={onConnectNodes}
+        nodesDraggable={!recall}
+        nodesConnectable={!recall}
         onMoveEnd={onMoveEnd}
         onInit={() => {
           if (!initial) viewportRef.current = rf.getViewport();

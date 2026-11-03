@@ -231,6 +231,25 @@ describe('FlowchartCanvas', () => {
     expect(spies.layout).toBe(1);
   });
 
+  it('passes recall state to the nodes and turns off editing gestures without laying out again', async () => {
+    const props = baseProps();
+    const view = render(<FlowchartCanvas detail={parent} {...props} />); await ready();
+    expect(rf.props.nodesDraggable).toBe(true);
+
+    const onRecallAnswer = vi.fn();
+    view.rerender(<FlowchartCanvas detail={parent} {...props} recall={new Map([[2, 'pending' as const]])} onRecallAnswer={onRecallAnswer} />);
+    expect(spies.layout).toBe(1);
+    expect(canvas()).toHaveAttribute('data-recall', 'true');
+    expect(rf.props.nodesDraggable).toBe(false);
+    expect(rf.props.nodesConnectable).toBe(false);
+    const recalled = rf.props.nodes.find((item: any) => item.id === 'n2');
+    expect(recalled.data.label).toBe('Send'); // kept for sizing; the node view decides what to show
+    expect(recalled.data.recall.state).toBe('pending');
+    recalled.data.recall.onAnswer(true);
+    expect(onRecallAnswer).toHaveBeenCalledWith(2, true);
+    expect(rf.props.nodes.find((item: any) => item.id === 'n1').data.recall).toBeUndefined();
+  });
+
   it('lays out once, validates the result, and flows top to bottom', async () => {
     render(<FlowchartCanvas detail={parent} {...baseProps()} />);
     await ready();

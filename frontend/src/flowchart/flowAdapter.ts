@@ -20,7 +20,12 @@ export type FlowNodeData = Record<string, unknown> & {
   height: number;
   /** Set only for the single node currently being renamed inline on the canvas (see FlowchartCanvas.renderNodes). */
   editing?: NodeLabelEditing;
+  /** Set only while a memory recall test is running and this step is part of it (see FlowchartCanvas.renderNodes). */
+  recall?: { state: RecallNodeState; onAnswer: (knew: boolean) => void };
 };
+
+/** hidden: shown as "?"; pending: revealed, waiting for Knew it / Didn't know; knew / missed: answered. */
+export type RecallNodeState = 'hidden' | 'pending' | 'knew' | 'missed';
 
 export type FlowEdgeData = Record<string, unknown> & {
   edgeType: string;

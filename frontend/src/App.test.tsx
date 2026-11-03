@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GraphResponse, WorkspaceSearchResult } from './types';
@@ -32,6 +32,7 @@ vi.mock('./api/client', () => ({
 
 import { api } from './api/client';
 import App from './App';
+import { HELP_STORAGE_KEY } from './workspace/WorkspaceHelp';
 
 const entries = [
   { id: 1, parent_id: null, name: 'Algorithms', entry_type: 'folder' as const, concept_id: null, sort_order: 0 },
@@ -83,13 +84,15 @@ const flowchartSummary = {
 
 async function openKnowledgeBrowser() {
   await screen.findByTestId('mock-flowchart-canvas');
-  fireEvent.click(screen.getByRole('button', { name: 'Knowledge browser' }));
+  // Retain coverage for legacy history links without exposing a new entry point in the workspace.
+  act(() => window.dispatchEvent(new PopStateEvent('popstate', { state: { mode: 'filesystem', folderId: null } })));
   await screen.findByTestId('knowledge-list');
 }
 
 describe('App top-level navigation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.setItem(HELP_STORAGE_KEY, JSON.stringify({ seen: true, showOnStartup: false }));
     window.history.replaceState(null, '', '/');
     vi.mocked(api.knowledge).mockResolvedValue(entries);
     vi.mocked(api.graph).mockResolvedValue(graphResponse);
@@ -101,18 +104,22 @@ describe('App top-level navigation', () => {
 
   afterEach(() => {
     cleanup();
+    localStorage.removeItem(HELP_STORAGE_KEY);
+    vi.restoreAllMocks();
   });
 
   it('opens on the flowchart workspace, not the knowledge browser or a concept graph', async () => {
     render(<App />);
 
     expect(await screen.findByTestId('mock-flowchart-canvas')).toHaveAttribute('data-flowchart-id', '5');
-    expect(screen.getByTestId('flow-breadcrumb')).toHaveTextContent('Gmail Encryption System');
+    expect(screen.getByTestId('flow-breadcrumb')).toBeEmptyDOMElement();
+    expect(screen.queryByRole('button', { name: 'Knowledge browser' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Help' })).toBeInTheDocument();
     expect(screen.queryByTestId('knowledge-list')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mock-graph-canvas')).not.toBeInTheDocument();
   });
 
-  it('keeps the knowledge browser one click away from the workspace, and the way back', async () => {
+  it('preserves legacy knowledge history links and the way back without a workspace entry point', async () => {
     render(<App />);
     await openKnowledgeBrowser();
 
@@ -122,6 +129,41 @@ describe('App top-level navigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Flowcharts' }));
     expect(await screen.findByTestId('mock-flowchart-canvas')).toBeInTheDocument();
+  });
+
+  it('opens Help only on the first visit and always permits manual reopening', async () => {
+    localStorage.removeItem(HELP_STORAGE_KEY);
+    const first = render(<App />);
+    const help = await screen.findByRole('dialog', { name: 'Help' });
+    expect(within(help).getByRole('heading', { name: 'Files and Diagrams' })).toBeInTheDocument();
+    expect(within(help).getByRole('checkbox', { name: 'Show Help on startup' })).not.toBeChecked();
+    fireEvent.click(within(help).getByRole('button', { name: 'Got it' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    first.unmount();
+    render(<App />);
+    await screen.findByTestId('mock-flowchart-canvas');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const trigger = screen.getByRole('button', { name: 'Help' });
+    trigger.focus(); fireEvent.click(trigger);
+    fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('remembers the startup preference across visits, including an empty workspace', async () => {
+    vi.mocked(api.flowcharts).mockResolvedValue([]);
+    const first = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Help' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show Help on startup' }));
+    first.unmount();
+    const next = render(<App />);
+    const help = await screen.findByRole('dialog', { name: 'Help' });
+    expect(within(help).getByRole('checkbox')).toBeChecked();
+    fireEvent.click(within(help).getByRole('checkbox'));
+    next.unmount();
+    render(<App />);
+    await screen.findByRole('button', { name: 'Create your first flowchart' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('opening a concept file from the knowledge browser switches to the concept graph with the combined breadcrumb', async () => {

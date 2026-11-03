@@ -1435,6 +1435,28 @@ textarea {
 .flow-zoom-value span { padding-right: 5px; }
 .react-flow__node:focus-visible, .react-flow__edge:focus-visible { outline: 3px solid #38d8cc; outline-offset: 5px; }
 .workspace-tools { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.flow-topbar-spacer { flex: 1; min-width: 0; }
+.workspace-help { font-size: 13px; line-height: 1.6; color: #c4d0dc; overflow-wrap: anywhere; }
+.workspace-help-dialog { color-scheme: dark; scrollbar-color: #566574 #151a21; scrollbar-width: thin; }
+.workspace-help-dialog::-webkit-scrollbar { width: 8px; }
+.workspace-help-dialog::-webkit-scrollbar-track { background: #151a21; }
+.workspace-help-dialog::-webkit-scrollbar-thumb { background: #566574; border-radius: 4px; border: 2px solid #151a21; }
+.workspace-help section + section { margin-top: 22px; }
+.workspace-help h3 { margin: 0 0 8px; font-size: 14px; font-weight: 650; color: #f3f6fa; }
+.workspace-help p { margin: 0 0 12px; }
+.workspace-help-types { margin: 0; }
+.workspace-help-types > div { padding: 12px 0; border-bottom: 1px solid #323b46; }
+.workspace-help-types dt { display: flex; align-items: center; gap: 8px; font-weight: 600; color: #edf2f7; }
+.workspace-help-types dt svg { flex-shrink: 0; color: #8cbec5; }
+.workspace-help-types dd { margin: 6px 0 0 25px; }
+.workspace-help-types small { display: block; margin-top: 4px; font-size: 12px; color: #a6b5c4; }
+.workspace-help-types + p { margin-top: 14px; }
+.workspace-help-example { padding-left: 12px; border-left: 2px solid #5c999e; }
+.workspace-help ul { margin: 0; padding-left: 20px; }
+.workspace-help li + li { margin-top: 8px; }
+.workspace-help-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 22px; padding-top: 14px; border-top: 1px solid #323b46; }
+.workspace-help-footer label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.workspace-help-footer input { accent-color: #38d8cc; width: 16px; height: 16px; }
 .workspace-tools .flow-icon-btn { width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .workspace-tools button:disabled { opacity: 0.4; cursor: default; }
 .workspace-history-error { color: #ffb7a3; font-size: 12px; max-width: 230px; overflow-wrap: anywhere; }
@@ -1944,3 +1966,83 @@ textarea {
     max-height: 55%;
   }
 }
+
+/* --- Memory recall (optional; only rendered while the setting is on) ------------------------------------------------ */
+.workspace-settings { font-size: 13px; line-height: 1.55; color: #c4d0dc; }
+.workspace-setting { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.workspace-setting input { flex-shrink: 0; width: 16px; height: 16px; margin-top: 2px; accent-color: #38d8cc; }
+.workspace-setting strong { display: block; color: #f3f6fa; font-weight: 650; }
+.workspace-setting small { display: block; margin-top: 3px; font-size: 12px; color: #a6b5c4; }
+.workspace-settings p { margin: 12px 0 0; color: #f59f7d; }
+
+.flow-recall-anchor { position: relative; }
+.flow-recall-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: rgba(56, 216, 204, 0.22); color: #9ff0e8; font-size: 10px; line-height: 16px; text-align: center; }
+.flow-recall-menu { position: absolute; z-index: 40; top: calc(100% + 6px); right: 0; width: 280px; max-width: calc(100vw - 32px); padding: 12px; border: 1px solid #45525f; border-radius: 8px; background: #151b22; box-shadow: 0 8px 24px #0006; color: #c4d0dc; font-size: 12px; }
+.flow-recall-menu > .flow-btn { width: 100%; }
+.flow-recall-menu h3 { margin: 14px 0 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #a6b5c4; }
+.flow-recall-menu p { margin: 0; color: #a6b5c4; }
+.flow-recall-menu ul { margin: 0; padding: 0; list-style: none; max-height: 260px; overflow-y: auto; }
+.flow-recall-menu li + li { margin-top: 8px; }
+.flow-recall-menu button:not(.flow-btn) { padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.flow-recall-menu button:not(.flow-btn):hover { color: #f8f7f2; text-decoration: underline; }
+.flow-recall-flowchart { display: block; font-weight: 700; color: #edf2f7 !important; }
+.flow-recall-concepts { display: flex; flex-wrap: wrap; gap: 2px 10px; padding-left: 10px; color: #8cbec5; }
+
+.flow-recall-banner { position: absolute; z-index: 25; bottom: 64px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: calc(100% - 32px); padding: 8px 10px 8px 14px; border: 1px solid #45525f; border-radius: 8px; background: #151b22; box-shadow: 0 2px 8px #0004; color: #e4eaf0; font-size: 13px; }
+.flow-recall-banner .flow-btn { min-height: 28px; padding: 0 10px; font-size: 12px; }
+
+.flow-node-recall-hidden { --node-fill: #10151d !important; --node-stroke: #5d6a78 !important; color: #8d9aa8; border-style: dashed !important; }
+.flow-node-recall-hidden .flow-node-svg polygon { stroke-dasharray: 5 4; }
+.flow-node-recall-mark { font-size: 20px; font-weight: 800; }
+.flow-node-recall-pending { --node-stroke: #e8c46a !important; }
+.flow-node-recall-knew { --node-stroke: #5fd39a !important; }
+.flow-node-recall-missed { --node-stroke: #f59f7d !important; }
+.flow-recall-answer { position: absolute; z-index: 5; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); display: flex; gap: 6px; white-space: nowrap; }
+.flow-recall-answer button { height: 26px; padding: 0 10px; border: 1px solid #45525f; border-radius: 6px; background: #151b22; color: #e4eaf0; font-size: 12px; font-weight: 700; cursor: pointer; }
+.flow-recall-knew:hover { border-color: #5fd39a; }
+.flow-recall-missed:hover { border-color: #f59f7d; }
+
+.flow-recall-menu > .flow-btn + .flow-btn { margin-top: 6px; }
+
+.recall-review-dialog { width: min(640px, calc(100vw - 32px)); }
+.recall-review-intro { margin: 0 0 14px; font-size: 13px; line-height: 1.5; color: #a6b5c4; }
+.recall-review-list { margin: 0; padding: 0; list-style: none; counter-reset: review; max-height: min(60vh, 520px); overflow-y: auto; }
+.recall-review-row { counter-increment: review; position: relative; padding: 10px 4px 10px 30px; border-bottom: 1px solid #323b46; }
+.recall-review-row::before { content: counter(review); position: absolute; left: 4px; top: 13px; width: 18px; color: #6f7d8c; font-size: 12px; font-weight: 700; text-align: right; }
+.recall-review-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.recall-review-main .flow-btn { min-height: 28px; padding: 0 10px; font-size: 12px; flex-shrink: 0; }
+.recall-review-name { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: #edf2f7; font: inherit; font-size: 14px; font-weight: 650; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.recall-review-name:hover { text-decoration: underline; }
+.recall-review-due { flex-shrink: 0; padding: 0 6px; border-radius: 4px; background: rgba(245, 159, 125, 0.16); color: #f59f7d; font-size: 10px; font-weight: 800; text-transform: uppercase; }
+.recall-review-need { flex-shrink: 0; width: 72px; height: 6px; border-radius: 3px; background: #26303b; overflow: hidden; }
+.recall-review-need > span { display: block; height: 100%; border-radius: 3px; }
+.recall-review-need-high > span { background: #f59f7d; }
+.recall-review-need-medium > span { background: #e8c46a; }
+.recall-review-need-low > span { background: #5fd39a; }
+.recall-review-level { flex-shrink: 0; width: 52px; color: #a6b5c4; font-size: 12px; }
+.recall-review-meta { display: block; margin-top: 3px; color: #8d9aa8; font-size: 12px; }
+.recall-review-concepts { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 4px; }
+.recall-review-concepts button, .recall-review-unopened button { padding: 0; border: 0; background: none; color: #8cbec5; font: inherit; font-size: 12px; cursor: pointer; }
+.recall-review-concepts button:hover, .recall-review-unopened button:hover { text-decoration: underline; }
+.recall-review-unopened { margin-top: 14px; color: #a6b5c4; font-size: 13px; }
+.recall-review-unopened summary { cursor: pointer; font-weight: 650; }
+.recall-review-unopened ul { margin: 8px 0 0; padding: 0; list-style: none; max-height: 200px; overflow-y: auto; }
+.recall-review-unopened li { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; }
+.recall-review-unopened li button { color: #c4d0dc; font-size: 13px; }
+.recall-review-unopened small { color: #6f7d8c; }
+@media (max-width: 520px) {
+  .recall-review-level { display: none; }
+  .recall-review-need { width: 44px; }
+}
+
+/* Flowcharts in recall: a faint tint plus a thin left bar, green / yellow / red by how badly they need revisiting.
+   Drawn on a pseudo-element so the row's own hover / active / drop-target backgrounds still show through. */
+.flow-nav-recall { position: relative; }
+.flow-nav-recall::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(90deg, var(--recall-bar) 0 2px, var(--recall-tint) 2px); }
+.flow-nav-recall-low { --recall-bar: rgba(95, 211, 154, 0.55); --recall-tint: rgba(95, 211, 154, 0.07); }
+.flow-nav-recall-medium { --recall-bar: rgba(232, 196, 106, 0.6); --recall-tint: rgba(232, 196, 106, 0.08); }
+.flow-nav-recall-high { --recall-bar: rgba(245, 159, 125, 0.65); --recall-tint: rgba(245, 159, 125, 0.09); }
+.flow-nav-recall-empty { --recall-bar: rgba(166, 181, 196, 0.45); --recall-tint: transparent; }
+.flow-nav-recall-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.recall-review-remove { flex-shrink: 0; padding: 0; border: 0; background: none; color: #8d9aa8; font: inherit; font-size: 12px; cursor: pointer; }
+.recall-review-remove:hover { color: #f59f7d; text-decoration: underline; }

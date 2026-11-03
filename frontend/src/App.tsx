@@ -8,20 +8,22 @@ import { KnowledgePage } from './pages/KnowledgePage';
 import type { FilesystemBreadcrumbSegment, KnowledgeEntry, TrailEntry, WorkspaceSearchResult } from './types';
 import { subscribeWorkspaceChanges } from './workspace/history';
 import { WorkspaceSearch, WorkspaceToolbar, WorkspaceTrash } from './workspace/WorkspaceTools';
+import { shouldOpenHelp, WorkspaceHelp } from './workspace/WorkspaceHelp';
+import { WorkspaceSettings } from './workspace/WorkspaceSettings';
 
 type Screen =
   | { mode: 'flowchart' }
   | { mode: 'filesystem'; folderId: number | null }
   | { mode: 'graph'; originFolderId: number | null; trail: TrailEntry[] };
 
-// The flowchart workspace is the primary screen; the knowledge browser and concept explorer stay one click away.
+// Legacy screens remain available to existing search results and navigation history.
 const INITIAL_SCREEN: Screen = { mode: 'flowchart' };
 
 function App() {
   const [entries, setEntries] = useState<KnowledgeEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>(INITIAL_SCREEN);
-  const [dialog, setDialog] = useState<'search' | 'trash' | null>(null);
+  const [dialog, setDialog] = useState<'search' | 'trash' | 'help' | 'settings' | null>(() => shouldOpenHelp() ? 'help' : null);
   const [searchTarget, setSearchTarget] = useState<{ flowchartId?: number; nodeId?: number; folderId?: number; requestId: number }>();
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
   // Kept here so each flowchart's positions / pan / zoom survive leaving and returning to the workspace.
@@ -131,12 +133,11 @@ function App() {
     }
   }
 
-  const workspaceTools = <WorkspaceToolbar onSearch={() => setDialog('search')} onTrash={() => setDialog('trash')} />;
+  const workspaceTools = <WorkspaceToolbar onSearch={() => setDialog('search')} onTrash={() => setDialog('trash')} onHelp={() => setDialog('help')} onSettings={() => setDialog('settings')} />;
   const content = screen.mode === 'flowchart' ? (
       <FlowchartPage
         entries={entries}
         viewStates={viewStates}
-        onOpenKnowledge={() => navigate({ mode: 'filesystem', folderId: null })}
         onEntryCreated={handleEntryCreated}
         onEntriesChanged={handleEntriesChanged}
         workspaceTools={workspaceTools}
@@ -168,6 +169,8 @@ function App() {
     {workspaceNotice && <div className="workspace-notice" role="status">{workspaceNotice}<button type="button" onClick={() => setWorkspaceNotice(null)} aria-label="Dismiss notice">Close</button></div>}
     {dialog === 'search' && <WorkspaceSearch onClose={() => setDialog(null)} onSelect={selectSearchResult} />}
     {dialog === 'trash' && <WorkspaceTrash onClose={() => setDialog(null)} />}
+    {dialog === 'help' && <WorkspaceHelp onClose={() => setDialog(null)} />}
+    {dialog === 'settings' && <WorkspaceSettings onClose={() => setDialog(null)} />}
   </>;
 }
 

@@ -13,6 +13,7 @@ from .routers import (
     graph_views,
     knowledge,
     questions,
+    recall,
     relationships,
     search,
     study,
@@ -82,6 +83,7 @@ app.include_router(flowcharts.router)
 app.include_router(knowledge.router)
 app.include_router(questions.router)
 app.include_router(study.router)
+app.include_router(recall.router)
 app.include_router(workspace.router)
 app.include_router(dashboard.router)
 app.include_router(search.router)

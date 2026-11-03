@@ -498,6 +498,63 @@ class FlowchartDetail(BaseModel):
     edges: list[FlowEdgeRead]
 
 
+class RecallViews(BaseModel):
+    node_ids: list[int] = Field(max_length=500)
+
+
+class RecallResult(BaseModel):
+    node_id: int
+    knew: bool
+
+
+class FlowNodeMemoryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    node_id: int
+    last_viewed_at: datetime | None
+    last_tested_at: datetime | None
+    review_interval_days: int
+    knew_count: int
+    missed_count: int
+
+
+class RecallNodeState(BaseModel):
+    node_id: int
+    last_seen_at: datetime | None
+    due: bool
+
+
+class RecallPlan(BaseModel):
+    flowchart_id: int
+    hidden_node_ids: list[int]
+    nodes: list[RecallNodeState]
+
+
+class RecallConcept(BaseModel):
+    id: int
+    name: str
+
+
+class RecallRecommendation(BaseModel):
+    flowchart_id: int
+    name: str
+    last_seen_at: datetime
+    concepts: list[RecallConcept]
+
+
+class RecallReviewItem(BaseModel):
+    flowchart_id: int
+    name: str
+    # 0 = everything freshly seen, 1 = nothing seen (or long forgotten). Ranks the review list.
+    need: float
+    due: bool
+    due_steps: int
+    seen_steps: int
+    total_steps: int
+    last_seen_at: datetime | None
+    concepts: list[RecallConcept]
+
+
 class ReconstructionResponse(BaseModel):
     concept: ConceptRead
     question: QuestionRead

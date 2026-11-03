@@ -245,3 +245,38 @@ export type TrashItem = {
   deleted_at: string;
   counts: Record<string, number>;
 };
+
+export type FlowNodeMemory = {
+  node_id: number;
+  last_viewed_at: string | null;
+  last_tested_at: string | null;
+  review_interval_days: number;
+  knew_count: number;
+  missed_count: number;
+};
+
+export type RecallPlan = {
+  flowchart_id: number;
+  hidden_node_ids: number[];
+  nodes: { node_id: number; last_seen_at: string | null; due: boolean }[];
+};
+
+export type RecallRecommendation = {
+  flowchart_id: number;
+  name: string;
+  last_seen_at: string;
+  concepts: { id: number; name: string }[];
+};
+
+export type RecallReviewItem = {
+  flowchart_id: number;
+  name: string;
+  /** 0 = everything freshly seen, 1 = nothing seen (or long forgotten). */
+  need: number;
+  due: boolean;
+  due_steps: number;
+  seen_steps: number;
+  total_steps: number;
+  last_seen_at: string | null;
+  concepts: { id: number; name: string }[];
+};

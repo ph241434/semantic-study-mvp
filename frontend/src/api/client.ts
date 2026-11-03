@@ -15,8 +15,12 @@ import type {
   GraphViewNode,
   GraphViewNodeType,
   KnowledgeEntry,
+  FlowNodeMemory,
   Question,
   Rating,
+  RecallPlan,
+  RecallRecommendation,
+  RecallReviewItem,
   ReconstructionResponse,
   Relationship,
   ReviewResponse,
@@ -201,5 +205,14 @@ export const api = {
   updateGraphViewEdge: (id: number, payload: Partial<{ label: string | null; relationship_type: string | null }>) =>
     request<GraphViewEdge>(`/graph-view-edges/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteGraphViewEdge: (id: number) => request<void>(`/graph-view-edges/${id}`, { method: 'DELETE' }),
+  // Optional memory recall. Deliberately outside the workspace-edit paths, so it never enters undo / redo.
+  recordViews: (nodeIds: number[]) => request<void>('/recall/views', { method: 'POST', body: JSON.stringify({ node_ids: nodeIds }) }),
+  recallPlan: (flowchartId: number) => request<RecallPlan>(`/recall/flowcharts/${flowchartId}/plan`),
+  recordRecallResult: (nodeId: number, knew: boolean) =>
+    request<FlowNodeMemory>('/recall/results', { method: 'POST', body: JSON.stringify({ node_id: nodeId, knew }) }),
+  recallRecommendations: () => request<RecallRecommendation[]>('/recall/recommendations'),
+  recallReviewList: () => request<RecallReviewItem[]>('/recall/review-list'),
+  addToRecall: (flowchartId: number) => request<void>(`/recall/flowcharts/${flowchartId}`, { method: 'POST' }),
+  removeFromRecall: (flowchartId: number) => request<void>(`/recall/flowcharts/${flowchartId}`, { method: 'DELETE' }),
 };
 

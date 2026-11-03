@@ -37,7 +37,6 @@ function navProps(overrides: Partial<ComponentProps<typeof FlowNavigator>> = {})
     onRequestCreation: noop,
     onOpenFlowchart: noop,
     onSelectConcept: noop,
-    onOpenKnowledge: noop,
     onEntryCreated: noop,
     onFlowchartCreated: noop,
     onAddStep: noop,

@@ -1,11 +1,11 @@
-import { FileText, Folder, Network, Redo2, RotateCcw, Search, Trash2, Undo2, X } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { CircleHelp, FileText, Folder, Network, Redo2, RotateCcw, Search, Settings, Trash2, Undo2, X } from 'lucide-react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 
 import { api } from '../api/client';
 import type { TrashItem, WorkspaceSearchResult } from '../types';
 import { historyStore, replayHistory } from './history';
 
-export function WorkspaceDialog({ title, onClose, children, restoreFocus }: { title: string; onClose: () => void; children: ReactNode; restoreFocus?: () => boolean }) {
+export function WorkspaceDialog({ title, onClose, children, restoreFocus, initialFocus, className = '' }: { title: string; onClose: () => void; children: ReactNode; restoreFocus?: () => boolean; initialFocus?: RefObject<HTMLElement | null>; className?: string }) {
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -15,7 +15,7 @@ export function WorkspaceDialog({ title, onClose, children, restoreFocus }: { ti
     const previous = document.activeElement as HTMLElement | null;
     const treeKey = previous?.closest<HTMLElement>('[data-tree-key]')?.dataset.treeKey;
     const focusable = () => Array.from(panel.current?.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex="0"]') ?? []).filter((element) => element.tabIndex >= 0 && !element.hasAttribute('disabled'));
-    (panel.current?.querySelector<HTMLElement>('input:not([disabled]),select:not([disabled]),textarea:not([disabled])') ?? focusable()[0])?.focus();
+    (initialFocus?.current ?? panel.current?.querySelector<HTMLElement>('input:not([disabled]),select:not([disabled]),textarea:not([disabled])') ?? focusable()[0])?.focus({ preventScroll: true });
     function key(event: KeyboardEvent) {
       if (event.key === 'Escape') { event.preventDefault(); close.current(); }
       if (event.key === 'Tab') {
@@ -35,7 +35,7 @@ export function WorkspaceDialog({ title, onClose, children, restoreFocus }: { ti
   }, []);
   return (
     <div className="workspace-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div ref={panel} className="workspace-dialog" role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={panel} className={`workspace-dialog ${className}`} role="dialog" aria-modal="true" aria-label={title}>
         <header><h2>{title}</h2><button type="button" className="flow-icon-btn" onClick={onClose} aria-label={`Close ${title}`} title="Close"><X size={17} /></button></header>
         {children}
       </div>
@@ -43,7 +43,7 @@ export function WorkspaceDialog({ title, onClose, children, restoreFocus }: { ti
   );
 }
 
-export function WorkspaceToolbar({ onSearch, onTrash }: { onSearch: () => void; onTrash: () => void }) {
+export function WorkspaceToolbar({ onSearch, onTrash, onHelp, onSettings }: { onSearch: () => void; onTrash: () => void; onHelp?: () => void; onSettings?: () => void }) {
   const state = useSyncExternalStore(historyStore.subscribe, historyStore.getSnapshot);
   const callbacks = useRef({ onSearch });
   callbacks.current = { onSearch };
@@ -68,6 +68,8 @@ export function WorkspaceToolbar({ onSearch, onTrash }: { onSearch: () => void; 
       <button className="flow-icon-btn" type="button" disabled={!state.undo.length || state.busy || Boolean(state.pendingEdits)} onClick={() => void replayHistory(false, api.replayWorkspace)} aria-label="Undo" title={state.undo.length ? `Undo: ${state.undo.at(-1)?.label}` : 'Undo'}><Undo2 size={17} /></button>
       <button className="flow-icon-btn" type="button" disabled={!state.redo.length || state.busy || Boolean(state.pendingEdits)} onClick={() => void replayHistory(true, api.replayWorkspace)} aria-label="Redo" title={state.redo.length ? `Redo: ${state.redo.at(-1)?.label}` : 'Redo'}><Redo2 size={17} /></button>
       <button className="flow-icon-btn" type="button" onClick={onTrash} aria-label="Open Trash" title="Trash"><Trash2 size={17} /></button>
+      {onSettings && <button className="flow-icon-btn" type="button" onClick={onSettings} aria-label="Settings" title="Settings"><Settings size={17} /></button>}
+      {onHelp && <button className="flow-icon-btn" type="button" onClick={onHelp} aria-label="Help" title="Help"><CircleHelp size={17} /></button>}
       {state.error && <span className="workspace-history-error" role="alert">{state.error}</span>}
     </div>
   );

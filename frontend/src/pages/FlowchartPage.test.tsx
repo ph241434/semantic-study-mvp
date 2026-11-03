@@ -21,6 +21,8 @@ vi.mock('../flowchart/FlowchartCanvas', () => ({
     onConnect,
     onRenameNode,
     onCancelEditNode,
+    recall,
+    onRecallAnswer,
   }: any) => {
     canvasRenders.count += 1;
     return (
@@ -34,9 +36,15 @@ vi.mock('../flowchart/FlowchartCanvas', () => ({
         data-revision={layoutRevision}
       >
         {detail.nodes.map((node: FlowNode) => (
-          <button key={node.id} type="button" onClick={() => onSelectNode(node.id)} onDoubleClick={() => onOpenDetail(node.id)}>
+          <button key={node.id} type="button" data-recall={recall?.get(node.id) ?? ''} onClick={() => onSelectNode(node.id)} onDoubleClick={() => onOpenDetail(node.id)}>
             {node.label}
           </button>
+        ))}
+        {detail.nodes.filter((node: FlowNode) => recall?.get(node.id) === 'pending').map((node: FlowNode) => (
+          <span key={`answer-${node.id}`}>
+            <button type="button" onClick={() => onRecallAnswer(node.id, true)}>knew {node.label}</button>
+            <button type="button" onClick={() => onRecallAnswer(node.id, false)}>missed {node.label}</button>
+          </span>
         ))}
         {detail.edges.map((edge: any) => (
           <button key={edge.id} type="button" onClick={() => onSelectEdge(edge.id)}>
@@ -91,6 +99,13 @@ vi.mock('../api/client', () => ({
     trashConcept: vi.fn(),
     renameConcept: vi.fn(),
     moveConcept: vi.fn(),
+    recordViews: vi.fn(),
+    recallPlan: vi.fn(),
+    recordRecallResult: vi.fn(),
+    recallRecommendations: vi.fn(),
+    recallReviewList: vi.fn(),
+    addToRecall: vi.fn(),
+    removeFromRecall: vi.fn(),
   },
 }));
 
@@ -99,6 +114,7 @@ import { buildFolderTree } from '../flowchart/FlowNavigator';
 import { createViewStateStore } from '../flowchart/viewStateStore';
 import { FlowchartPage, pickInitialFlowchart } from './FlowchartPage';
 import { emitWorkspaceChange } from '../workspace/history';
+import { recallSetting } from '../workspace/recallSetting';
 
 const aesGcm: Concept = concept(1, 'AES-GCM', 'Authenticated encryption mode.');
 const nonce: Concept = concept(2, 'Nonce', '');
@@ -174,7 +190,7 @@ function detail(chart: Flowchart, nodes: FlowNode[]): FlowchartDetail {
 const canvas = () => screen.getByTestId('mock-canvas');
 const breadcrumb = () => screen.getByTestId('flow-breadcrumb');
 const openPage = async (overrides: Partial<Parameters<typeof FlowchartPage>[0]> = {}) => {
-  render(<FlowchartPage entries={entries} onOpenKnowledge={vi.fn()} {...overrides} />);
+  render(<FlowchartPage entries={entries} {...overrides} />);
   await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
 };
 
@@ -195,7 +211,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
     it('opens the first top-level flowchart, not a detail flowchart', async () => {
       await openPage();
       expect(canvas()).toHaveAttribute('data-node-count', '4');
-      expect(breadcrumb()).toHaveTextContent('Gmail Encryption System');
+      expect(breadcrumb()).toBeEmptyDOMElement();
       expect(pickInitialFlowchart(flowcharts, null)?.id).toBe(1);
       expect(pickInitialFlowchart([flowcharts[1], flowcharts[2]], null)?.id).toBe(3); // skips detail flowcharts
       expect(pickInitialFlowchart(flowcharts, 2)?.id).toBe(2); // an explicit request wins
@@ -204,7 +220,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
 
     it('offers to create the first flowchart when there are none', async () => {
       vi.mocked(api.flowcharts).mockResolvedValue([]);
-      render(<FlowchartPage entries={entries} onOpenKnowledge={vi.fn()} />);
+      render(<FlowchartPage entries={entries} />);
       expect(await screen.findByRole('button', { name: /Create your first flowchart/ })).toBeInTheDocument();
       expect(screen.queryByTestId('mock-canvas')).not.toBeInTheDocument();
     });
@@ -349,11 +365,9 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(screen.queryByRole('button', { name: /concept explorer/i })).not.toBeInTheDocument();
     });
 
-    it('links out to the knowledge browser', async () => {
-      const onOpenKnowledge = vi.fn();
-      await openPage({ onOpenKnowledge });
-      fireEvent.click(screen.getByRole('button', { name: 'Knowledge browser' }));
-      expect(onOpenKnowledge).toHaveBeenCalled();
+    it('does not expose a knowledge browser button or hidden keyboard target', async () => {
+      await openPage();
+      expect(screen.queryByRole('button', { name: 'Knowledge browser', hidden: true })).not.toBeInTheDocument();
     });
   });
 
@@ -410,7 +424,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
 
       await waitFor(() => expect(api.createFlowNode).toHaveBeenCalledWith(2, { label: 'New step' }));
       await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '2')); // navigated, same as a left-click would
-      expect(breadcrumb()).toHaveTextContent('Encryption Process');
+      expect(breadcrumb()).toBeEmptyDOMElement();
       expect(canvas()).toHaveAttribute('data-editing', '40');
       expect(screen.queryByTestId('flow-inspector')).not.toBeInTheDocument();
     });
@@ -474,7 +488,6 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       return (
         <FlowchartPage
           entries={list}
-          onOpenKnowledge={vi.fn()}
           onEntriesChanged={(changed) => setList((current) => current.map((entry) => changed.find((item) => item.id === entry.id) ?? entry))}
         />
       );
@@ -520,7 +533,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(row(/Gmail Encryption System/).style.paddingLeft).toBe('12px'); // top level
       expect(row(/Gmail Encryption System/)).toHaveClass('flow-nav-active');
       expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
-      expect(breadcrumb()).toHaveTextContent('Gmail Encryption System');
+      expect(breadcrumb()).toBeEmptyDOMElement();
       expect(vi.mocked(api.flowchart).mock.calls.length).toBe(loads);
     });
 
@@ -819,6 +832,155 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(await screen.findByText('Could not move step to Trash')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Delete step/ })).toBeEnabled();
       expect(canvas()).toHaveAttribute('data-node-count', '4');
+    });
+  });
+
+  describe('optional memory recall', () => {
+    const recallState = (label: string) => within(canvas()).getByRole('button', { name: label }).getAttribute('data-recall');
+    const banner = () => screen.getByTestId('recall-banner');
+
+    beforeEach(() => {
+      vi.mocked(api.recordViews).mockResolvedValue(undefined);
+      // Only flowcharts the user added are in recall: Loose notes (badly due) and the open Gmail chart (fresh).
+      vi.mocked(api.recallReviewList).mockResolvedValue([
+        { flowchart_id: 3, name: 'Loose notes', need: 0.8, due: true, due_steps: 1, seen_steps: 1, total_steps: 1, last_seen_at: '2026-10-01T00:00:00Z', concepts: [{ id: 2, name: 'Nonce' }] },
+        { flowchart_id: 1, name: 'Gmail Encryption System', need: 0.1, due: false, due_steps: 0, seen_steps: 4, total_steps: 4, last_seen_at: '2026-11-03T00:00:00Z', concepts: [] },
+      ]);
+      vi.mocked(api.addToRecall).mockResolvedValue(undefined);
+      vi.mocked(api.removeFromRecall).mockResolvedValue(undefined);
+      vi.mocked(api.recallPlan).mockResolvedValue({ flowchart_id: 1, hidden_node_ids: [11, 12], nodes: [] });
+      vi.mocked(api.recordRecallResult).mockImplementation(async (nodeId: number) => ({ node_id: nodeId, last_viewed_at: null, last_tested_at: null, review_interval_days: 3, knew_count: 0, missed_count: 0 }));
+    });
+    afterEach(() => { localStorage.clear(); recallSetting.reload(); });
+
+    it('stays out of the way while the setting is off: no button, no dots, nothing logged', async () => {
+      await openPage();
+      expect(screen.queryByRole('button', { name: /Recall/ })).not.toBeInTheDocument();
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Encrypt message' }));
+      await screen.findByTestId('flow-inspector');
+      expect(api.recordViews).not.toHaveBeenCalled();
+      expect(api.recallReviewList).not.toHaveBeenCalled();
+      expect(document.querySelector('.flow-nav-recall')).toBeNull();
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'Loose notes' }));
+      expect(screen.queryByRole('menuitem', { name: /recall/ })).not.toBeInTheDocument();
+    });
+
+    it('when on, tints only added flowcharts by need, logs viewed steps and recommends due ones', async () => {
+      recallSetting.set(true);
+      await openPage();
+      const button = await screen.findByRole('button', { name: /Recall/ });
+      await waitFor(() => expect(within(button).getByLabelText('1 flowcharts due for review')).toBeInTheDocument());
+      const sidebarRow = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
+      expect(sidebarRow('Loose notes')).toHaveClass('flow-nav-recall', 'flow-nav-recall-high');
+      expect(sidebarRow('Loose notes')).toHaveAccessibleName('Loose notes In recall · needs review: High');
+      expect(sidebarRow('Gmail Encryption System')).toHaveClass('flow-nav-recall-low');
+      expect(sidebarRow('Encryption Process')).not.toHaveClass('flow-nav-recall'); // never added: no tint at all
+
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Encrypt message' }));
+      expect(api.recordViews).toHaveBeenCalledWith([11]);
+
+      fireEvent.click(button);
+      const menu = screen.getByRole('dialog', { name: 'Memory recall' });
+      expect(within(menu).getByRole('button', { name: 'Loose notes' })).toBeInTheDocument();
+      fireEvent.click(within(menu).getByRole('button', { name: 'Nonce' }));
+      expect(await screen.findByTestId('flow-concept-card')).toHaveTextContent('Nonce');
+      expect(screen.queryByRole('dialog', { name: 'Memory recall' })).not.toBeInTheDocument();
+    });
+
+    it('adds and removes flowcharts from the sidebar menu and the Recall menu', async () => {
+      recallSetting.set(true);
+      await openPage();
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Loose notes/ })).toHaveClass('flow-nav-recall'));
+      const loads = vi.mocked(api.recallReviewList).mock.calls.length;
+
+      fireEvent.contextMenu(screen.getByRole('button', { name: /^Encryption Process/ }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Add to recall' }));
+      await waitFor(() => expect(api.addToRecall).toHaveBeenCalledWith(2));
+      await waitFor(() => expect(vi.mocked(api.recallReviewList).mock.calls.length).toBe(loads + 1)); // the tint refreshes
+
+      fireEvent.contextMenu(screen.getByRole('button', { name: /^Loose notes/ }));
+      expect(screen.getByRole('menuitem', { name: 'Remove from recall' })).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      fireEvent.click(screen.getByRole('button', { name: /Recall/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Remove this flowchart from recall' }));
+      await waitFor(() => expect(api.removeFromRecall).toHaveBeenCalledWith(1));
+    });
+
+    it('hides the suggested steps, lets you adjust them, then records knew / did not know', async () => {
+      recallSetting.set(true);
+      await openPage();
+      fireEvent.click(await screen.findByRole('button', { name: /Recall/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Test this flowchart' }));
+
+      await waitFor(() => expect(banner()).toHaveTextContent('2 steps hidden'));
+      expect(recallState('Encrypt message')).toBe('hidden');
+      expect(recallState('Valid?')).toBe('hidden');
+      expect(screen.getByRole('button', { name: /Add step/ })).toBeDisabled();
+
+      // Setup: clicking toggles which steps are hidden; it never opens the inspector.
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Valid?' }));
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Send' }));
+      expect(recallState('Valid?')).toBe('');
+      expect(recallState('Send')).toBe('hidden');
+      expect(screen.queryByTestId('flow-inspector')).not.toBeInTheDocument();
+
+      fireEvent.click(within(banner()).getByRole('button', { name: 'Start test' }));
+      expect(banner()).toHaveTextContent('2 left');
+
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Encrypt message' }));
+      expect(recallState('Encrypt message')).toBe('pending');
+      expect(api.recordViews).toHaveBeenCalledWith([11]);
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'knew Encrypt message' }));
+      expect(recallState('Encrypt message')).toBe('knew');
+
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Send' }));
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'missed Send' }));
+
+      expect(banner()).toHaveTextContent('You knew 1 of 2');
+      expect(api.recordRecallResult).toHaveBeenCalledWith(11, true);
+      expect(api.recordRecallResult).toHaveBeenCalledWith(13, false);
+      expect(screen.queryByTestId('flow-inspector')).not.toBeInTheDocument();
+
+      fireEvent.click(within(banner()).getByRole('button', { name: 'Done' }));
+      expect(screen.queryByTestId('recall-banner')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Add step/ })).toBeEnabled();
+    });
+
+    it('opens the review list from the Recall menu and can test another flowchart from it', async () => {
+      vi.mocked(api.recallReviewList).mockResolvedValue([
+        { flowchart_id: 2, name: 'Encryption Process', need: 0.7, due: true, due_steps: 2, seen_steps: 2, total_steps: 2, last_seen_at: '2026-10-01T00:00:00Z', concepts: [] },
+        { flowchart_id: 1, name: 'Gmail Encryption System', need: 0.1, due: false, due_steps: 0, seen_steps: 4, total_steps: 4, last_seen_at: '2026-11-03T00:00:00Z', concepts: [] },
+      ]);
+      vi.mocked(api.recallPlan).mockResolvedValue({ flowchart_id: 2, hidden_node_ids: [21], nodes: [] });
+      recallSetting.set(true);
+      await openPage();
+      fireEvent.click(await screen.findByRole('button', { name: /Recall/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Review list' }));
+
+      const dialog = await screen.findByRole('dialog', { name: 'Review list' });
+      const rows = await within(dialog).findAllByTestId('recall-review-row');
+      expect(rows[0]).toHaveTextContent('Encryption Process');
+
+      fireEvent.click(within(rows[0]).getByRole('button', { name: 'Test Encryption Process' }));
+      await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '2'));
+      expect(api.recallPlan).toHaveBeenCalledWith(2);
+      expect(screen.queryByRole('dialog', { name: 'Review list' })).not.toBeInTheDocument();
+      await waitFor(() => expect(recallState('AES-GCM encrypt')).toBe('hidden'));
+      expect(banner()).toHaveTextContent('1 step hidden');
+    });
+
+    it('turning the setting off ends a running test', async () => {
+      recallSetting.set(true);
+      await openPage();
+      fireEvent.click(await screen.findByRole('button', { name: /Recall/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Test this flowchart' }));
+      await screen.findByTestId('recall-banner');
+
+      act(() => { recallSetting.set(false); });
+      expect(screen.queryByTestId('recall-banner')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Recall/ })).not.toBeInTheDocument();
+      expect(recallState('Encrypt message')).toBe('');
     });
   });
 });

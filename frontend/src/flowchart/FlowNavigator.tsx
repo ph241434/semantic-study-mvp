@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent,
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { InlineCreatePanel, NewFlowchartForm, NewFolderForm } from './FlowForms';
 import { resolveDrop, type DragItem, type DropTarget, type DropZone, type SidebarMove } from './sidebarDnd';
+import type { RecallLevel } from './recallNeed';
 import type { Concept, Flowchart, KnowledgeEntry } from '../types';
 import { ItemDialog, type SidebarItem } from '../workspace/ItemDialogs';
 
@@ -19,7 +20,6 @@ type Props = {
   onRequestCreation: (request: CreationRequest | null) => void;
   onOpenFlowchart: (flowchartId: number) => void;
   onSelectConcept: (conceptId: number) => void;
-  onOpenKnowledge: () => void;
   onEntryCreated: (entry: KnowledgeEntry) => void;
   onFlowchartCreated: (flowchart: Flowchart) => void;
   /** Adds a "New step" node to this flowchart immediately — no form first. The canvas/inspector is where it gets edited. */
@@ -35,7 +35,16 @@ type Props = {
   revealFolderId?: number;
   revealRequestId?: number;
   allowCreationRoot?: boolean;
+  /**
+   * Flowcharts the user put in the recall list, with how badly each needs revisiting (null: no steps yet). Only
+   * passed while the optional recall setting is on; those rows get a faint green / yellow / red tint.
+   */
+  recallLevels?: ReadonlyMap<number, RecallLevel | null>;
+  /** Adds a flowchart to, or removes it from, the recall list. Without it the menu offers neither. */
+  onToggleRecall?: (flowchartId: number, add: boolean) => void;
 };
+
+const recallHint = (level: RecallLevel | null) => (level ? `In recall · needs review: ${level}` : 'In recall · no steps yet');
 
 type FolderNode = { entry: KnowledgeEntry; children: FolderNode[]; flowcharts: Flowchart[]; concepts: KnowledgeEntry[]; conceptCount: number; flowchartCount: number };
 type MenuTarget = { kind: 'root' } | SidebarItem;
@@ -115,7 +124,6 @@ export function FlowNavigator({
   onRequestCreation,
   onOpenFlowchart,
   onSelectConcept,
-  onOpenKnowledge,
   onEntryCreated,
   onFlowchartCreated,
   onAddStep,
@@ -128,6 +136,8 @@ export function FlowNavigator({
   revealFolderId,
   revealRequestId,
   allowCreationRoot = false,
+  recallLevels,
+  onToggleRecall,
 }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(new Set());
@@ -288,7 +298,11 @@ export function FlowNavigator({
       ...((target.kind === 'concept' ? onTrashConcept : onTrashItem) ? [{ label: 'Move to Trash', onSelect: () => void trashItem(target) }] : []),
     ];
     if (target.kind === 'concept') return actions;
-    if (target.kind === 'flowchart') return [{ label: 'Add step', onSelect: () => onAddStep(target.id) }, ...actions];
+    if (target.kind === 'flowchart') {
+      const inRecall = Boolean(recallLevels?.has(target.id));
+      const recallItem = onToggleRecall ? [{ label: inRecall ? 'Remove from recall' : 'Add to recall', onSelect: () => onToggleRecall(target.id, !inRecall) }] : [];
+      return [{ label: 'Add step', onSelect: () => onAddStep(target.id) }, ...recallItem, ...actions];
+    }
     const parentId = target.kind === 'folder' ? target.id : null;
     return [
       { label: 'New folder', onSelect: () => onRequestCreation({ kind: 'folder', parentId }) },
@@ -412,7 +426,8 @@ export function FlowNavigator({
       key={flowchart.id}
       type="button"
       tabIndex={-1}
-      className={`flow-nav-row flow-nav-file${flowchart.id === currentFlowchartId ? ' flow-nav-active' : ''}${dragClasses({ kind: 'flowchart', id: flowchart.id })}`}
+      className={`flow-nav-row flow-nav-file${flowchart.id === currentFlowchartId ? ' flow-nav-active' : ''}${dragClasses({ kind: 'flowchart', id: flowchart.id })}${recallLevels?.has(flowchart.id) ? ` flow-nav-recall flow-nav-recall-${(recallLevels.get(flowchart.id) ?? 'empty').toLowerCase()}` : ''}`}
+      title={recallLevels?.has(flowchart.id) ? recallHint(recallLevels.get(flowchart.id) ?? null) : undefined}
       style={{ paddingLeft: 12 + depth * 14 }}
       onClick={() => onOpenFlowchart(flowchart.id)}
       onContextMenu={(event) => openMenu(event, { kind: 'flowchart', id: flowchart.id, name: flowchart.name })}
@@ -424,6 +439,7 @@ export function FlowNavigator({
       <FileText size={14} />
       <span className="flow-nav-name" id={`flow-name-flowchart-${flowchart.id}`}>{flowchart.name}</span>
       {flowchart.used_by_count > 0 && <span className="flow-nav-badge">detail</span>}
+      {recallLevels?.has(flowchart.id) && <span className="flow-nav-recall-label">{recallHint(recallLevels.get(flowchart.id) ?? null)}</span>}
     </button>
     </div>
     </div>
@@ -607,9 +623,6 @@ export function FlowNavigator({
           </div>
         )}
       </div>
-      <button type="button" className="flow-nav-footer" onClick={onOpenKnowledge}>
-        Knowledge browser
-      </button>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.creationOnly ? menuItems(menu.target).slice(0, 2) : menuItems(menu.target)} onClose={() => setMenu(null)} />}
       {trashError && <p role="alert" className="flow-error">{trashError}</p>}
       {dialog && <ItemDialog {...dialog} entries={entries} onClose={() => setDialog(null)} onRename={(name) => onRenameItem!(dialog.item, name)} onMove={(folderId, entryId) => dialog.item.kind === 'concept' ? onMoveTo!(dialog.item, folderId, entryId) : onMoveTo!(dialog.item, folderId)} />}

@@ -304,6 +304,44 @@ class FlowEdge(Trashable, Base):
     target_node = orm_relationship("FlowNode", back_populates="incoming_edges", foreign_keys=[target_node_id])
 
 
+class FlowNodeMemory(Base):
+    """Optional memory-recall state for one flow node: when it was last looked at or tested, and how long it lasts."""
+
+    __tablename__ = "flow_node_memory"
+
+    id = Column(Integer, primary_key=True)
+    node_id = Column(Integer, ForeignKey("flow_nodes.id"), nullable=False, unique=True, index=True)
+    last_viewed_at = Column(DateTime(timezone=True), nullable=True)
+    last_tested_at = Column(DateTime(timezone=True), nullable=True)
+    review_interval_days = Column(Integer, nullable=False, default=3)
+    knew_count = Column(Integer, nullable=False, default=0)
+    missed_count = Column(Integer, nullable=False, default=0)
+
+    node = orm_relationship("FlowNode")
+
+
+class RecallFlowchart(Base):
+    """A flowchart the user explicitly put in the recall list. Nothing is reviewed until it is added here."""
+
+    __tablename__ = "recall_flowcharts"
+
+    id = Column(Integer, primary_key=True)
+    flowchart_id = Column(Integer, ForeignKey("flowcharts.id"), nullable=False, unique=True, index=True)
+    added_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class FlowNodeMemoryEvent(Base):
+    """Append-only log of recall activity: a step was viewed ("view") or tested ("knew" / "missed")."""
+
+    __tablename__ = "flow_node_memory_events"
+
+    id = Column(Integer, primary_key=True)
+    node_id = Column(Integer, ForeignKey("flow_nodes.id"), nullable=False, index=True)
+    flowchart_id = Column(Integer, ForeignKey("flowcharts.id"), nullable=False, index=True)
+    kind = Column(String(20), nullable=False)
+    occurred_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, index=True)
+
+
 class WorkspaceTrash(Base):
     __tablename__ = "workspace_trash"
 

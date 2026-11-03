@@ -1,4 +1,4 @@
-import { CircleHelp, FileText, Folder, Network, Redo2, RotateCcw, Search, Settings, Trash2, Undo2, X } from 'lucide-react';
+import { CircleHelp, FileText, Folder, Network, NotebookText, Redo2, RotateCcw, Search, Settings, Trash2, Undo2, X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 
 import { api } from '../api/client';
@@ -102,7 +102,7 @@ export function WorkspaceSearch({ onClose, onSelect }: { onClose: () => void; on
   function choose(result: WorkspaceSearchResult) { choosing.current = true; onSelect(result); onClose(); }
   return (
     <WorkspaceDialog title="Search workspace" onClose={onClose} restoreFocus={() => !choosing.current}>
-      <input ref={input} className="flow-input workspace-search" placeholder="Search folders, flowcharts, concepts, and steps" aria-label="Search workspace" role="combobox" aria-expanded={results.length > 0} aria-controls="workspace-results" aria-autocomplete="list" aria-activedescendant={results[selected] ? `search-result-${results[selected].kind}-${results[selected].id}` : undefined} value={query} onChange={(event) => setQuery(event.target.value)} maxLength={200} onKeyDown={(event) => {
+      <input ref={input} className="flow-input workspace-search" placeholder="Search folders, flowcharts, notes, concepts, and steps" aria-label="Search workspace" role="combobox" aria-expanded={results.length > 0} aria-controls="workspace-results" aria-autocomplete="list" aria-activedescendant={results[selected] ? `search-result-${results[selected].kind}-${results[selected].id}` : undefined} value={query} onChange={(event) => setQuery(event.target.value)} maxLength={200} onKeyDown={(event) => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault();
           const next = Math.max(0, Math.min(results.length - 1, selected + (event.key === 'ArrowDown' ? 1 : -1)));
@@ -114,7 +114,7 @@ export function WorkspaceSearch({ onClose, onSelect }: { onClose: () => void; on
       }} />
       <div id="workspace-results" className="workspace-results" role="listbox" aria-label="Search results" aria-busy={loading}>
         {results.map((result, index) => <button type="button" role="option" tabIndex={-1} aria-selected={selected === index} id={`search-result-${result.kind}-${result.id}`} className="workspace-result" key={`${result.kind}-${result.id}`} onClick={() => choose(result)}>
-          {result.kind === 'folder' ? <Folder size={17} /> : result.kind === 'node' ? <Network size={17} /> : <FileText size={17} />}
+          {result.kind === 'folder' ? <Folder size={17} /> : result.kind === 'node' ? <Network size={17} /> : result.kind === 'note' ? <NotebookText size={17} /> : <FileText size={17} />}
           <span><strong>{result.title}</strong><small>{result.kind === 'node' ? 'Step' : result.kind} · {result.path.map((part) => part.name).join(' / ') || (result.kind === 'concept' ? 'Concept library' : 'Top level')}</small></span>
         </button>)}
       </div>
@@ -123,7 +123,7 @@ export function WorkspaceSearch({ onClose, onSelect }: { onClose: () => void; on
   );
 }
 
-const kindNames: Record<string, string> = { knowledge_entries: 'entries', flowcharts: 'flowcharts', flow_nodes: 'steps', flow_edges: 'connections', concepts: 'concepts' };
+const kindNames: Record<string, string> = { knowledge_entries: 'entries', flowcharts: 'flowcharts', flow_nodes: 'steps', flow_edges: 'connections', concepts: 'concepts', notes: 'notes' };
 
 export function WorkspaceTrash({ onClose }: { onClose: () => void }) {
   const [items, setItems] = useState<TrashItem[]>([]);

@@ -16,6 +16,9 @@ import type {
   GraphViewNodeType,
   KnowledgeEntry,
   FlowNodeMemory,
+  Note,
+  NoteBlock,
+  NoteDetail,
   Question,
   Rating,
   RecallPlan,
@@ -34,7 +37,7 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
 const creationActions = new Map<number, number>();
 
 async function request<T>(path: string, options: RequestInit = {}, notify = false): Promise<T> {
-  const editing = Boolean(options.method && options.method !== 'GET' && /^\/(knowledge|flowcharts|flow-nodes|flow-edges|workspace\/trash|workspace\/concepts)(\/|$)/.test(path));
+  const editing = Boolean(options.method && options.method !== 'GET' && /^\/(knowledge|flowcharts|flow-nodes|flow-edges|notes|workspace\/trash|workspace\/concepts)(\/|$)/.test(path));
   const finish = editing ? beginWorkspaceEdit() : undefined;
   try {
     const before = options.method && options.method !== 'GET' ? captureHistoryContext() : undefined;
@@ -212,6 +215,17 @@ export const api = {
     request<FlowNodeMemory>('/recall/results', { method: 'POST', body: JSON.stringify({ node_id: nodeId, knew }) }),
   recallRecommendations: () => request<RecallRecommendation[]>('/recall/recommendations'),
   recallReviewList: () => request<RecallReviewItem[]>('/recall/review-list'),
+  notes: () => request<Note[]>('/notes'),
+  note: (id: number) => request<NoteDetail>(`/notes/${id}`),
+  createNote: (payload: { name: string; folder_id: number | null }) =>
+    request<NoteDetail>('/notes', { method: 'POST', body: JSON.stringify(payload) }),
+  /** group: an earlier action id to fold this save into, so one Undo reverts a whole editing session. */
+  updateNote: (id: number, payload: Partial<{ name: string; blocks: NoteBlock[] }>, group?: number) =>
+    request<NoteDetail>(`/notes/${id}`, { method: 'PATCH', body: JSON.stringify(payload), ...(group ? { headers: { 'X-Workspace-Group': String(group) } } : {}) }),
+  renameNote: (id: number, name: string) => request<NoteDetail>(`/notes/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }, true),
+  moveNote: (id: number, payload: { folder_id: number | null; position: number | null }) =>
+    request<Note>(`/notes/${id}/move`, { method: 'POST', body: JSON.stringify(payload) }, true),
+  trashNote: (id: number) => request<void>(`/notes/${id}`, { method: 'DELETE' }, true),
   addToRecall: (flowchartId: number) => request<void>(`/recall/flowcharts/${flowchartId}`, { method: 'POST' }),
   removeFromRecall: (flowchartId: number) => request<void>(`/recall/flowcharts/${flowchartId}`, { method: 'DELETE' }),
 };

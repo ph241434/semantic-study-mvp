@@ -1,0 +1,53 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from .. import note_service as service
+from .. import schemas
+from ..database import get_db
+from ..workspace_service import WorkspaceRoute, trash
+
+
+router = APIRouter(tags=["notes"], route_class=WorkspaceRoute)
+
+
+def _note_or_404(db: Session, note_id: int):
+    note = service.get_note(db, note_id)
+    if note is None:
+        raise HTTPException(status_code=404, detail="Note not found")
+    return note
+
+
+@router.get("/notes", response_model=list[schemas.NoteRead])
+def get_notes(db: Session = Depends(get_db)):
+    return service.list_notes(db)
+
+
+@router.post("/notes", response_model=schemas.NoteDetail, status_code=status.HTTP_201_CREATED)
+def post_note(note_in: schemas.NoteCreate, db: Session = Depends(get_db)):
+    try:
+        return service.create_note(db, note_in)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/notes/{note_id}", response_model=schemas.NoteDetail)
+def get_note(note_id: int, db: Session = Depends(get_db)):
+    return _note_or_404(db, note_id)
+
+
+@router.patch("/notes/{note_id}", response_model=schemas.NoteDetail)
+def patch_note(note_id: int, note_in: schemas.NoteUpdate, db: Session = Depends(get_db)):
+    return service.update_note(db, _note_or_404(db, note_id), note_in)
+
+
+@router.post("/notes/{note_id}/move", response_model=schemas.NoteRead)
+def move_note(note_id: int, move_in: schemas.NoteMove, db: Session = Depends(get_db)):
+    try:
+        return service.move_note(db, _note_or_404(db, note_id), move_in)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/notes/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_note(note_id: int, db: Session = Depends(get_db)):
+    trash(db, "note", note_id)

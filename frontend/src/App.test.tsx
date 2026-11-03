@@ -20,6 +20,7 @@ vi.mock('./flowchart/FlowchartCanvas', () => ({
 
 vi.mock('./api/client', () => ({
   api: {
+    notes: vi.fn(),
     knowledge: vi.fn(),
     graph: vi.fn(),
     flowcharts: vi.fn(),
@@ -100,6 +101,7 @@ describe('App top-level navigation', () => {
     vi.mocked(api.flowchart).mockResolvedValue({ flowchart: flowchartSummary, nodes: [], edges: [] });
     vi.mocked(api.concepts).mockResolvedValue([]);
     vi.mocked(api.relationships).mockResolvedValue([]);
+    vi.mocked(api.notes).mockResolvedValue([]);
   });
 
   afterEach(() => {

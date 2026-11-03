@@ -229,18 +229,19 @@ export type FlowchartDetail = {
 };
 
 export type WorkspaceSearchResult = {
-  kind: 'folder' | 'flowchart' | 'concept' | 'node';
+  kind: 'folder' | 'flowchart' | 'concept' | 'node' | 'note';
   id: number;
   title: string;
   path: { id: number; name: string }[];
   flowchart_id?: number;
   node_id?: number;
   concept_id?: number;
+  note_id?: number;
 };
 
 export type TrashItem = {
   id: number;
-  kind: 'folder' | 'flowchart' | 'node' | 'edge' | 'concept' | 'concept_file';
+  kind: 'folder' | 'flowchart' | 'node' | 'edge' | 'concept' | 'concept_file' | 'note';
   name: string;
   deleted_at: string;
   counts: Record<string, number>;
@@ -280,3 +281,17 @@ export type RecallReviewItem = {
   last_seen_at: string | null;
   concepts: { id: number; name: string }[];
 };
+
+/** One bullet of an outline note. Concept links in text are stored as [[c:<concept id>]]. */
+export type NoteBlock = { id: string; text: string; depth: number; collapsed: boolean };
+
+export type Note = {
+  id: number;
+  name: string;
+  folder_id: number | null;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type NoteDetail = Note & { blocks: NoteBlock[] };

@@ -3,7 +3,7 @@ import { FolderInput, Save } from 'lucide-react';
 import type { KnowledgeEntry } from '../types';
 import { WorkspaceDialog } from './WorkspaceTools';
 
-export type SidebarItem = { kind: 'folder' | 'flowchart'; id: number; name: string } | { kind: 'concept'; id: number; name: string; entryId?: number };
+export type SidebarItem = { kind: 'folder' | 'flowchart' | 'note'; id: number; name: string } | { kind: 'concept'; id: number; name: string; entryId?: number };
 
 export function ItemDialog({ mode, item, entries, onClose, onRename, onMove }: {
   mode: 'rename' | 'move'; item: SidebarItem; entries: KnowledgeEntry[]; onClose: () => void;

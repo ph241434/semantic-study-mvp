@@ -498,6 +498,76 @@ class FlowchartDetail(BaseModel):
     edges: list[FlowEdgeRead]
 
 
+MAX_NOTE_DEPTH = 12
+
+
+class NoteBlock(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    text: str = Field(default="", max_length=10_000)
+    depth: int = Field(default=0, ge=0)
+    collapsed: bool = False
+
+
+def _normalize_blocks(blocks: list[NoteBlock]) -> list[NoteBlock]:
+    """An outline can only indent one level below the bullet above it; deeper values are pulled back."""
+    previous = -1
+    for block in blocks:
+        block.depth = max(0, min(block.depth, previous + 1, MAX_NOTE_DEPTH))
+        previous = block.depth
+    if len({block.id for block in blocks}) != len(blocks):
+        raise ValueError("Bullet ids must be unique")
+    return blocks
+
+
+class NoteCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=140)
+    folder_id: int | None = None
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        return value.strip()
+
+
+class NoteUpdate(BaseModel):
+    """PATCH body. Fields that are present are applied."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=140)
+    blocks: list[NoteBlock] | None = Field(default=None, max_length=5_000)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else value
+
+    @field_validator("blocks")
+    @classmethod
+    def normalize_blocks(cls, value: list[NoteBlock] | None) -> list[NoteBlock] | None:
+        return _normalize_blocks(value) if value is not None else value
+
+
+class NoteMove(BaseModel):
+    folder_id: int | None = None
+    position: int | None = Field(default=None, ge=0)
+
+
+class NoteRead(BaseModel):
+    """Sidebar listing: everything but the outline itself."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    folder_id: int | None
+    sort_order: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class NoteDetail(NoteRead):
+    blocks: list[NoteBlock]
+
+
 class RecallViews(BaseModel):
     node_ids: list[int] = Field(max_length=500)
 

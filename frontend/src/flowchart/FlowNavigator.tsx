@@ -1,11 +1,11 @@
-import { BookOpen, ChevronDown, ChevronRight, CornerLeftUp, FileText, Folder, Network, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, CornerLeftUp, FileText, Folder, Network, NotebookText, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { InlineCreatePanel, NewFlowchartForm, NewFolderForm } from './FlowForms';
 import { resolveDrop, type DragItem, type DropTarget, type DropZone, type SidebarMove } from './sidebarDnd';
 import type { RecallLevel } from './recallNeed';
-import type { Concept, Flowchart, KnowledgeEntry } from '../types';
+import type { Concept, Flowchart, KnowledgeEntry, Note } from '../types';
 import { ItemDialog, type SidebarItem } from '../workspace/ItemDialogs';
 
 export type CreationRequest = { kind: 'folder'; parentId: number | null } | { kind: 'flowchart'; parentId: number | null };
@@ -42,6 +42,11 @@ type Props = {
   recallLevels?: ReadonlyMap<number, RecallLevel | null>;
   /** Adds a flowchart to, or removes it from, the recall list. Without it the menu offers neither. */
   onToggleRecall?: (flowchartId: number, add: boolean) => void;
+  /** Outline notes, shown in their folders after the flowcharts. Without onCreateNote there is no "New note". */
+  notes?: Note[];
+  currentNoteId?: number | null;
+  onOpenNote?: (noteId: number) => void;
+  onCreateNote?: (folderId: number | null) => void;
 };
 
 const recallHint = (level: RecallLevel | null) => (level ? `In recall · needs review: ${level}` : 'In recall · no steps yet');
@@ -138,6 +143,10 @@ export function FlowNavigator({
   allowCreationRoot = false,
   recallLevels,
   onToggleRecall,
+  notes = [],
+  currentNoteId = null,
+  onOpenNote,
+  onCreateNote,
 }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(new Set());
@@ -166,6 +175,16 @@ export function FlowNavigator({
   const canDrag = Boolean(onMoveItem) && !moveDisabled;
 
   const tree = useMemo(() => buildFolderTree(entries, flowcharts), [entries, flowcharts]);
+  const notesByFolder = useMemo(() => {
+    const folders = new Set(entries.filter((entry) => entry.entry_type === 'folder').map((entry) => entry.id));
+    const grouped = new Map<number | null, Note[]>();
+    for (const note of notes.slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id)) {
+      const key = note.folder_id !== null && folders.has(note.folder_id) ? note.folder_id : null;
+      grouped.set(key, [...(grouped.get(key) ?? []), note]);
+    }
+    return grouped;
+  }, [entries, notes]);
+  const unfiledNotes = notesByFolder.get(null) ?? [];
   const matchingConcepts = useMemo(() => {
     const term = query.trim().toLowerCase();
     return concepts.filter((concept) => !term || concept.name.toLowerCase().includes(term)).slice(0, 60);
@@ -240,13 +259,13 @@ export function FlowNavigator({
     else if (event.key === 'Enter' || event.key === ' ') primary?.click();
     else if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
       const kind = target.dataset.itemKind;
-      if (kind !== 'folder' && kind !== 'flowchart' && kind !== 'concept') return;
+      if (kind !== 'folder' && kind !== 'flowchart' && kind !== 'concept' && kind !== 'note') return;
       if (kind === 'concept' && !target.dataset.conceptId) return;
       const rect = target.getBoundingClientRect();
       setMenu({ x: rect.left + 10, y: rect.top + 24, target: { kind, id: Number(kind === 'concept' ? target.dataset.conceptId : target.dataset.itemId), name: target.dataset.label ?? '', ...(kind === 'concept' ? { entryId: Number(target.dataset.itemId) } : {}) } });
     } else if (event.key === 'F2' && onRenameItem) {
       const kind = target.dataset.itemKind;
-      if (kind !== 'folder' && kind !== 'flowchart' && kind !== 'concept') return;
+      if (kind !== 'folder' && kind !== 'flowchart' && kind !== 'concept' && kind !== 'note') return;
       if (kind === 'concept' && !target.dataset.conceptId) return;
       setDialog({ mode: 'rename', item: { kind, id: Number(kind === 'concept' ? target.dataset.conceptId : target.dataset.itemId), name: target.dataset.label ?? '' } });
     } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -261,7 +280,7 @@ export function FlowNavigator({
   useEffect(() => {
     if (focusedKey && !treeRef.current?.querySelector(`[data-tree-key="${focusedKey}"]`)) setFocusedKey(firstKey);
   }, [closed, entries, flowcharts, focusedKey, firstKey]);
-  const itemProps = (kind: 'folder' | 'flowchart' | 'concept', id: number, name: string, depth: number) => ({
+  const itemProps = (kind: 'folder' | 'flowchart' | 'concept' | 'note', id: number, name: string, depth: number) => ({
     role: 'treeitem', 'aria-level': depth + 1, 'aria-labelledby': `flow-name-${kind}-${id}`,
     'data-tree-key': `${kind}-${id}`, 'data-item-kind': kind, 'data-item-id': id, 'data-label': name,
     tabIndex: (focusedKey ?? firstKey) === `${kind}-${id}` ? 0 : -1,
@@ -297,7 +316,7 @@ export function FlowNavigator({
       ...(onMoveTo ? [{ label: 'Move to…', onSelect: () => setDialog({ mode: 'move', item: target }) }] : []),
       ...((target.kind === 'concept' ? onTrashConcept : onTrashItem) ? [{ label: 'Move to Trash', onSelect: () => void trashItem(target) }] : []),
     ];
-    if (target.kind === 'concept') return actions;
+    if (target.kind === 'concept' || target.kind === 'note') return actions;
     if (target.kind === 'flowchart') {
       const inRecall = Boolean(recallLevels?.has(target.id));
       const recallItem = onToggleRecall ? [{ label: inRecall ? 'Remove from recall' : 'Add to recall', onSelect: () => onToggleRecall(target.id, !inRecall) }] : [];
@@ -307,6 +326,7 @@ export function FlowNavigator({
     return [
       { label: 'New folder', onSelect: () => onRequestCreation({ kind: 'folder', parentId }) },
       { label: 'New flowchart', onSelect: () => onRequestCreation({ kind: 'flowchart', parentId }) },
+      ...(onCreateNote ? [{ label: 'New note', onSelect: () => onCreateNote(parentId) }] : []),
       ...actions,
     ];
   }
@@ -445,6 +465,24 @@ export function FlowNavigator({
     </div>
   );
 
+  const noteRow = (note: Note, depth: number) => (
+    <div key={`note-${note.id}`} {...itemProps('note', note.id, note.name, depth)} aria-selected={note.id === currentNoteId} onDragOver={(event) => event.stopPropagation()} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
+      <div className="flow-nav-entry">
+        <button
+          type="button"
+          tabIndex={-1}
+          className={`flow-nav-row flow-nav-file flow-nav-note${note.id === currentNoteId ? ' flow-nav-active' : ''}`}
+          style={{ paddingLeft: 12 + depth * 14 }}
+          onClick={() => onOpenNote?.(note.id)}
+          onContextMenu={(event) => openMenu(event, { kind: 'note', id: note.id, name: note.name })}
+        >
+          <NotebookText size={14} />
+          <span className="flow-nav-name" id={`flow-name-note-${note.id}`}>{note.name}</span>
+        </button>
+      </div>
+    </div>
+  );
+
   const conceptRow = (entry: KnowledgeEntry, depth: number) => (
     <div key={entry.id} {...itemProps('concept', entry.id, entry.name, depth)} data-concept-id={entry.concept_id ?? undefined} onDragOver={(event) => event.stopPropagation()} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
       <div className="flow-nav-entry">
@@ -513,6 +551,7 @@ export function FlowNavigator({
         {!isClosed && (
           <div role="group">
             {node.flowcharts.map((flowchart) => flowchartRow(flowchart, depth + 1))}
+            {(notesByFolder.get(node.entry.id) ?? []).map((note) => noteRow(note, depth + 1))}
             {node.children.map((child) => folderRow(child, depth + 1))}
             {node.concepts.map((entry) => conceptRow(entry, depth + 1))}
           </div>
@@ -575,12 +614,13 @@ export function FlowNavigator({
             />
           </InlineCreatePanel>
         )}
-        {tree.folders.length === 0 && tree.unfiled.length === 0 && tree.unfiledConcepts.length === 0 && <p className="flow-nav-empty">No flowcharts yet.</p>}
+        {tree.folders.length === 0 && tree.unfiled.length === 0 && tree.unfiledConcepts.length === 0 && unfiledNotes.length === 0 && <p className="flow-nav-empty">No flowcharts yet.</p>}
         {tree.folders.map((node) => folderRow(node, 0))}
-        {(tree.unfiled.length > 0 || tree.unfiledConcepts.length > 0) && (
+        {(tree.unfiled.length > 0 || tree.unfiledConcepts.length > 0 || unfiledNotes.length > 0) && (
           <div>
             <div className="flow-nav-row flow-nav-section">Unfiled</div>
             {tree.unfiled.map((flowchart) => flowchartRow(flowchart, 0))}
+            {unfiledNotes.map((note) => noteRow(note, 0))}
             {tree.unfiledConcepts.map((entry) => conceptRow(entry, 0))}
           </div>
         )}
@@ -623,7 +663,7 @@ export function FlowNavigator({
           </div>
         )}
       </div>
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.creationOnly ? menuItems(menu.target).slice(0, 2) : menuItems(menu.target)} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.creationOnly ? menuItems(menu.target).slice(0, onCreateNote ? 3 : 2) : menuItems(menu.target)} onClose={() => setMenu(null)} />}
       {trashError && <p role="alert" className="flow-error">{trashError}</p>}
       {dialog && <ItemDialog {...dialog} entries={entries} onClose={() => setDialog(null)} onRename={(name) => onRenameItem!(dialog.item, name)} onMove={(folderId, entryId) => dialog.item.kind === 'concept' ? onMoveTo!(dialog.item, folderId, entryId) : onMoveTo!(dialog.item, folderId)} />}
       {viewportWidth >= 500 && <div className="flow-nav-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin={180} aria-valuemax={maxWidth} aria-valuenow={width} tabIndex={0} onKeyDown={(event) => {

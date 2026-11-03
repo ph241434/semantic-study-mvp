@@ -304,6 +304,26 @@ class FlowEdge(Trashable, Base):
     target_node = orm_relationship("FlowNode", back_populates="incoming_edges", foreign_keys=[target_node_id])
 
 
+class Note(Trashable, Base):
+    """An outline note: a sidebar file whose content is a flat list of bullets, each with an indent depth.
+
+    blocks is [{"id": str, "text": str, "depth": int, "collapsed": bool}, ...]. Concept links inside text are stored
+    as [[c:<concept id>]] so they follow concept renames.
+    """
+
+    __tablename__ = "notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(140), nullable=False, index=True)
+    folder_id = Column(Integer, ForeignKey("knowledge_entries.id"), nullable=True, index=True)
+    sort_order = Column(Integer, nullable=False, default=0, server_default="0")
+    blocks = Column(JSON, nullable=False, default=list)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+    folder = orm_relationship("KnowledgeEntry")
+
+
 class FlowNodeMemory(Base):
     """Optional memory-recall state for one flow node: when it was last looked at or tested, and how long it lasts."""
 

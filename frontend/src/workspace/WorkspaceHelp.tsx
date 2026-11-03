@@ -1,4 +1,4 @@
-import { BookOpen, FileText, Folder, Layers } from 'lucide-react';
+import { BookOpen, FileText, Folder, Layers, NotebookText } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { WorkspaceDialog } from './WorkspaceTools';
@@ -43,6 +43,7 @@ export function WorkspaceHelp({ onClose }: { onClose: () => void }) {
           <div><dt><Folder size={17} aria-hidden="true" />Folder</dt><dd>Organizes flowcharts and concept files. It is not a diagram itself.<small>Example: Graph Algorithms</small></dd></div>
           <div><dt><FileText size={17} aria-hidden="true" />Flowchart</dt><dd>A diagram containing steps and directional arrows.<small>Example: How a shortest-path algorithm works</small></dd></div>
           <div><dt><Layers size={17} aria-hidden="true" />Detailed flowchart</dt><dd>A flowchart opened from a particular step to explain it more deeply. It is another flowchart, not a separate file format. The sidebar marks these as "detail."<small>Example: Open Update distance to see its internal process.</small></dd></div>
+          <div><dt><NotebookText size={17} aria-hidden="true" />Note</dt><dd>An outline of nested bullets. Enter adds a bullet, Tab and Shift+Tab indent, Alt+Shift+Up or Down moves one, and the arrow beside a bullet folds its children. Type [[ to link a concept; **bold** and *italic* work too.<small>Example: Lecture notes on shortest paths</small></dd></div>
           <div><dt><BookOpen size={17} aria-hidden="true" />Concept file</dt><dd>A reference to a reusable definition or explanation. Multiple steps can link to the same shared concept.<small>Example: Priority queue</small></dd></div>
         </dl>
         <p>Steps and arrows belong inside a flowchart; they are not separate sidebar files. A step can have its own name and explanation without linking to a concept.</p>

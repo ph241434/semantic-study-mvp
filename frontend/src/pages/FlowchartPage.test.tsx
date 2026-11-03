@@ -104,6 +104,13 @@ vi.mock('../api/client', () => ({
     recordRecallResult: vi.fn(),
     recallRecommendations: vi.fn(),
     recallReviewList: vi.fn(),
+    notes: vi.fn(),
+    note: vi.fn(),
+    createNote: vi.fn(),
+    updateNote: vi.fn(),
+    renameNote: vi.fn(),
+    moveNote: vi.fn(),
+    trashNote: vi.fn(),
     addToRecall: vi.fn(),
     removeFromRecall: vi.fn(),
   },
@@ -202,6 +209,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
     vi.mocked(api.flowcharts).mockResolvedValue(flowcharts);
     vi.mocked(api.concepts).mockResolvedValue([aesGcm, nonce]);
     vi.mocked(api.relationships).mockResolvedValue([relationship]);
+    vi.mocked(api.notes).mockResolvedValue([]);
     vi.mocked(api.flowchart).mockImplementation(async (id: number) => (id === 1 ? project : encryption));
     vi.mocked(api.updateFlowNode).mockImplementation(async (id: number, patch) => ({ ...(project.nodes.find((item) => item.id === id) ?? project.nodes[0]), id, ...patch }) as FlowNode);
   });
@@ -981,6 +989,78 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(screen.queryByTestId('recall-banner')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Recall/ })).not.toBeInTheDocument();
       expect(recallState('Encrypt message')).toBe('');
+    });
+  });
+
+  describe('outline notes', () => {
+    const lecture = { id: 40, name: 'Lecture notes', folder_id: 2, sort_order: 0, created_at: '', updated_at: '' };
+    const loose = { id: 41, name: 'Scratch', folder_id: null, sort_order: 0, created_at: '', updated_at: '' };
+    const blocks = [{ id: 'a', text: 'Encrypt with [[c:1]]', depth: 0, collapsed: false }];
+
+    beforeEach(() => {
+      vi.mocked(api.notes).mockResolvedValue([lecture, loose]);
+      vi.mocked(api.note).mockImplementation(async (id: number) => ({ ...(id === 40 ? lecture : loose), blocks: id === 40 ? blocks : [] }));
+    });
+
+    it('lists notes in their folders and opens one in place of the canvas', async () => {
+      await openPage();
+      const gmail = screen.getByRole('treeitem', { name: 'Gmail E2EE' });
+      expect(within(gmail).getByRole('treeitem', { name: 'Lecture notes' })).toBeInTheDocument();
+      expect(screen.getByRole('treeitem', { name: 'Scratch' }).closest('[role="treeitem"][aria-level="1"]')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Lecture notes' }));
+      const editor = await screen.findByTestId('note-editor');
+      expect(within(editor).getByRole('textbox', { name: 'Note title' })).toHaveValue('Lecture notes');
+      expect(screen.queryByTestId('mock-canvas')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Add step/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('treeitem', { name: 'Lecture notes' })).toHaveAttribute('aria-selected', 'true');
+
+      // A concept link opens the shared concept card.
+      fireEvent.click(within(editor).getByRole('button', { name: 'AES-GCM' }));
+      expect(await screen.findByTestId('flow-concept-card')).toHaveTextContent('AES-GCM');
+
+      fireEvent.click(screen.getByRole('button', { name: /^Gmail Encryption System/ }));
+      await waitFor(() => expect(screen.getByTestId('mock-canvas')).toBeInTheDocument());
+      expect(screen.queryByTestId('note-editor')).not.toBeInTheDocument();
+    });
+
+    it('creates a note from a folder menu and puts the cursor in its title', async () => {
+      const created = { id: 42, name: 'Untitled note', folder_id: 1, sort_order: 0, created_at: '', updated_at: '', blocks: [] };
+      vi.mocked(api.createNote).mockResolvedValue(created);
+      vi.mocked(api.note).mockResolvedValue(created);
+      vi.mocked(api.renameNote).mockResolvedValue({ ...created, name: 'Threat model' });
+      await openPage();
+
+      fireEvent.contextMenu(screen.getByRole('button', { name: /^Security/ }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'New note' }));
+      await waitFor(() => expect(api.createNote).toHaveBeenCalledWith({ name: 'Untitled note', folder_id: 1 }));
+      const title = await screen.findByRole('textbox', { name: 'Note title' });
+      await waitFor(() => expect(title).toHaveFocus());
+
+      fireEvent.change(title, { target: { value: 'Threat model' } });
+      fireEvent.keyDown(title, { key: 'Enter' });
+      await waitFor(() => expect(api.renameNote).toHaveBeenCalledWith(42, 'Threat model'));
+    });
+
+    it('shows the saved note again after Undo or Redo changes it', async () => {
+      await openPage();
+      fireEvent.click(screen.getByRole('button', { name: 'Lecture notes' }));
+      const editor = await screen.findByTestId('note-editor');
+      expect(await within(editor).findByRole('button', { name: 'AES-GCM' })).toBeInTheDocument();
+
+      vi.mocked(api.note).mockResolvedValue({ ...lecture, blocks: [{ id: 'z', text: 'After redo', depth: 0, collapsed: false }] });
+      act(() => emitWorkspaceChange({ changes: { entries: false, flowcharts: false, diagram_ids: [], notes: true }, replay: true }));
+      expect(await screen.findByText('After redo')).toBeInTheDocument();
+      expect(within(screen.getByTestId('note-editor')).queryByRole('button', { name: 'AES-GCM' })).not.toBeInTheDocument();
+    });
+
+    it('renames, moves and trashes notes through the sidebar menu', async () => {
+      vi.mocked(api.trashNote).mockResolvedValue(undefined);
+      await openPage();
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'Scratch' }));
+      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Move to…', 'Move to Trash']);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
+      await waitFor(() => expect(api.trashNote).toHaveBeenCalledWith(41));
     });
   });
 });

@@ -18,7 +18,7 @@ describe('Help', () => {
   it('explains file types and existing behavior without requiring a diagram', () => {
     render(<WorkspaceHelp onClose={vi.fn()} />);
     const dialog = screen.getByRole('dialog', { name: 'Help' });
-    expect(within(dialog).getAllByRole('term').map((item) => item.textContent)).toEqual(['Folder', 'Flowchart', 'Detailed flowchart', 'Concept file']);
+    expect(within(dialog).getAllByRole('term').map((item) => item.textContent)).toEqual(['Folder', 'Flowchart', 'Detailed flowchart', 'Note', 'Concept file']);
     expect(dialog).toHaveTextContent('Steps and arrows belong inside a flowchart');
     expect(dialog).toHaveTextContent('Renaming a concept changes the shared name everywhere');
     expect(dialog).toHaveTextContent('Its linked steps remain in their diagrams');

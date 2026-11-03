@@ -10,9 +10,10 @@ import { RecallReviewList } from '../flowchart/RecallReviewList';
 import { needLevel } from '../flowchart/recallNeed';
 import { applyFlowchartMove, applyFolderMove, type SidebarMove } from '../flowchart/sidebarDnd';
 import { createViewStateStore, type FlowchartViewState, type FlowchartViewStateStore } from '../flowchart/viewStateStore';
-import type { Concept, FlowEdgeType, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, RecallReviewItem, Relationship } from '../types';
+import type { Concept, FlowEdgeType, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Note, NoteDetail, RecallReviewItem, Relationship } from '../types';
 import { registerHistoryContext, subscribeWorkspaceChanges } from '../workspace/history';
 import { useRecallEnabled } from '../workspace/recallSetting';
+import { NoteEditor } from '../notes/NoteEditor';
 
 type Props = {
   entries: KnowledgeEntry[];
@@ -23,7 +24,7 @@ type Props = {
   /** Replaces the given entries (matched by id) in the app-wide entries list — used when folders are moved. */
   onEntriesChanged?: (entries: KnowledgeEntry[]) => void;
   workspaceTools?: ReactNode;
-  searchTarget?: { flowchartId?: number; nodeId?: number; folderId?: number; requestId: number };
+  searchTarget?: { flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; requestId: number };
 };
 
 type Selection = { kind: 'node'; id: number } | { kind: 'edge'; id: number } | null;
@@ -89,8 +90,72 @@ export function FlowchartPage({
 
   useEffect(() => registerHistoryContext(() => ({ flowchartId: live.current.currentId, selection: live.current.selection, view: live.current.currentId !== null ? viewStates.get(live.current.currentId) : undefined })), [viewStates]);
 
+  // --- outline notes: a note opens in place of the canvas; opening any flowchart closes it --------------------------
+
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [openNoteId, setOpenNoteId] = useState<number | null>(null);
+  const [noteDetail, setNoteDetail] = useState<NoteDetail | null>(null);
+  /** Bumped when the open note changed outside the editor (undo / redo), so the editor starts again from the saved note. */
+  const [noteRevision, setNoteRevision] = useState(0);
+  const [newNoteId, setNewNoteId] = useState<number | null>(null);
+  /** Counts loads of the open note; the editor restarts from each freshly loaded copy (keyed on this). */
+  const [noteLoad, setNoteLoad] = useState(0);
+  const liveNote = useRef(openNoteId);
+  liveNote.current = openNoteId;
+
+  useEffect(() => {
+    let active = true;
+    api.notes().then((list) => active && setNotes(list)).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (openNoteId === null) { setNoteDetail(null); return undefined; }
+    let active = true;
+    api.note(openNoteId)
+      .then((next) => { if (active) { setNoteDetail(next); setNoteLoad((count) => count + 1); setError(null); } })
+      .catch((err) => { if (active) { setOpenNoteId(null); setError(err instanceof Error ? err.message : 'Could not open the note'); } });
+    return () => { active = false; };
+  }, [openNoteId, noteRevision]);
+
+  useEffect(() => subscribeWorkspaceChanges((change) => {
+    if (!change.changes.notes && !change.changes.entries) return;
+    void api.notes().then((list) => {
+      setNotes(list);
+      const open = liveNote.current;
+      if (open === null) return;
+      if (!list.some((item) => item.id === open)) { setOpenNoteId(null); return; }
+      if (change.changes.notes && change.replay) setNoteRevision((revision) => revision + 1);
+      else setNoteDetail((current) => { const listed = list.find((item) => item.id === current?.id); return current && listed ? { ...current, ...listed } : current; });
+    }).catch(() => undefined);
+  }), []);
+
+  function openNote(noteId: number) {
+    setOpenNoteId(noteId);
+    setSelection(null);
+    setConceptId(null);
+    setRecall(null);
+    setEditingNodeId(null);
+  }
+
+  async function createNote(folderId: number | null) {
+    try {
+      const note = await api.createNote({ name: 'Untitled note', folder_id: folderId });
+      setNotes((current) => [...current, note]);
+      setNewNoteId(note.id);
+      openNote(note.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create the note');
+    }
+  }
+
+  useEffect(() => {
+    if (searchTarget?.noteId) openNote(searchTarget.noteId);
+  }, [searchTarget]);
+
   useEffect(() => {
     if (!searchTarget?.flowchartId) return;
+    setOpenNoteId(null);
     setPath([searchTarget.flowchartId]);
     setSelection(searchTarget.nodeId ? { kind: 'node', id: searchTarget.nodeId } : null);
     setConceptId(null);
@@ -243,6 +308,7 @@ export function FlowchartPage({
   // --- navigation: every flowchart is a clean, independent graph view -------------------------------------------------
 
   const navigateTo = (nextPath: number[]) => {
+    setOpenNoteId(null);
     if (currentId !== null) selections.current.set(currentId, selection);
     const target = nextPath.length ? nextPath[nextPath.length - 1] : null;
     setSelection(target !== null ? selections.current.get(target) ?? null : null);
@@ -409,7 +475,8 @@ export function FlowchartPage({
     id,
     name: names.get(id) ?? (detail?.flowchart.id === id ? detail.flowchart.name : `Flowchart ${id}`),
   }));
-  const emptyWorkspace = listLoaded && flowcharts.length === 0 && currentId === null;
+  const noteOpen = openNoteId !== null;
+  const emptyWorkspace = listLoaded && flowcharts.length === 0 && currentId === null && !noteOpen;
 
   async function handleFlowchartCreated(flowchart: Flowchart) {
     await loadFlowcharts();
@@ -516,7 +583,7 @@ export function FlowchartPage({
   return (
     <div className="proto-app flow-app" data-testid="flowchart-page">
       <header className="proto-topbar flow-topbar">
-        {crumbs.length > 1 ? <nav className="proto-breadcrumb" aria-label="Flowchart breadcrumb" data-testid="flow-breadcrumb">
+        {crumbs.length > 1 && !noteOpen ? <nav className="proto-breadcrumb" aria-label="Flowchart breadcrumb" data-testid="flow-breadcrumb">
           {crumbs.map((crumb, index) => (
             <span key={`${crumb.id}-${index}`} className="proto-breadcrumb-segment">
               {index > 0 && <span className="proto-breadcrumb-separator">{'›'}</span>}
@@ -534,12 +601,12 @@ export function FlowchartPage({
         <div className="flow-toolbar">
           {workspaceTools}
           {(loading || error) && <span className={`flow-status${error ? ' flow-status-error' : ''}`}>{error ?? 'Loading…'}</span>}
-          {path.length > 1 && (
+          {path.length > 1 && !noteOpen && (
             <button type="button" className="flow-tool-btn" onClick={goBack} aria-label="Back to parent flowchart" title="Back to parent flowchart">
               <ArrowLeft size={15} />
             </button>
           )}
-          {recallEnabled && (
+          {recallEnabled && !noteOpen && (
             <div className="flow-recall-anchor">
               <button type="button" className="flow-tool-btn" onClick={() => setRecallMenuOpen((open) => !open)} aria-expanded={recallMenuOpen} aria-haspopup="true" title="Memory recall">
                 <Brain size={15} /> Recall
@@ -560,12 +627,14 @@ export function FlowchartPage({
               )}
             </div>
           )}
-          <button type="button" className="flow-tool-btn" onClick={() => detail && void addStep(detail.flowchart.id)} disabled={!detail || Boolean(recall)}>
-            <Plus size={15} /> Add step
-          </button>
-          <button type="button" className="flow-tool-btn" onClick={() => void reorganize()} disabled={!detail || Boolean(recall)} title="Run the automatic layout again">
-            <RefreshCw size={15} /> Reorganize
-          </button>
+          {!noteOpen && <>
+            <button type="button" className="flow-tool-btn" onClick={() => detail && void addStep(detail.flowchart.id)} disabled={!detail || Boolean(recall)}>
+              <Plus size={15} /> Add step
+            </button>
+            <button type="button" className="flow-tool-btn" onClick={() => void reorganize()} disabled={!detail || Boolean(recall)} title="Run the automatic layout again">
+              <RefreshCw size={15} /> Reorganize
+            </button>
+          </>}
         </div>
       </header>
 
@@ -574,8 +643,12 @@ export function FlowchartPage({
           entries={entries}
           flowcharts={flowcharts}
           concepts={concepts}
-          currentFlowchartId={currentId}
-          currentFolderId={detail?.flowchart.folder_id ?? null}
+          currentFlowchartId={noteOpen ? null : currentId}
+          currentFolderId={noteOpen ? noteDetail?.folder_id ?? null : detail?.flowchart.folder_id ?? null}
+          notes={notes}
+          currentNoteId={openNoteId}
+          onOpenNote={openNote}
+          onCreateNote={(folderId) => void createNote(folderId)}
           creationRequest={creationRequest}
           onRequestCreation={setCreationRequest}
           onOpenFlowchart={openFlowchart}
@@ -593,17 +666,29 @@ export function FlowchartPage({
           allowCreationRoot
           revealFolderId={searchTarget?.folderId}
           revealRequestId={searchTarget?.requestId}
-          onRenameItem={async (item, name) => { if (item.kind === 'concept') await api.renameConcept(item.id, name); else if (item.kind === 'folder') await api.renameFolder(item.id, name); else await api.renameFlowchart(item.id, name); }}
-          onTrashItem={async (item) => { if (item.kind === 'folder') await api.trashFolder(item.id); else await api.deleteFlowchart(item.id); }}
+          onRenameItem={async (item, name) => { if (item.kind === 'concept') await api.renameConcept(item.id, name); else if (item.kind === 'folder') await api.renameFolder(item.id, name); else if (item.kind === 'note') await api.renameNote(item.id, name); else await api.renameFlowchart(item.id, name); }}
+          onTrashItem={async (item) => { if (item.kind === 'folder') await api.trashFolder(item.id); else if (item.kind === 'note') await api.trashNote(item.id); else await api.deleteFlowchart(item.id); }}
           onTrashConcept={(id) => api.trashConcept(id)}
           onMoveTo={async (item, folderId, entryId) => {
             if (item.kind === 'concept') { await api.moveConcept(item.id, { folder_id: folderId, entry_id: entryId }); return; }
+            if (item.kind === 'note') { await api.moveNote(item.id, { folder_id: folderId, position: null }); return; }
             await moveSidebarItem(item.kind === 'folder' ? { kind: 'folder', id: item.id, parentId: folderId, position: null } : { kind: 'flowchart', id: item.id, folderId, position: null }, true);
           }}
         />
 
         <main className="flow-stage">
-          {detail && (
+          {noteOpen && (noteDetail && noteDetail.id === openNoteId ? (
+            <NoteEditor
+              key={`${noteDetail.id}-${noteLoad}`}
+              note={noteDetail}
+              concepts={concepts}
+              focusTitle={newNoteId === noteDetail.id}
+              onRename={async (name) => { await api.renameNote(noteDetail.id, name); }}
+              onOpenConcept={(id) => setConceptId(id)}
+              onError={setError}
+            />
+          ) : <p className="flow-status">Loading…</p>)}
+          {detail && !noteOpen && (
             <FlowchartCanvas
               detail={detail}
               viewStates={viewStates}
@@ -667,7 +752,7 @@ export function FlowchartPage({
               </button>
             </div>
           )}
-          {detail && detail.nodes.length === 0 && !loading && (
+          {detail && !noteOpen && detail.nodes.length === 0 && !loading && (
             <div className="flow-empty">
               <button type="button" className="flow-btn flow-btn-primary" onClick={() => void addStep(detail.flowchart.id)}>
                 <Plus size={15} /> Add the first step

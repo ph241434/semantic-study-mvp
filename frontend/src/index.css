@@ -2046,3 +2046,33 @@ textarea {
 .flow-nav-recall-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .recall-review-remove { flex-shrink: 0; padding: 0; border: 0; background: none; color: #8d9aa8; font: inherit; font-size: 12px; cursor: pointer; }
 .recall-review-remove:hover { color: #f59f7d; text-decoration: underline; }
+
+/* --- Outline notes ---------------------------------------------------------------------------------------------- */
+.note-editor { position: absolute; inset: 0; overflow-y: auto; padding: 28px clamp(16px, 6vw, 72px) 96px; color: #e4eaf0; font-size: 15px; line-height: 1.6; }
+.note-title { display: block; width: 100%; max-width: 760px; margin: 0 auto 18px; padding: 4px 0; border: 0; border-bottom: 1px solid transparent; background: transparent; color: #f3f6fa; font: inherit; font-size: 26px; font-weight: 700; line-height: 1.3; outline: none; }
+.note-title:focus { border-bottom-color: #45525f; }
+.note-outline { max-width: 760px; margin: 0 auto; }
+.note-block { position: relative; display: flex; align-items: flex-start; min-height: 28px; }
+.note-toggle, .note-toggle-space { flex-shrink: 0; width: 18px; height: 26px; }
+.note-toggle { display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 4px; background: none; color: #6f7d8c; cursor: pointer; opacity: 0.6; }
+.note-block:hover .note-toggle, .note-toggle:focus-visible { opacity: 1; }
+.note-toggle:hover { color: #e4eaf0; background: #26303b; }
+.note-bullet { flex-shrink: 0; width: 6px; height: 6px; margin: 10px 10px 0 4px; border-radius: 50%; background: #8d9aa8; }
+.note-bullet-collapsed { box-shadow: 0 0 0 4px rgba(141, 154, 168, 0.28); }
+.note-text, .note-input-wrap { flex: 1; min-width: 0; }
+.note-text { min-height: 26px; padding: 1px 4px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; outline: none; }
+.note-text:focus-visible { box-shadow: 0 0 0 2px rgba(56, 216, 204, 0.6); }
+.note-text strong { color: #f3f6fa; font-weight: 700; }
+.note-placeholder { color: #6f7d8c; }
+.note-input-wrap { position: relative; }
+.note-input { display: block; width: 100%; min-height: 26px; padding: 1px 4px; border: 0; border-radius: 4px; background: rgba(255, 255, 255, 0.04); color: #f3f6fa; font: inherit; line-height: inherit; resize: none; overflow: hidden; outline: none; box-shadow: 0 0 0 1px rgba(56, 216, 204, 0.35); }
+.note-concept { display: inline; padding: 0 5px; border: 1px solid rgba(140, 190, 197, 0.35); border-radius: 4px; background: rgba(140, 190, 197, 0.1); color: #9fd6dc; font: inherit; cursor: pointer; }
+.note-concept:hover { background: rgba(140, 190, 197, 0.2); }
+.note-unlinked { padding: 0 5px; border: 1px dashed #566574; border-radius: 4px; color: #a6b5c4; }
+.note-picker { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; min-width: 220px; max-width: 100%; margin: 0; padding: 4px; list-style: none; border: 1px solid #45525f; border-radius: 6px; background: #151b22; box-shadow: 0 8px 24px #0006; font-size: 13px; }
+.note-picker li { padding: 5px 8px; border-radius: 4px; color: #c4d0dc; cursor: pointer; }
+.note-picker li[aria-selected='true'], .note-picker li:hover { background: rgba(56, 216, 204, 0.14); color: #f3f6fa; }
+@media (max-width: 600px) {
+  .note-editor { padding: 18px 16px 72px; }
+  .note-title { font-size: 21px; }
+}

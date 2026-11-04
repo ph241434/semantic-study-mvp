@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     String,
@@ -14,11 +15,29 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship as orm_relationship
 
-from .database import Base
+from .database import Base, current_vault
 
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class Vault(Base):
+    """A separate notebook: its own folders, flowcharts, notes and concepts. One is shown at a time."""
+
+    __tablename__ = "vaults"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(140), nullable=False)
+    sort_order = Column(Integer, nullable=False, default=0, server_default="0")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class VaultScoped:
+    """Rows that belong to one vault. New rows join the vault of the current request (see database.current_vault);
+    reads are limited to it by the session listener in database.py."""
+
+    vault_id = Column(Integer, ForeignKey("vaults.id"), nullable=False, index=True, default=lambda: current_vault.get(), server_default="1")
 
 
 class Trashable:
@@ -26,11 +45,13 @@ class Trashable:
     trash_batch_id = Column(Integer, ForeignKey("workspace_trash.id"), nullable=True, index=True)
 
 
-class Concept(Trashable, Base):
+class Concept(VaultScoped, Trashable, Base):
     __tablename__ = "concepts"
+    # Concept names are unique within a vault; two vaults may each have a "Hashing".
+    __table_args__ = (Index("ix_concepts_vault_name", "vault_id", "name", unique=True),)
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(140), nullable=False, unique=True, index=True)
+    name = Column(String(140), nullable=False, index=True)
     description = Column(Text, nullable=False, default="")
     concept_type = Column(String(40), nullable=False, default="concept", index=True)
     mastery_score = Column(Float, nullable=False, default=0.0)
@@ -40,6 +61,9 @@ class Concept(Trashable, Base):
     last_reviewed_at = Column(DateTime(timezone=True), nullable=True)
     next_review_at = Column(DateTime(timezone=True), nullable=True, index=True)
     review_interval_days = Column(Integer, nullable=False, default=1)
+    # The concept's own page: an outline in the same format as Note.blocks. Bullets like "uses:: [[c:12]]" are its
+    # outgoing relationships (kept in sync by concept_service), and description is derived from the first bullet.
+    blocks = Column(JSON, nullable=False, default=list)
 
     outgoing_relationships = orm_relationship(
         "Relationship",
@@ -87,7 +111,7 @@ class Relationship(Base):
     review_attempts = orm_relationship("ReviewAttempt", back_populates="relationship")
 
 
-class KnowledgeEntry(Trashable, Base):
+class KnowledgeEntry(VaultScoped, Trashable, Base):
     __tablename__ = "knowledge_entries"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -212,7 +236,7 @@ class GraphViewEdge(Base):
     )
 
 
-class Flowchart(Trashable, Base):
+class Flowchart(VaultScoped, Trashable, Base):
     """One directed process graph. Any node may open another Flowchart via FlowNode.child_flowchart_id."""
 
     __tablename__ = "flowcharts"
@@ -304,7 +328,7 @@ class FlowEdge(Trashable, Base):
     target_node = orm_relationship("FlowNode", back_populates="incoming_edges", foreign_keys=[target_node_id])
 
 
-class Note(Trashable, Base):
+class Note(VaultScoped, Trashable, Base):
     """An outline note: a sidebar file whose content is a flat list of bullets, each with an indent depth.
 
     blocks is [{"id": str, "text": str, "depth": int, "collapsed": bool}, ...]. Concept links inside text are stored

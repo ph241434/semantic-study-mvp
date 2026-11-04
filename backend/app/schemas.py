@@ -47,6 +47,27 @@ def normalize_relationship_type(value: str) -> str:
     return value.strip().upper().replace(" ", "_").replace("-", "_")
 
 
+MAX_NOTE_DEPTH = 12
+
+
+class NoteBlock(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    text: str = Field(default="", max_length=10_000)
+    depth: int = Field(default=0, ge=0)
+    collapsed: bool = False
+
+
+def _normalize_blocks(blocks: list[NoteBlock]) -> list[NoteBlock]:
+    """An outline can only indent one level below the bullet above it; deeper values are pulled back."""
+    previous = -1
+    for block in blocks:
+        block.depth = max(0, min(block.depth, previous + 1, MAX_NOTE_DEPTH))
+        previous = block.depth
+    if len({block.id for block in blocks}) != len(blocks):
+        raise ValueError("Bullet ids must be unique")
+    return blocks
+
+
 class ConceptBase(BaseModel):
     name: str = Field(min_length=1, max_length=140)
     description: str = ""
@@ -101,6 +122,71 @@ class WorkspaceConceptRename(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class WorkspaceConceptRelation(BaseModel):
+    type: str = Field(min_length=1, max_length=60)
+    target_id: int = Field(ge=1)
+
+    @field_validator("type")
+    @classmethod
+    def clean_type(cls, value: str) -> str:
+        normalized = normalize_relationship_type(value)
+        if not normalized:
+            raise ValueError("type cannot be blank")
+        return normalized
+
+
+class WorkspaceConceptCreate(BaseModel):
+    """A concept created by citing it: only the name is needed, everything else is optional."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=140)
+    concept_type: str = "concept"
+    description: str = Field(default="", max_length=10_000)
+    relation: WorkspaceConceptRelation | None = None
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("concept_type")
+    @classmethod
+    def validate_concept_type(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in CONCEPT_TYPES:
+            raise ValueError(f"concept_type must be one of: {', '.join(sorted(CONCEPT_TYPES))}")
+        return normalized
+
+
+class WorkspaceConceptUpdate(BaseModel):
+    """PATCH body for a concept page. Fields that are present are applied."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=140)
+    concept_type: str | None = None
+    blocks: list[NoteBlock] | None = Field(default=None, max_length=5_000)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: str | None) -> str | None:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("concept_type")
+    @classmethod
+    def validate_concept_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        normalized = value.strip().lower()
+        if normalized not in CONCEPT_TYPES:
+            raise ValueError(f"concept_type must be one of: {', '.join(sorted(CONCEPT_TYPES))}")
+        return normalized
+
+    @field_validator("blocks")
+    @classmethod
+    def normalize_blocks(cls, value: list[NoteBlock] | None) -> list[NoteBlock] | None:
+        return _normalize_blocks(value) if value is not None else value
+
+
 class WorkspaceConceptMove(BaseModel):
     model_config = ConfigDict(extra="forbid")
     folder_id: int | None = Field(default=None, ge=1)
@@ -118,6 +204,8 @@ class ConceptRead(ConceptBase):
     last_reviewed_at: datetime | None
     next_review_at: datetime | None
     review_interval_days: int
+    # The concept's own page (see concept_service); description is derived from it.
+    blocks: list[NoteBlock] = []
 
 
 class RelationshipBase(BaseModel):
@@ -498,27 +586,6 @@ class FlowchartDetail(BaseModel):
     edges: list[FlowEdgeRead]
 
 
-MAX_NOTE_DEPTH = 12
-
-
-class NoteBlock(BaseModel):
-    id: str = Field(min_length=1, max_length=40)
-    text: str = Field(default="", max_length=10_000)
-    depth: int = Field(default=0, ge=0)
-    collapsed: bool = False
-
-
-def _normalize_blocks(blocks: list[NoteBlock]) -> list[NoteBlock]:
-    """An outline can only indent one level below the bullet above it; deeper values are pulled back."""
-    previous = -1
-    for block in blocks:
-        block.depth = max(0, min(block.depth, previous + 1, MAX_NOTE_DEPTH))
-        previous = block.depth
-    if len({block.id for block in blocks}) != len(blocks):
-        raise ValueError("Bullet ids must be unique")
-    return blocks
-
-
 class NoteCreate(BaseModel):
     name: str = Field(min_length=1, max_length=140)
     folder_id: int | None = None
@@ -566,6 +633,36 @@ class NoteRead(BaseModel):
 
 class NoteDetail(NoteRead):
     blocks: list[NoteBlock]
+
+
+class NoteMention(BaseModel):
+    note_id: int
+    note_name: str
+    block_id: str
+    # The bullet's text with concept links shown by name.
+    text: str
+
+
+class StepMention(BaseModel):
+    node_id: int
+    flowchart_id: int
+    flowchart_name: str
+    label: str
+
+
+class ConceptPageMention(BaseModel):
+    concept_id: int
+    concept_name: str
+    block_id: str
+    text: str
+
+
+class ConceptMentions(BaseModel):
+    concept_id: int
+    notes: list[NoteMention]
+    steps: list[StepMention]
+    # Bullets on other concepts' pages that cite it (relationship bullets excluded).
+    pages: list[ConceptPageMention] = []
 
 
 class RecallViews(BaseModel):

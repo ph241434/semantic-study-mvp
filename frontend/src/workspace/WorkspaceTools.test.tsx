@@ -43,6 +43,10 @@ describe('workspace search and accessible dialogs', () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
     expect(onSearch).toHaveBeenCalledTimes(2);
+    // The shortcut is shown on the search button itself.
+    const search = screen.getByRole('button', { name: 'Search workspace' });
+    expect(search).toHaveAttribute('title', 'Search everything (Ctrl K)');
+    expect(search).toHaveTextContent('Ctrl K');
     const input = screen.getByLabelText('Editing');
     expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(true);
     expect(api.replayWorkspace).not.toHaveBeenCalled();

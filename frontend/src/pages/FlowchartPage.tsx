@@ -10,10 +10,13 @@ import { RecallReviewList } from '../flowchart/RecallReviewList';
 import { needLevel } from '../flowchart/recallNeed';
 import { applyFlowchartMove, applyFolderMove, type SidebarMove } from '../flowchart/sidebarDnd';
 import { createViewStateStore, type FlowchartViewState, type FlowchartViewStateStore } from '../flowchart/viewStateStore';
-import type { Concept, FlowEdgeType, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Note, NoteDetail, RecallReviewItem, Relationship } from '../types';
+import type { Concept, FlowEdgeType, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Note, NoteBlock, NoteDetail, RecallReviewItem, Relationship } from '../types';
 import { registerHistoryContext, subscribeWorkspaceChanges } from '../workspace/history';
 import { useRecallEnabled } from '../workspace/recallSetting';
+import { VaultSwitcher } from '../workspace/VaultSwitcher';
 import { NoteEditor } from '../notes/NoteEditor';
+import type { NewConcept } from '../notes/CreateConceptPopover';
+import { ConceptPage } from '../concepts/ConceptPage';
 
 type Props = {
   entries: KnowledgeEntry[];
@@ -24,7 +27,7 @@ type Props = {
   /** Replaces the given entries (matched by id) in the app-wide entries list — used when folders are moved. */
   onEntriesChanged?: (entries: KnowledgeEntry[]) => void;
   workspaceTools?: ReactNode;
-  searchTarget?: { flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; requestId: number };
+  searchTarget?: { flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; conceptId?: number; requestId: number };
 };
 
 type Selection = { kind: 'node'; id: number } | { kind: 'edge'; id: number } | null;
@@ -100,8 +103,17 @@ export function FlowchartPage({
   const [newNoteId, setNewNoteId] = useState<number | null>(null);
   /** Counts loads of the open note; the editor restarts from each freshly loaded copy (keyed on this). */
   const [noteLoad, setNoteLoad] = useState(0);
+  /** A bullet to reveal in the open note, and a step to centre in the open flowchart, e.g. from concept backlinks. */
+  const [noteHighlight, setNoteHighlight] = useState<{ blockId: string; requestId: number } | undefined>();
+  const [stepFocus, setStepFocus] = useState<{ nodeId: number; requestId: number } | undefined>();
   const liveNote = useRef(openNoteId);
   liveNote.current = openNoteId;
+  /** A concept's own page, open in place of the canvas (never together with a note). */
+  const [openConceptId, setOpenConceptId] = useState<number | null>(null);
+  const [conceptLoad, setConceptLoad] = useState(0);
+  const [conceptHighlight, setConceptHighlight] = useState<{ blockId: string; requestId: number } | undefined>();
+  const liveConcept = useRef(openConceptId);
+  liveConcept.current = openConceptId;
 
   useEffect(() => {
     let active = true;
@@ -131,12 +143,49 @@ export function FlowchartPage({
   }), []);
 
   function openNote(noteId: number) {
+    setOpenConceptId(null);
     setOpenNoteId(noteId);
     setSelection(null);
     setConceptId(null);
     setRecall(null);
     setEditingNodeId(null);
   }
+
+  function openConcept(conceptId: number, blockId?: string) {
+    setOpenNoteId(null);
+    setOpenConceptId(conceptId);
+    setConceptLoad((count) => count + 1);
+    setConceptHighlight(blockId ? { blockId, requestId: Date.now() } : undefined);
+    setSelection(null);
+    setConceptId(null);
+    setRecall(null);
+    setEditingNodeId(null);
+  }
+
+  /** Citing [[a new name]] in a note or concept page creates the concept (with whatever details were given). */
+  async function createConcept(details: NewConcept): Promise<Concept> {
+    const created = await api.createWorkspaceConcept(details);
+    setConcepts((current) => [...current.filter((item) => item.id !== created.id), created].sort((a, b) => a.name.localeCompare(b.name)));
+    if (details.relation) api.relationships().then(setRelationships).catch(() => undefined);
+    return created;
+  }
+
+  /** Saving a concept page also changes its description and relationships, so both lists are refreshed. */
+  async function saveConceptPage(conceptId: number, blocks: NoteBlock[], group?: number) {
+    const saved = await api.updateConceptPage(conceptId, blocks, group);
+    setConcepts((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+    api.relationships().then(setRelationships).catch(() => undefined);
+    return saved;
+  }
+
+  // Undo / redo of a concept edit: show the page as saved now (or close it if the concept went to Trash).
+  useEffect(() => subscribeWorkspaceChanges((change) => {
+    const open = liveConcept.current;
+    if (!change.changes.concepts || !change.replay || open === null) return;
+    void api.concept(open)
+      .then((fresh) => { setConcepts((current) => current.map((item) => (item.id === fresh.id ? fresh : item))); setConceptLoad((count) => count + 1); })
+      .catch(() => setOpenConceptId(null));
+  }), []);
 
   async function createNote(folderId: number | null) {
     try {
@@ -151,11 +200,13 @@ export function FlowchartPage({
 
   useEffect(() => {
     if (searchTarget?.noteId) openNote(searchTarget.noteId);
+    if (searchTarget?.conceptId) openConcept(searchTarget.conceptId);
   }, [searchTarget]);
 
   useEffect(() => {
     if (!searchTarget?.flowchartId) return;
     setOpenNoteId(null);
+    setOpenConceptId(null);
     setPath([searchTarget.flowchartId]);
     setSelection(searchTarget.nodeId ? { kind: 'node', id: searchTarget.nodeId } : null);
     setConceptId(null);
@@ -173,6 +224,8 @@ export function FlowchartPage({
           const [nextConcepts, nextRelationships] = await Promise.all([api.concepts(), api.relationships()]);
           if (!active || run !== revision) return;
           setConcepts(nextConcepts); setRelationships(nextRelationships);
+          // A concept page closes when its concept went to Trash.
+          if (liveConcept.current !== null && !nextConcepts.some((item) => item.id === liveConcept.current)) setOpenConceptId(null);
         }
         const list = change.changes.flowcharts ? await api.flowcharts() : current.flowcharts;
         if (!active || run !== revision) return;
@@ -309,6 +362,7 @@ export function FlowchartPage({
 
   const navigateTo = (nextPath: number[]) => {
     setOpenNoteId(null);
+    setOpenConceptId(null);
     if (currentId !== null) selections.current.set(currentId, selection);
     const target = nextPath.length ? nextPath[nextPath.length - 1] : null;
     setSelection(target !== null ? selections.current.get(target) ?? null : null);
@@ -476,7 +530,10 @@ export function FlowchartPage({
     name: names.get(id) ?? (detail?.flowchart.id === id ? detail.flowchart.name : `Flowchart ${id}`),
   }));
   const noteOpen = openNoteId !== null;
-  const emptyWorkspace = listLoaded && flowcharts.length === 0 && currentId === null && !noteOpen;
+  const conceptPage = openConceptId !== null ? concepts.find((item) => item.id === openConceptId) ?? null : null;
+  /** A note or concept page is showing in place of the flowchart canvas. */
+  const pageOpen = noteOpen || openConceptId !== null;
+  const emptyWorkspace = listLoaded && flowcharts.length === 0 && currentId === null && !pageOpen;
 
   async function handleFlowchartCreated(flowchart: Flowchart) {
     await loadFlowcharts();
@@ -583,7 +640,7 @@ export function FlowchartPage({
   return (
     <div className="proto-app flow-app" data-testid="flowchart-page">
       <header className="proto-topbar flow-topbar">
-        {crumbs.length > 1 && !noteOpen ? <nav className="proto-breadcrumb" aria-label="Flowchart breadcrumb" data-testid="flow-breadcrumb">
+        {crumbs.length > 1 && !pageOpen ? <nav className="proto-breadcrumb" aria-label="Flowchart breadcrumb" data-testid="flow-breadcrumb">
           {crumbs.map((crumb, index) => (
             <span key={`${crumb.id}-${index}`} className="proto-breadcrumb-segment">
               {index > 0 && <span className="proto-breadcrumb-separator">{'›'}</span>}
@@ -601,12 +658,12 @@ export function FlowchartPage({
         <div className="flow-toolbar">
           {workspaceTools}
           {(loading || error) && <span className={`flow-status${error ? ' flow-status-error' : ''}`}>{error ?? 'Loading…'}</span>}
-          {path.length > 1 && !noteOpen && (
+          {path.length > 1 && !pageOpen && (
             <button type="button" className="flow-tool-btn" onClick={goBack} aria-label="Back to parent flowchart" title="Back to parent flowchart">
               <ArrowLeft size={15} />
             </button>
           )}
-          {recallEnabled && !noteOpen && (
+          {recallEnabled && !pageOpen && (
             <div className="flow-recall-anchor">
               <button type="button" className="flow-tool-btn" onClick={() => setRecallMenuOpen((open) => !open)} aria-expanded={recallMenuOpen} aria-haspopup="true" title="Memory recall">
                 <Brain size={15} /> Recall
@@ -627,7 +684,7 @@ export function FlowchartPage({
               )}
             </div>
           )}
-          {!noteOpen && <>
+          {!pageOpen && <>
             <button type="button" className="flow-tool-btn" onClick={() => detail && void addStep(detail.flowchart.id)} disabled={!detail || Boolean(recall)}>
               <Plus size={15} /> Add step
             </button>
@@ -643,19 +700,17 @@ export function FlowchartPage({
           entries={entries}
           flowcharts={flowcharts}
           concepts={concepts}
-          currentFlowchartId={noteOpen ? null : currentId}
-          currentFolderId={noteOpen ? noteDetail?.folder_id ?? null : detail?.flowchart.folder_id ?? null}
+          currentFlowchartId={pageOpen ? null : currentId}
+          currentFolderId={noteOpen ? noteDetail?.folder_id ?? null : openConceptId !== null ? null : detail?.flowchart.folder_id ?? null}
           notes={notes}
           currentNoteId={openNoteId}
           onOpenNote={openNote}
           onCreateNote={(folderId) => void createNote(folderId)}
+          header={<VaultSwitcher />}
           creationRequest={creationRequest}
           onRequestCreation={setCreationRequest}
           onOpenFlowchart={openFlowchart}
-          onSelectConcept={(id) => {
-            setSelection(null);
-            setConceptId(id);
-          }}
+          onSelectConcept={(id) => openConcept(id)}
           onEntryCreated={(entry) => onEntryCreated?.(entry)}
           onFlowchartCreated={(flowchart) => void handleFlowchartCreated(flowchart)}
           onAddStep={(flowchartId) => void addStep(flowchartId)}
@@ -683,12 +738,32 @@ export function FlowchartPage({
               note={noteDetail}
               concepts={concepts}
               focusTitle={newNoteId === noteDetail.id}
+              highlight={noteHighlight}
               onRename={async (name) => { await api.renameNote(noteDetail.id, name); }}
               onOpenConcept={(id) => setConceptId(id)}
+              createConcept={createConcept}
               onError={setError}
             />
           ) : <p className="flow-status">Loading…</p>)}
-          {detail && !noteOpen && (
+          {openConceptId !== null && (conceptPage ? (
+            <ConceptPage
+              key={`${conceptPage.id}-${conceptLoad}`}
+              concept={conceptPage}
+              concepts={concepts}
+              relationships={relationships}
+              save={(blocks, group) => saveConceptPage(conceptPage.id, blocks, group)}
+              createConcept={createConcept}
+              onRename={async (name) => { await api.renameConcept(conceptPage.id, name); }}
+              onChangeType={async (conceptType) => { const saved = await api.setConceptType(conceptPage.id, conceptType); setConcepts((current) => current.map((item) => (item.id === saved.id ? saved : item))); }}
+              onPreviewConcept={(id) => setConceptId(id)}
+              onError={setError}
+              highlight={conceptHighlight}
+              onOpenNote={(noteId, blockId) => { openNote(noteId); setNoteHighlight({ blockId, requestId: Date.now() }); }}
+              onOpenStep={(flowchartId, nodeId) => { openFlowchart(flowchartId); setSelection({ kind: 'node', id: nodeId }); setStepFocus({ nodeId, requestId: Date.now() }); }}
+              onOpenConceptPage={(id, blockId) => openConcept(id, blockId)}
+            />
+          ) : <p className="flow-status">Loading…</p>)}
+          {detail && !pageOpen && (
             <FlowchartCanvas
               detail={detail}
               viewStates={viewStates}
@@ -697,7 +772,10 @@ export function FlowchartPage({
               selectedEdgeId={selection?.kind === 'edge' ? selection.id : null}
               editingNodeId={editingNodeId}
               restoreRequest={restoreRequest}
-              focusRequest={searchTarget?.nodeId && searchTarget.flowchartId === detail.flowchart.id ? { nodeId: searchTarget.nodeId, requestId: searchTarget.requestId } : undefined}
+              focusRequest={[
+                searchTarget?.nodeId && searchTarget.flowchartId === detail.flowchart.id ? { nodeId: searchTarget.nodeId, requestId: searchTarget.requestId } : undefined,
+                stepFocus && detail.nodes.some((node) => node.id === stepFocus.nodeId) ? stepFocus : undefined,
+              ].filter((item) => item !== undefined).sort((a, b) => b.requestId - a.requestId)[0]}
               onSelectNode={(id) => {
                 if (recall) { clickRecallNode(id); return; }
                 setConceptId(null);
@@ -752,7 +830,7 @@ export function FlowchartPage({
               </button>
             </div>
           )}
-          {detail && !noteOpen && detail.nodes.length === 0 && !loading && (
+          {detail && !pageOpen && detail.nodes.length === 0 && !loading && (
             <div className="flow-empty">
               <button type="button" className="flow-btn flow-btn-primary" onClick={() => void addStep(detail.flowchart.id)}>
                 <Plus size={15} /> Add the first step
@@ -773,6 +851,8 @@ export function FlowchartPage({
               onDelete={deleteNode}
               onOpenDetail={(node) => void openDetail(node)}
               onClose={() => setSelection(null)}
+              onPreviewConcept={(id) => { setSelection(null); setConceptId(id); }}
+              createConcept={(name) => createConcept({ name, concept_type: 'concept', description: '', relation: null })}
             />
           )}
           {selectedEdge && !recall && (
@@ -792,6 +872,15 @@ export function FlowchartPage({
               concepts={concepts}
               relationships={relationships}
               onClose={() => setConceptId(null)}
+              onOpenPage={() => openConcept(conceptCard.id)}
+              onOpenConceptPage={(id, blockId) => openConcept(id, blockId)}
+              onOpenNote={(noteId, blockId) => { openNote(noteId); setNoteHighlight({ blockId, requestId: Date.now() }); }}
+              onOpenStep={(flowchartId, nodeId) => {
+                if (flowchartId !== currentId || pageOpen) openFlowchart(flowchartId);
+                setConceptId(null);
+                setSelection({ kind: 'node', id: nodeId });
+                setStepFocus({ nodeId, requestId: Date.now() });
+              }}
             />
           )}
         </main>

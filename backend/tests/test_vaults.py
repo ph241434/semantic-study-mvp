@@ -1,0 +1,108 @@
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect, text
+
+from app.migrations import ensure_vaults
+
+
+SECOND = {"X-Vault": "2", "X-Workspace-Session": "vault-two"}
+FIRST = {"X-Vault": "1", "X-Workspace-Session": "vault-one"}
+
+
+def second_vault(client: TestClient) -> dict:
+    assert [item["name"] for item in client.get("/vaults").json()] == ["My vault"]
+    response = client.post("/vaults", json={"name": " Physics "})
+    assert response.status_code == 201, response.text
+    vault = response.json()
+    assert (vault["id"], vault["name"]) == (2, "Physics")
+    return vault
+
+
+def test_each_vault_only_sees_its_own_files(client: TestClient):
+    second_vault(client)
+    folder = client.post("/knowledge", json={"name": "Mechanics"}, headers=SECOND).json()
+    chart = client.post("/flowcharts", json={"name": "Projectile motion", "folder_id": folder["id"]}, headers=SECOND).json()
+    step = client.post(f"/flowcharts/{chart['id']}/nodes", json={"label": "Resolve velocity"}, headers=SECOND).json()
+    note = client.post("/notes", json={"name": "Lecture 1", "folder_id": folder["id"]}, headers=SECOND).json()
+    force = client.post("/workspace/concepts", json={"name": "Force"}, headers=SECOND).json()
+    client.patch(f"/notes/{note['id']}", json={"blocks": [{"id": "a", "text": f"Net [[c:{force['id']}]] gives acceleration", "depth": 0, "collapsed": False}]}, headers=SECOND)
+    mine = client.post("/notes", json={"name": "Cooking"}, headers=FIRST).json()
+
+    for path, key in (("/knowledge", "name"), ("/flowcharts", "name"), ("/notes", "name"), ("/concepts", "name")):
+        assert [item[key] for item in client.get(path, headers=SECOND).json()] in (["Mechanics"], ["Projectile motion"], ["Lecture 1"], ["Force"]), path
+    assert client.get("/knowledge", headers=FIRST).json() == []
+    assert client.get("/flowcharts", headers=FIRST).json() == []
+    assert [item["name"] for item in client.get("/notes", headers=FIRST).json()] == ["Cooking"]
+    assert client.get("/concepts", headers=FIRST).json() == []
+    assert client.get("/notes").json()[0]["id"] == mine["id"]  # no header means the first vault
+
+    # Opening something from another vault behaves as if it doesn't exist.
+    assert client.get(f"/notes/{note['id']}", headers=FIRST).status_code == 404
+    assert client.get(f"/flowcharts/{chart['id']}", headers=FIRST).status_code == 404
+    assert client.patch(f"/flow-nodes/{step['id']}", json={"label": "Hijack"}, headers=FIRST).status_code == 404
+
+    # Search, backlinks and the review list follow the vault too.
+    assert client.get("/workspace/search", params={"q": "lecture"}, headers=FIRST).json() == []
+    assert [item["title"] for item in client.get("/workspace/search", params={"q": "lecture"}, headers=SECOND).json()] == ["Lecture 1"]
+    assert len(client.get(f"/concepts/{force['id']}/mentions", headers=SECOND).json()["notes"]) == 1
+    client.post(f"/recall/flowcharts/{chart['id']}", headers=SECOND)
+    assert [item["name"] for item in client.get("/recall/review-list", headers=SECOND).json()] == ["Projectile motion"]
+    assert client.get("/recall/review-list", headers=FIRST).json() == []
+
+    # Trash is per vault.
+    assert client.delete(f"/notes/{note['id']}", headers=SECOND).status_code == 204
+    assert [item["name"] for item in client.get("/workspace/trash", headers=SECOND).json()] == ["Lecture 1"]
+    assert client.get("/workspace/trash", headers=FIRST).json() == []
+
+
+def test_concept_names_are_unique_within_a_vault_only(client: TestClient):
+    second_vault(client)
+    assert client.post("/workspace/concepts", json={"name": "Energy"}, headers=FIRST).status_code == 201
+    assert client.post("/workspace/concepts", json={"name": "Energy"}, headers=SECOND).status_code == 201
+    assert client.post("/workspace/concepts", json={"name": "Energy"}, headers=SECOND).status_code == 409
+    other = client.post("/workspace/concepts", json={"name": "Work"}, headers=SECOND).json()
+    assert client.patch(f"/workspace/concepts/{other['id']}", json={"name": "Energy"}, headers=SECOND).status_code == 409
+
+
+def test_vaults_can_be_renamed_and_only_deleted_when_empty(client: TestClient):
+    vault = second_vault(client)
+    assert client.patch(f"/vaults/{vault['id']}", json={"name": "Physics 101"}).json()["name"] == "Physics 101"
+    note = client.post("/notes", json={"name": "Draft"}, headers=SECOND).json()
+    assert client.delete(f"/vaults/{vault['id']}").status_code == 409
+    client.delete(f"/notes/{note['id']}", headers=SECOND)
+    assert client.delete(f"/vaults/{vault['id']}").status_code == 409  # Trash still holds it
+    third = client.post("/vaults", json={"name": "Empty"}).json()
+    assert client.delete(f"/vaults/{third['id']}").status_code == 204
+    assert client.delete("/vaults/1").status_code == 409  # the first vault always stays, even when empty
+
+
+def test_the_first_vault_cannot_be_deleted(client: TestClient):
+    assert client.get("/vaults").json()[0]["id"] == 1
+    assert client.delete("/vaults/1").status_code == 409
+
+
+def test_migration_moves_existing_data_into_my_vault_after_a_backup(tmp_path):
+    database = tmp_path / "semantic_study.db"
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE concepts (id INTEGER PRIMARY KEY, name VARCHAR(140) NOT NULL)"))
+        connection.execute(text("CREATE UNIQUE INDEX ix_concepts_name ON concepts (name)"))
+        connection.execute(text("CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT)"))
+        connection.execute(text("CREATE TABLE flowcharts (id INTEGER PRIMARY KEY, name TEXT)"))
+        connection.execute(text("CREATE TABLE knowledge_entries (id INTEGER PRIMARY KEY, name TEXT)"))
+        connection.execute(text("INSERT INTO concepts (id, name) VALUES (1, 'Hashing')"))
+        connection.execute(text("INSERT INTO notes (id, name) VALUES (5, 'Old note')"))
+
+    assert ensure_vaults(engine) is not None
+    assert len(list(tmp_path.glob("semantic_study.before-vaults-*.sqlite3"))) == 1
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT id, name FROM vaults")).all() == [(1, "My vault")]
+        assert connection.execute(text("SELECT vault_id FROM concepts")).scalar() == 1
+        assert connection.execute(text("SELECT vault_id FROM notes")).scalar() == 1
+        # Same name in another vault is now allowed; the same name in the same vault still isn't.
+        connection.execute(text("INSERT INTO vaults (id, name, sort_order, created_at) VALUES (2, 'Other', 1, CURRENT_TIMESTAMP)"))
+        connection.execute(text("INSERT INTO concepts (id, name, vault_id) VALUES (2, 'Hashing', 2)"))
+    indexes = {index["name"]: index["unique"] for index in inspect(engine).get_indexes("concepts")}
+    assert bool(indexes["ix_concepts_vault_name"]) and not indexes["ix_concepts_name"]
+
+    assert ensure_vaults(engine) is None  # already done: no second backup
+    assert len(list(tmp_path.glob("semantic_study.before-vaults-*.sqlite3"))) == 1

@@ -43,6 +43,8 @@ export function WorkspaceDialog({ title, onClose, children, restoreFocus, initia
   );
 }
 
+const SEARCH_SHORTCUT = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
+
 export function WorkspaceToolbar({ onSearch, onTrash, onHelp, onSettings }: { onSearch: () => void; onTrash: () => void; onHelp?: () => void; onSettings?: () => void }) {
   const state = useSyncExternalStore(historyStore.subscribe, historyStore.getSnapshot);
   const callbacks = useRef({ onSearch });
@@ -64,7 +66,7 @@ export function WorkspaceToolbar({ onSearch, onTrash, onHelp, onSettings }: { on
   }, []);
   return (
     <div className="workspace-tools" role="group" aria-label="Workspace actions">
-      <button className="flow-icon-btn" type="button" onClick={onSearch} aria-label="Search workspace" title="Search workspace"><Search size={17} /></button>
+      <button className="flow-icon-btn workspace-search-btn" type="button" onClick={onSearch} aria-label="Search workspace" title={`Search everything (${SEARCH_SHORTCUT})`}><Search size={17} /><kbd className="workspace-kbd" aria-hidden="true">{SEARCH_SHORTCUT}</kbd></button>
       <button className="flow-icon-btn" type="button" disabled={!state.undo.length || state.busy || Boolean(state.pendingEdits)} onClick={() => void replayHistory(false, api.replayWorkspace)} aria-label="Undo" title={state.undo.length ? `Undo: ${state.undo.at(-1)?.label}` : 'Undo'}><Undo2 size={17} /></button>
       <button className="flow-icon-btn" type="button" disabled={!state.redo.length || state.busy || Boolean(state.pendingEdits)} onClick={() => void replayHistory(true, api.replayWorkspace)} aria-label="Redo" title={state.redo.length ? `Redo: ${state.redo.at(-1)?.label}` : 'Redo'}><Redo2 size={17} /></button>
       <button className="flow-icon-btn" type="button" onClick={onTrash} aria-label="Open Trash" title="Trash"><Trash2 size={17} /></button>

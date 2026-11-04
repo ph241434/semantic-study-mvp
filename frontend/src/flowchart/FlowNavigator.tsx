@@ -1,5 +1,5 @@
 import { BookOpen, ChevronDown, ChevronRight, CornerLeftUp, FileText, Folder, Network, NotebookText, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode, type FocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { InlineCreatePanel, NewFlowchartForm, NewFolderForm } from './FlowForms';
@@ -47,6 +47,8 @@ type Props = {
   currentNoteId?: number | null;
   onOpenNote?: (noteId: number) => void;
   onCreateNote?: (folderId: number | null) => void;
+  /** Shown at the top of the sidebar in place of a title (the vault switcher). */
+  header?: ReactNode;
 };
 
 const recallHint = (level: RecallLevel | null) => (level ? `In recall · needs review: ${level}` : 'In recall · no steps yet');
@@ -147,6 +149,7 @@ export function FlowNavigator({
   currentNoteId = null,
   onOpenNote,
   onCreateNote,
+  header,
 }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(new Set());
@@ -563,7 +566,7 @@ export function FlowNavigator({
   return (
     <nav className="flow-nav" style={{ width }} aria-label="Projects and flowcharts" data-testid="flow-navigator">
       <div className="flow-nav-header">
-        <span>Flowcharts</span>
+        <span className="flow-nav-header-main">{header}</span>
         <span className="flow-nav-header-actions">
           <button
             type="button"

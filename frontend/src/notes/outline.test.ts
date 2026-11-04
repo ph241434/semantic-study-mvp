@@ -9,7 +9,9 @@ import {
   move,
   normalize,
   outdent,
+  relationPrefix,
   segments,
+  similarConcepts,
   split,
   toEditable,
   toggleCollapsed,
@@ -109,5 +111,48 @@ describe('outline text', () => {
     expect(linkQuery('See [[pri', 9)).toEqual({ start: 4, query: 'pri' });
     expect(linkQuery('See [[Heap]] done', 17)).toBeNull();
     expect(matchConcepts([...concepts, concept(3, 'Min heap')], 'heap').map((item) => item.name)).toEqual(['Heap', 'Min heap']);
+  });
+});
+
+describe('concept pages', () => {
+  it('reads relation bullets only when they link a concept', () => {
+    expect(relationPrefix('uses:: [[c:4]] — to pick the closest node')).toEqual({ label: 'USES', rest: '[[c:4]] — to pick the closest node' });
+    expect(relationPrefix('contrasts_with :: [[Bellman-Ford]]')?.label).toBe('CONTRASTS WITH');
+    expect(relationPrefix('Note:: no link here')).toBeNull();
+    expect(relationPrefix('Plain [[c:4]] bullet')).toBeNull();
+  });
+
+  it('suggests existing concepts a new name probably means', () => {
+    const existing = [concept(1, 'Priority queue'), concept(2, 'Bellman-Ford'), concept(3, 'Heap'), concept(4, 'Graph')];
+    expect(similarConcepts(existing, 'priority queues').map((item) => item.name)).toEqual(['Priority queue']);
+    expect(similarConcepts(existing, 'Bellman Ford').map((item) => item.name)).toEqual(['Bellman-Ford']);
+    expect(similarConcepts(existing, 'Bellmann-Ford').map((item) => item.name)).toEqual(['Bellman-Ford']);
+    expect(similarConcepts(existing, 'Topological sort')).toEqual([]);
+    expect(similarConcepts(existing, 'Heaps').map((item) => item.name)).toEqual(['Heap']);
+    expect(similarConcepts(existing, 'Map')).toEqual([]); // short names only match exactly
+  });
+});
+
+describe('math', () => {
+  const none = new Map<number, Concept>();
+  it('reads inline and display LaTeX before bold and italic, and keeps prices and \$ as text', () => {
+    expect(segments('Euler: $e^{i\pi}+1=0$ and $$\int_0^1 x\,dx$$', none)).toEqual([
+      { kind: 'text', text: 'Euler: ' },
+      { kind: 'math', tex: 'e^{i\pi}+1=0', display: false },
+      { kind: 'text', text: ' and ' },
+      { kind: 'math', tex: '\int_0^1 x\,dx', display: true },
+    ]);
+    expect(segments('**Area** is $a*b$, *not* $5 and $10', none)).toEqual([
+      { kind: 'bold', text: 'Area' },
+      { kind: 'text', text: ' is ' },
+      { kind: 'math', tex: 'a*b', display: false },
+      { kind: 'text', text: ', ' },
+      { kind: 'italic', text: 'not' },
+      { kind: 'text', text: ' $5 and $10' },
+    ]);
+    expect(segments('Costs \$3, see $x$', none)).toEqual([
+      { kind: 'text', text: 'Costs $3, see ' },
+      { kind: 'math', tex: 'x', display: false },
+    ]);
   });
 });

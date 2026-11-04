@@ -22,6 +22,8 @@ export type Concept = {
   last_reviewed_at: string | null;
   next_review_at: string | null;
   review_interval_days: number;
+  /** The concept's own page; description is derived from its first bullet. */
+  blocks?: NoteBlock[];
 };
 
 export type Relationship = {
@@ -295,3 +297,15 @@ export type Note = {
 };
 
 export type NoteDetail = Note & { blocks: NoteBlock[] };
+
+/** Backlinks of a concept: the note bullets that link it and the flowchart steps that use it. */
+export type ConceptMentions = {
+  concept_id: number;
+  notes: { note_id: number; note_name: string; block_id: string; text: string }[];
+  steps: { node_id: number; flowchart_id: number; flowchart_name: string; label: string }[];
+  /** Bullets on other concepts' pages that cite it (relationship bullets show as relationships instead). */
+  pages?: { concept_id: number; concept_name: string; block_id: string; text: string }[];
+};
+
+/** A separate notebook of folders, flowcharts, notes and concepts. One is shown at a time. */
+export type Vault = { id: number; name: string; sort_order: number };

@@ -13,6 +13,7 @@ from .routers import (
     graph_views,
     knowledge,
     notes,
+    vaults,
     questions,
     recall,
     relationships,
@@ -63,7 +64,11 @@ async def workspace_metadata(request, call_next):
     import json
     from .workspace_service import current_request
 
+    from .database import current_vault
+
     token = current_request.set(request)
+    raw_vault = request.headers.get("X-Vault", "")
+    vault_token = current_vault.set(int(raw_vault) if raw_vault.isdigit() and int(raw_vault) > 0 else 1)
     try:
         response = await call_next(request)
         metadata = getattr(request.state, "workspace_action", None)
@@ -74,6 +79,7 @@ async def workspace_metadata(request, call_next):
             response.headers["X-Workspace-Changes"] = json.dumps(changes)
         return response
     finally:
+        current_vault.reset(vault_token)
         current_request.reset(token)
 
 app.include_router(concepts.router)
@@ -83,6 +89,7 @@ app.include_router(graph_views.router)
 app.include_router(flowcharts.router)
 app.include_router(knowledge.router)
 app.include_router(notes.router)
+app.include_router(vaults.router)
 app.include_router(questions.router)
 app.include_router(study.router)
 app.include_router(recall.router)

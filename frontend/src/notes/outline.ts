@@ -20,17 +20,35 @@ export function subtreeEnd(blocks: NoteBlock[], index: number): number {
 
 export const hasChildren = (blocks: NoteBlock[], index: number) => blocks[index + 1]?.depth > blocks[index].depth;
 
-/** Indices of the bullets that are shown: descendants of a collapsed bullet are hidden. */
-export function visibleIndices(blocks: NoteBlock[]): number[] {
+/**
+ * Indices of the bullets that are shown: descendants of a collapsed bullet are hidden. Bullets in openForViewing
+ * show their children anyway without being changed, e.g. to reveal a bullet someone navigated to.
+ */
+export function visibleIndices(blocks: NoteBlock[], openForViewing: ReadonlySet<string> = new Set()): number[] {
   const shown: number[] = [];
   let hiddenBelow = Infinity;
   blocks.forEach((block, index) => {
     if (block.depth > hiddenBelow) return;
     hiddenBelow = Infinity;
     shown.push(index);
-    if (block.collapsed && hasChildren(blocks, index)) hiddenBelow = block.depth;
+    if (block.collapsed && !openForViewing.has(block.id) && hasChildren(blocks, index)) hiddenBelow = block.depth;
   });
   return shown;
+}
+
+/** The collapsed bullets above the given one, which must be open for it to show. */
+export function collapsedAncestors(blocks: NoteBlock[], blockId: string): string[] {
+  const index = blocks.findIndex((block) => block.id === blockId);
+  const ids: string[] = [];
+  if (index < 0) return ids;
+  let depth = blocks[index].depth;
+  for (let position = index - 1; position >= 0 && depth > 0; position -= 1) {
+    if (blocks[position].depth < depth) {
+      depth = blocks[position].depth;
+      if (blocks[position].collapsed) ids.push(blocks[position].id);
+    }
+  }
+  return ids;
 }
 
 /** A bullet can only sit one level below the one above it. */
@@ -157,26 +175,36 @@ export function toStored(text: string, byName: ReadonlyMap<string, Concept>): st
 export type Segment =
   | { kind: 'text' | 'bold' | 'italic'; text: string }
   | { kind: 'concept'; id: number; name: string }
-  | { kind: 'unlinked'; text: string };
+  | { kind: 'unlinked'; text: string }
+  | { kind: 'math'; tex: string; display: boolean };
 
-const INLINE = /\[\[c:(\d+)\]\]|\[\[([^[\]\n]+?)\]\]|\*\*([^*\n]+?)\*\*|\*([^*\n]+?)\*/g;
+/**
+ * Display math $$…$$, inline math $…$, concept links, **bold** and *italic*, tried in that order so formulas keep
+ * their own * and _. An inline formula can't start or end with a space or be followed by a digit, so prices like
+ * "$5 and $10" stay text; \$ is always a literal dollar sign.
+ */
+const INLINE = /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$|(?<![\\$])\$(?=[^\s$])([^$\n]*?[^\s\\$])\$(?![\d$])|\[\[c:(\d+)\]\]|\[\[([^[\]\n]+?)\]\]|\*\*([^*\n]+?)\*\*|\*([^*\n]+?)\*/g;
 
-/** Splits stored text into what the outline displays: plain text, **bold**, *italic* and concept links. */
+const plain = (text: string) => text.replace(/\\\$/g, '$');
+
+/** Splits stored text into what the outline displays: plain text, math, **bold**, *italic* and concept links. */
 export function segments(text: string, byId: ReadonlyMap<number, Concept>): Segment[] {
   const result: Segment[] = [];
   let last = 0;
   for (const match of text.matchAll(INLINE)) {
-    if (match.index > last) result.push({ kind: 'text', text: text.slice(last, match.index) });
-    const [, id, typed, bold, italic] = match;
-    if (id !== undefined) {
+    if (match.index > last) result.push({ kind: 'text', text: plain(text.slice(last, match.index)) });
+    const [, display, inline, id, typed, bold, italic] = match;
+    if (display !== undefined) result.push({ kind: 'math', tex: display.trim(), display: true });
+    else if (inline !== undefined) result.push({ kind: 'math', tex: inline, display: false });
+    else if (id !== undefined) {
       const concept = byId.get(Number(id));
       result.push(concept ? { kind: 'concept', id: concept.id, name: concept.name } : { kind: 'unlinked', text: 'Missing concept' });
     } else if (typed !== undefined) result.push({ kind: 'unlinked', text: typed });
-    else if (bold !== undefined) result.push({ kind: 'bold', text: bold });
-    else result.push({ kind: 'italic', text: italic });
+    else if (bold !== undefined) result.push({ kind: 'bold', text: plain(bold) });
+    else result.push({ kind: 'italic', text: plain(italic) });
     last = match.index + match[0].length;
   }
-  if (last < text.length) result.push({ kind: 'text', text: text.slice(last) });
+  if (last < text.length) result.push({ kind: 'text', text: plain(text.slice(last)) });
   return result;
 }
 
@@ -192,4 +220,49 @@ export function matchConcepts(concepts: Concept[], query: string, limit = 8): Co
   const starts = concepts.filter((concept) => concept.name.toLowerCase().startsWith(term));
   const contains = concepts.filter((concept) => !concept.name.toLowerCase().startsWith(term) && concept.name.toLowerCase().includes(term));
   return [...starts, ...contains].slice(0, limit);
+}
+
+// --- concept pages: relation bullets and creating concepts by citing them ---------------------------------------
+
+export const CONCEPT_TYPES: Concept['concept_type'][] = ['concept', 'definition', 'mechanism', 'property', 'example', 'theorem', 'algorithm', 'application'];
+
+const RELATION_PREFIX = /^\s*([A-Za-z][A-Za-z0-9 _-]{0,58}?)\s*::\s*/;
+
+/**
+ * A bullet like "uses:: [[c:12]] — why" is a typed relationship (see backend concept_service). Returns its label and
+ * the text after "::", or null for an ordinary bullet. A "::" bullet without any link is just text.
+ */
+export function relationPrefix(text: string): { label: string; rest: string } | null {
+  const match = RELATION_PREFIX.exec(text);
+  if (!match) return null;
+  const rest = text.slice(match[0].length);
+  if (!/\[\[[^[\]\n]+\]\]/.test(rest)) return null;
+  return { label: match[1].trim().replace(/[_-]+/g, ' ').toUpperCase(), rest };
+}
+
+const comparable = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '').replace(/(es|s)$/, '');
+
+function editDistance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j += 1) current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+/** Existing concepts a new name probably means: same words ignoring case, punctuation and plurals, or a near spelling. */
+export function similarConcepts(concepts: Concept[], name: string, limit = 3): Concept[] {
+  const wanted = comparable(name);
+  if (!wanted) return [];
+  const scored = concepts.map((concept) => {
+    const other = comparable(concept.name);
+    if (other === wanted) return { concept, score: 0 };
+    if (Math.min(other.length, wanted.length) >= 4 && (other.includes(wanted) || wanted.includes(other))) return { concept, score: 1 };
+    if (Math.min(other.length, wanted.length) >= 4 && editDistance(other, wanted) <= 2) return { concept, score: 2 };
+    return null;
+  }).filter((item): item is { concept: Concept; score: number } => item !== null);
+  return scored.sort((a, b) => a.score - b.score || a.concept.name.localeCompare(b.concept.name)).slice(0, limit).map((item) => item.concept);
 }

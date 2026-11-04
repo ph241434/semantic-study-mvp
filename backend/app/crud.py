@@ -20,7 +20,10 @@ def get_concept(db: Session, concept_id: int) -> models.Concept | None:
 
 
 def create_concept(db: Session, concept_in: schemas.ConceptCreate) -> models.Concept:
+    from .concept_service import page_from_record
+
     concept = models.Concept(**concept_in.model_dump())
+    concept.blocks = page_from_record(concept, [])
     db.add(concept)
     db.commit()
     db.refresh(concept)
@@ -28,8 +31,14 @@ def create_concept(db: Session, concept_in: schemas.ConceptCreate) -> models.Con
 
 
 def update_concept(db: Session, concept: models.Concept, concept_in: schemas.ConceptUpdate) -> models.Concept:
+    from .concept_service import set_description_bullet
+
     for key, value in concept_in.model_dump(exclude_unset=True).items():
-        setattr(concept, key, value)
+        if key == "description":
+            # The description is derived from the concept's page, so a description edit rewrites that bullet.
+            set_description_bullet(db, concept, value or "")
+        else:
+            setattr(concept, key, value)
     concept.updated_at = utc_now()
     db.commit()
     db.refresh(concept)
@@ -83,8 +92,12 @@ def create_relationship(db: Session, relationship_in: schemas.RelationshipCreate
     if source.id == target.id:
         raise ValueError("source and target concepts must be different")
 
+    from .concept_service import add_relation_bullet
+
     relationship = models.Relationship(**relationship_in.model_dump())
     db.add(relationship)
+    # Concept pages are the source of relationships, so the source concept's page gains the matching bullet.
+    add_relation_bullet(source, relationship.relationship_type, target.id, relationship.description)
     db.commit()
     db.refresh(relationship)
     return get_relationship(db, relationship.id) or relationship
@@ -103,8 +116,19 @@ def update_relationship(
     if get_concept(db, source_id) is None or get_concept(db, target_id) is None:
         raise ValueError("source_concept_id and target_concept_id must both exist")
 
+    from .concept_service import add_relation_bullet, describe_relation_bullet, remove_relation_bullet
+
+    before = (relationship.source_concept_id, relationship.relationship_type, relationship.target_concept_id)
     for key, value in data.items():
         setattr(relationship, key, value)
+    after = (relationship.source_concept_id, relationship.relationship_type, relationship.target_concept_id)
+    if before != after:
+        old_source = get_concept(db, before[0])
+        if old_source is not None:
+            remove_relation_bullet(old_source, before[1], before[2])
+        add_relation_bullet(get_concept(db, after[0]), after[1], after[2], relationship.description)
+    elif "description" in data:
+        describe_relation_bullet(get_concept(db, after[0]), after[1], after[2], relationship.description)
     relationship.updated_at = utc_now()
     db.commit()
     db.refresh(relationship)
@@ -112,6 +136,11 @@ def update_relationship(
 
 
 def delete_relationship(db: Session, relationship: models.Relationship) -> None:
+    from .concept_service import remove_relation_bullet
+
+    source = get_concept(db, relationship.source_concept_id)
+    if source is not None:
+        remove_relation_bullet(source, relationship.relationship_type, relationship.target_concept_id)
     db.delete(relationship)
     db.commit()
 

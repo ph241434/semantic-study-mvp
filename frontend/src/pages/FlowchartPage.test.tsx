@@ -111,6 +111,9 @@ vi.mock('../api/client', () => ({
     renameNote: vi.fn(),
     moveNote: vi.fn(),
     trashNote: vi.fn(),
+    conceptMentions: vi.fn(),
+    vaults: vi.fn(),
+    createVault: vi.fn(),
     addToRecall: vi.fn(),
     removeFromRecall: vi.fn(),
   },
@@ -170,7 +173,8 @@ const project = detail(flowcharts[0], [
 const encryption = detail(flowcharts[1], [node(20, 2, 'Generate nonce', 'process'), node(21, 2, 'AES-GCM encrypt', 'process')]);
 
 function concept(id: number, name: string, description: string): Concept {
-  return { id, name, description, concept_type: 'mechanism', mastery_score: 0, confidence: 0.3, created_at: '', updated_at: '', last_reviewed_at: null, next_review_at: null, review_interval_days: 1 };
+  const blocks = description ? [{ id: `d${id}`, text: description, depth: 0, collapsed: false }] : [];
+  return { id, name, description, concept_type: 'mechanism', mastery_score: 0, confidence: 0.3, created_at: '', updated_at: '', last_reviewed_at: null, next_review_at: null, review_interval_days: 1, blocks };
 }
 
 function flowchart(id: number, name: string, folderId: number | null, usedBy: number): Flowchart {
@@ -204,12 +208,16 @@ const openPage = async (overrides: Partial<Parameters<typeof FlowchartPage>[0]> 
 describe('FlowchartPage: hierarchical flowchart workspace', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/');
+    // Most tests drive the step card's full controls, so they start with More open (its default is closed).
+    localStorage.setItem('semanticStudy.stepMore', 'open');
     vi.clearAllMocks();
     canvasRenders.count = 0;
     vi.mocked(api.flowcharts).mockResolvedValue(flowcharts);
     vi.mocked(api.concepts).mockResolvedValue([aesGcm, nonce]);
     vi.mocked(api.relationships).mockResolvedValue([relationship]);
     vi.mocked(api.notes).mockResolvedValue([]);
+    vi.mocked(api.vaults).mockResolvedValue([{ id: 1, name: 'My vault', sort_order: 0 }]);
+    vi.mocked(api.conceptMentions).mockImplementation(async (id: number) => ({ concept_id: id, notes: [], steps: [] }));
     vi.mocked(api.flowchart).mockImplementation(async (id: number) => (id === 1 ? project : encryption));
     vi.mocked(api.updateFlowNode).mockImplementation(async (id: number, patch) => ({ ...(project.nodes.find((item) => item.id === id) ?? project.nodes[0]), id, ...patch }) as FlowNode);
   });
@@ -295,26 +303,25 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(canvas()).toHaveAttribute('data-node-count', '4');
     });
 
-    it('refreshes the concept list and card after Trash and restoration without changing the diagram', async () => {
+    it('refreshes the concept list after Trash and restoration, closing a trashed concept page', async () => {
       vi.mocked(api.trashConcept).mockResolvedValue(undefined);
       await openPage();
       const navigator = screen.getByTestId('flow-navigator');
       fireEvent.click(within(navigator).getByRole('button', { name: /Concepts/ }));
       fireEvent.click(within(navigator).getByRole('button', { name: 'Nonce' }));
-      expect(await screen.findByTestId('flow-concept-card')).toHaveTextContent('Nonce');
+      expect(within(await screen.findByTestId('concept-page')).getByRole('textbox', { name: 'Concept name' })).toHaveValue('Nonce');
       fireEvent.contextMenu(within(navigator).getByRole('button', { name: 'Nonce' }));
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
       expect(api.trashConcept).toHaveBeenCalledWith(2);
       vi.mocked(api.concepts).mockResolvedValue([aesGcm]);
       vi.mocked(api.relationships).mockResolvedValue([]);
       await act(async () => emitWorkspaceChange({ changes: { entries: true, flowcharts: false, diagram_ids: [], concepts: true } }));
-      expect(screen.queryByTestId('flow-concept-card')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('concept-page')).not.toBeInTheDocument();
       expect(within(navigator).queryByRole('button', { name: 'Nonce' })).not.toBeInTheDocument();
       expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
       vi.mocked(api.concepts).mockResolvedValue([aesGcm, nonce]);
       await act(async () => emitWorkspaceChange({ changes: { entries: true, flowcharts: false, diagram_ids: [], concepts: true } }));
       expect(within(navigator).getByRole('button', { name: 'Nonce' })).toBeInTheDocument();
-      expect(await screen.findByTestId('flow-concept-card')).toHaveTextContent('Nonce');
     });
 
     it('lists folders that hold flowcharts, marks detail flowcharts, and lists the concept registry', async () => {
@@ -356,21 +363,42 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(vi.mocked(api.flowchart).mock.calls.length).toBe(loadsBefore);
     });
 
-    it('opens a concept card without an explorer action or changing the flowchart', async () => {
+    it('opens a concept page from the concept list or a concept file, in place of the canvas', async () => {
       await openPage();
       const navigator = screen.getByTestId('flow-navigator');
       fireEvent.click(within(navigator).getByRole('button', { name: /Concepts/ }));
       fireEvent.click((await within(navigator).findAllByRole('button', { name: 'AES-GCM' })).find((button) => !button.classList.contains('flow-nav-concept'))!);
 
+      const page = await screen.findByTestId('concept-page');
+      expect(within(page).getByRole('textbox', { name: 'Concept name' })).toHaveValue('AES-GCM');
+      expect(page).toHaveTextContent('Authenticated encryption mode.');
+      expect(within(page).getByRole('combobox', { name: 'Concept type' })).toHaveValue('mechanism');
+      expect(screen.queryByTestId('mock-canvas')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Add step/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /concept explorer/i })).not.toBeInTheDocument();
+
+      // Opening a flowchart closes the page; the concept file opens it again.
+      fireEvent.click(screen.getByRole('button', { name: /^Gmail Encryption System/ }));
+      await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
+      fireEvent.click(within(screen.getByRole('treeitem', { name: 'AES-GCM' })).getByRole('button', { name: 'AES-GCM' }));
+      expect(await screen.findByTestId('concept-page')).toHaveTextContent('Authenticated encryption mode.');
+    });
+
+    it('shows other concepts\' relationships to it on the page and previews linked concepts', async () => {
+      vi.mocked(api.concepts).mockResolvedValue([aesGcm, { ...nonce, blocks: [{ id: 'n', text: 'Used once with [[c:1]]', depth: 0, collapsed: false }] }]);
+      await openPage();
+      const navigator = screen.getByTestId('flow-navigator');
+      fireEvent.click(within(navigator).getByRole('button', { name: /Concepts/ }));
+      fireEvent.click(within(navigator).getByRole('button', { name: 'Nonce' }));
+      const page = await screen.findByTestId('concept-page');
+      expect(within(page).getByRole('region', { name: 'Related from other concepts' })).toHaveTextContent('AES-GCM uses Nonce');
+
+      fireEvent.click(within(page).getByRole('button', { name: 'AES-GCM' }));
       const card = await screen.findByTestId('flow-concept-card');
       expect(card).toHaveTextContent('Authenticated encryption mode.');
-      expect(card).toHaveTextContent('AES-GCM USES Nonce');
-      expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
-      expect(within(card).queryByRole('button', { name: /concept explorer/i })).not.toBeInTheDocument();
-      fireEvent.click(within(card).getByRole('button', { name: 'Close inspector' }));
-      fireEvent.click(within(screen.getByRole('treeitem', { name: 'AES-GCM' })).getByRole('button', { name: 'AES-GCM' }));
-      expect(await screen.findByTestId('flow-concept-card')).toHaveTextContent('Authenticated encryption mode.');
-      expect(screen.queryByRole('button', { name: /concept explorer/i })).not.toBeInTheDocument();
+      fireEvent.click(within(card).getByRole('button', { name: /Open concept page/ }));
+      await waitFor(() => expect(within(screen.getByTestId('concept-page')).getByRole('textbox', { name: 'Concept name' })).toHaveValue('AES-GCM'));
+      expect(screen.queryByTestId('flow-concept-card')).not.toBeInTheDocument();
     });
 
     it('does not expose a knowledge browser button or hidden keyboard target', async () => {
@@ -781,20 +809,58 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(canvas()).toHaveAttribute('data-node-count', String(project.nodes.length + 1)); // still exactly one new node
     });
 
+    it('opens a compact card: name and description first, everything else under More', async () => {
+      localStorage.removeItem('semanticStudy.stepMore');
+      await openPage();
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Valid?' })); // a one-off step: no concept, no detail
+      const card = await screen.findByTestId('flow-inspector');
+      expect(within(card).getByLabelText('Step name')).toHaveValue('Valid?');
+      expect(within(card).getByLabelText('Step description')).toBeInTheDocument();
+      expect(within(card).queryByLabelText('Node type')).not.toBeInTheDocument();
+      expect(within(card).queryByRole('button', { name: /Delete step/ })).not.toBeInTheDocument();
+      fireEvent.click(within(card).getByRole('button', { name: 'More' }));
+      expect(within(card).getByLabelText('Node type')).toBeInTheDocument();
+      expect(within(card).getByRole('button', { name: /Delete step/ })).toBeInTheDocument();
+      expect(localStorage.getItem('semanticStudy.stepMore')).toBe('open'); // remembered for the next step
+
+      // A linked step shows its concept; clicking it previews the concept.
+      fireEvent.click(within(card).getByRole('button', { name: 'More' }));
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Encrypt message' }));
+      const linked = await screen.findByTestId('flow-inspector');
+      await waitFor(() => expect(within(linked).getByLabelText('Step name')).toHaveValue('Encrypt message'));
+      fireEvent.click(within(linked).getByRole('button', { name: /AES-GCM/ }));
+      expect(await screen.findByTestId('flow-concept-card')).toHaveTextContent('Authenticated encryption mode.');
+    });
+
+    it('links a concept to a step by typing part of its name', async () => {
+      await openPage();
+      fireEvent.click(within(canvas()).getByRole('button', { name: 'Valid?' }));
+      const card = await screen.findByTestId('flow-inspector');
+      const picker = within(card).getByRole('combobox', { name: 'Linked concept' });
+      fireEvent.focus(picker);
+      fireEvent.change(picker, { target: { value: 'non' } });
+      expect(within(within(card).getByRole('listbox', { name: 'Linked concept' })).getAllByRole('option').map((option) => option.textContent)).toEqual(['Nonce', 'Create "non"']);
+      fireEvent.keyDown(picker, { key: 'Enter' });
+      await waitFor(() => expect(api.updateFlowNode).toHaveBeenCalledWith(12, { concept_id: 2 }));
+    });
+
     it('edits a description without changing the graph shape, but re-reads the flowchart when the label changes', async () => {
       await openPage();
       fireEvent.click(within(canvas()).getByRole('button', { name: 'Encrypt message' }));
       const inspector = await screen.findByTestId('flow-inspector');
       const loads = vi.mocked(api.flowchart).mock.calls.length;
 
+      // Fields save when you leave them; there is no Save button.
       fireEvent.change(within(inspector).getByLabelText('Step description'), { target: { value: 'New text' } });
-      fireEvent.click(within(inspector).getByRole('button', { name: /Save/ }));
-      await waitFor(() => expect(api.updateFlowNode).toHaveBeenCalledWith(11, expect.objectContaining({ description: 'New text' })));
+      fireEvent.blur(within(inspector).getByLabelText('Step description'));
+      await waitFor(() => expect(api.updateFlowNode).toHaveBeenCalledWith(11, { description: 'New text' }));
       expect(vi.mocked(api.flowchart).mock.calls.length).toBe(loads); // description only: no reload, no relayout
-      await waitFor(() => expect(within(inspector).getByRole('button', { name: /Save/ })).toBeEnabled());
+      await waitFor(() => expect(inspector).toHaveAttribute('aria-busy', 'false'));
 
+      within(inspector).getByLabelText('Step name').focus();
       fireEvent.change(within(inspector).getByLabelText('Step name'), { target: { value: 'Encrypt the message' } });
-      fireEvent.click(within(inspector).getByRole('button', { name: /Save/ }));
+      fireEvent.keyDown(within(inspector).getByLabelText('Step name'), { key: 'Enter' });
+      await waitFor(() => expect(api.updateFlowNode).toHaveBeenCalledWith(11, { label: 'Encrypt the message' }));
       await waitFor(() => expect(vi.mocked(api.flowchart).mock.calls.length).toBeGreaterThan(loads));
     });
 
@@ -804,8 +870,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       fireEvent.click(within(canvas()).getByRole('button', { name: 'Valid?' }));
       const inspector = await screen.findByTestId('flow-inspector');
       fireEvent.change(within(inspector).getByLabelText('Node type'), { target: { value: 'process' } });
-      fireEvent.click(within(inspector).getByRole('button', { name: /Save/ }));
-      await waitFor(() => expect(api.updateFlowNode).toHaveBeenCalledWith(12, expect.objectContaining({ node_type: 'process' })));
+      await waitFor(() => expect(api.updateFlowNode).toHaveBeenCalledWith(12, { node_type: 'process' }));
 
       fireEvent.click(within(canvas()).getByRole('button', { name: 'edge 100' }));
       const edgePanel = await screen.findByRole('complementary', { name: 'Connection inspector' });
@@ -1052,6 +1117,32 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       act(() => emitWorkspaceChange({ changes: { entries: false, flowcharts: false, diagram_ids: [], notes: true }, replay: true }));
       expect(await screen.findByText('After redo')).toBeInTheDocument();
       expect(within(screen.getByTestId('note-editor')).queryByRole('button', { name: 'AES-GCM' })).not.toBeInTheDocument();
+    });
+
+    it("lists a concept's backlinks and jumps to the bullet or the step", async () => {
+      vi.mocked(api.conceptMentions).mockResolvedValue({
+        concept_id: 1,
+        notes: [{ note_id: 40, note_name: 'Lecture notes', block_id: 'a', text: 'Encrypt with AES-GCM' }],
+        steps: [{ node_id: 11, flowchart_id: 1, flowchart_name: 'Gmail Encryption System', label: 'Encrypt message' }],
+      });
+      await openPage();
+      fireEvent.click(screen.getByRole('button', { name: 'AES-GCM' }));
+      const conceptPage = await screen.findByTestId('concept-page');
+      const mentions = await within(conceptPage).findByRole('region', { name: 'Mentioned in' });
+      expect(api.conceptMentions).toHaveBeenCalledWith(1);
+      expect(mentions).toHaveTextContent('Lecture notesEncrypt with AES-GCM');
+      expect(mentions).toHaveTextContent('Encrypt messageStep in Gmail Encryption System');
+
+      fireEvent.click(within(mentions).getByRole('button', { name: /Lecture notes/ }));
+      const editor = await screen.findByTestId('note-editor');
+      await waitFor(() => expect(editor.querySelector('[data-block-row="a"]')).toHaveClass('note-block-flash'));
+      expect(screen.queryByTestId('flow-concept-card')).not.toBeInTheDocument();
+
+      fireEvent.click(within(editor).getByRole('button', { name: 'AES-GCM' }));
+      fireEvent.click(within(await screen.findByRole('region', { name: 'Mentioned in' })).getByRole('button', { name: /Encrypt message/ }));
+      await waitFor(() => expect(canvas()).toHaveAttribute('data-selected', '11'));
+      expect(screen.queryByTestId('note-editor')).not.toBeInTheDocument();
+      expect(await screen.findByTestId('flow-inspector')).toBeInTheDocument();
     });
 
     it('renames, moves and trashes notes through the sidebar menu', async () => {

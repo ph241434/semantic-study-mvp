@@ -131,6 +131,84 @@ describe('NoteEditor', () => {
     expect(vi.mocked(api.updateNote).mock.calls.at(-1)?.[2]).toBeUndefined(); // a new session starts a new step
   });
 
+  it('reveals and highlights a bullet inside a collapsed branch without saving', async () => {
+    const { unmount } = setup([block('a', 'Parent', 0, true), block('b', 'Hidden child', 1), block('c', 'Next')], { highlight: { blockId: 'b', requestId: 1 } });
+    expect(screen.getByText('Hidden child').closest('[data-testid="note-block"]')).toHaveClass('note-block-flash');
+    await flush();
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    expect(screen.getByText('Hidden child').closest('[data-testid="note-block"]')).not.toHaveClass('note-block-flash');
+
+    // Folding the branch it opened only for viewing changes nothing either.
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
+    expect(screen.queryByText('Hidden child')).not.toBeInTheDocument();
+    fireEvent.blur(screen.getByTestId('note-editor'), { relatedTarget: document.body });
+    await flush();
+    unmount();
+    expect(api.updateNote).not.toHaveBeenCalled();
+  });
+
+  it('creates a concept from the [[ picker with only its name, and links it', async () => {
+    const createConcept = vi.fn(async (details: { name: string }) => ({ id: 30, name: details.name }) as Concept);
+    setup([block('a', '')], { createConcept });
+    fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+    type('Compare with [[Bellman-Ford');
+    const options = within(screen.getByRole('listbox', { name: 'Link a concept' })).getAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual(['Create "Bellman-Ford"']);
+    fireEvent.keyDown(input(), { key: 'Enter' });
+
+    const popover = screen.getByRole('dialog', { name: 'New concept: Bellman-Ford' });
+    expect(within(popover).getByRole('combobox', { name: 'Concept type' })).toHaveFocus();
+    await act(async () => { fireEvent.keyDown(within(popover).getByRole('combobox', { name: 'Concept type' }), { key: 'Enter' }); });
+    expect(createConcept).toHaveBeenCalledWith({ name: 'Bellman-Ford', concept_type: 'concept', description: '', relation: null });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await flush();
+    expect(savedBlocks()?.[0].text).toBe('Compare with [[c:30]]');
+  });
+
+  it('offers close matches first and keeps the name as plain text on Esc', async () => {
+    const createConcept = vi.fn();
+    setup([block('a', '')], { createConcept });
+    fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+    type('Pop the [[priority queues');
+    fireEvent.keyDown(input(), { key: 'ArrowDown' });
+    expect(within(screen.getByRole('listbox')).getByRole('option', { selected: true })).toHaveTextContent('Create "priority queues"');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+
+    const popover = screen.getByRole('dialog', { name: 'New concept: priority queues' });
+    const match = within(popover).getByRole('button', { name: 'Priority queue' });
+    expect(match).toHaveFocus();
+    fireEvent.keyDown(popover, { key: 'Escape' });
+    expect(createConcept).not.toHaveBeenCalled();
+    expect(input()).toHaveValue('Pop the [[priority queues]]');
+
+    // The unlinked name stays clickable: choosing the suggested match links the existing concept.
+    fireEvent.blur(input());
+    fireEvent.click(screen.getByRole('button', { name: 'priority queues' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Priority queue' }));
+    await flush();
+    expect(savedBlocks()?.[0].text).toBe('Pop the [[c:7]]');
+  });
+
+  it('shows relation bullets with their type and saves through the given save function', async () => {
+    const save = vi.fn(async () => undefined);
+    setup([block('a', 'uses:: [[c:9]] — for the frontier'), block('b', 'Plain')], { save });
+    expect(bullets()[0].querySelector('.note-relation')).toHaveTextContent('USES');
+    expect(within(bullets()[0]).getByRole('button', { name: 'Heap' })).toBeInTheDocument();
+    fireEvent.mouseDown(bullets()[1].querySelector('.note-text')!);
+    type('Plain text');
+    await flush();
+    expect(save).toHaveBeenCalledWith([block('a', 'uses:: [[c:9]] — for the frontier'), block('b', 'Plain text')], undefined);
+    expect(api.updateNote).not.toHaveBeenCalled();
+  });
+
+  it('renders LaTeX in bullets and shows the source while editing', () => {
+    setup([block('a', 'Euler: $e^{i\\pi}+1=0$'), block('b', '$$\\frac{a}{b}$$')]);
+    expect(bullets()[0].querySelector('.note-math .katex')).not.toBeNull();
+    expect(bullets()[1].querySelector('.note-math-display .katex-display')).not.toBeNull();
+    fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+    expect(input()).toHaveValue('Euler: $e^{i\\pi}+1=0$');
+  });
+
   it('renames the note from its title', async () => {
     const { props } = setup([block('a', 'Body')]);
     const title = screen.getByRole('textbox', { name: 'Note title' });

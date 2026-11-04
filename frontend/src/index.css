@@ -1426,13 +1426,6 @@ textarea {
 .flow-nav [role='treeitem']:focus > .flow-nav-entry { outline: 2px solid #38d8cc; outline-offset: -2px; border-radius: 5px; }
 .flow-nav-resize { position: absolute; z-index: 30; top: 0; bottom: 0; right: -8px; width: 8px; cursor: col-resize; touch-action: none; }
 .flow-nav-resize:hover, .flow-nav-resize:focus-visible { background: #38d8cc66; outline: 2px solid #38d8cc; outline-offset: -2px; }
-.flow-zoom { position: absolute; z-index: 25; bottom: 16px; right: 16px; display: flex; height: 36px; align-items: center; border: 1px solid #45525f; border-radius: 6px; background: #151b22; color: #e4eaf0; box-shadow: 0 2px 8px #0004; }
-.flow-zoom button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-width: 34px; height: 34px; padding: 0 8px; color: inherit; font-size: 12px; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
-.flow-zoom button:hover { background: #2c3742; }
-.flow-zoom-value { display: inline-flex; align-items: center; font-size: 12px; }
-.flow-zoom-value input { width: 44px; padding: 4px 1px; border: 0; background: transparent; color: inherit; text-align: right; font-size: 12px; appearance: textfield; }
-.flow-zoom-value input::-webkit-inner-spin-button { appearance: none; }
-.flow-zoom-value span { padding-right: 5px; }
 .react-flow__node:focus-visible, .react-flow__edge:focus-visible { outline: 3px solid #38d8cc; outline-offset: 5px; }
 .workspace-tools { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .flow-topbar-spacer { flex: 1; min-width: 0; }
@@ -1483,22 +1476,15 @@ textarea {
 .flow-app .proto-breadcrumb { min-width: 0; flex: 1; }
 .flow-app .proto-breadcrumb-item { overflow-wrap: anywhere; white-space: normal; }
 .flow-app .flow-toolbar { flex-wrap: wrap; flex-shrink: 1; max-width: 100%; }
-.workspace-dialog :focus-visible, .flow-zoom :focus-visible, .workspace-tools :focus-visible, .flow-context-menu :focus-visible { outline: 2px solid #38d8cc; outline-offset: 2px; }
+.workspace-dialog :focus-visible, .workspace-tools :focus-visible, .flow-context-menu :focus-visible { outline: 2px solid #38d8cc; outline-offset: 2px; }
 @media (max-width: 600px) {
   .flow-app .proto-breadcrumb { flex: 0 0 100%; }
   .flow-app .proto-breadcrumb-segment { min-width: 0; max-width: 100%; }
   .flow-app .flow-toolbar { flex: 1 1 100%; }
   .flow-toolbar { gap: 5px; }
-  .flow-zoom { right: 8px; bottom: 8px; }
   .flow-inspector { max-height: calc(100% - 70px); }
   .workspace-backdrop { padding: 16px 10px; }
   .workspace-dialog { max-height: calc(100dvh - 32px); padding: 14px; }
-}
-@media (max-width: 500px) {
-  .flow-zoom { display: grid; grid-template-columns: 32px 50px 32px; height: 70px; }
-  .flow-zoom button { min-width: 32px; padding: 0 4px; }
-  .flow-zoom button:last-child { grid-column: 2 / 4; }
-  .flow-zoom-value input { width: 34px; }
 }
 
 .flow-nav-toggle {
@@ -2076,3 +2062,91 @@ textarea {
   .note-editor { padding: 18px 16px 72px; }
   .note-title { font-size: 21px; }
 }
+
+/* Concept backlinks */
+.flow-mentions { margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.flow-mentions h3 { margin: 0 0 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #a6b5c4; }
+.flow-mentions ul { margin: 0; padding: 0; list-style: none; }
+.flow-mentions ul + ul { margin-top: 6px; }
+.flow-mentions button { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.flow-mentions button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); }
+.flow-mentions button svg { flex-shrink: 0; margin-top: 3px; color: #8cbec5; }
+.flow-mentions strong { display: block; font-size: 13px; color: #edf2f7; }
+.flow-mentions small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; color: #a6b5c4; }
+.flow-mentions-empty { margin: 0; font-size: 12px; color: #8d9aa8; }
+.note-block-flash { animation: note-flash 1.8s ease-out; border-radius: 6px; }
+@keyframes note-flash { 0%, 40% { background: rgba(56, 216, 204, 0.18); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .note-block-flash { animation: none; background: rgba(56, 216, 204, 0.12); } }
+
+/* --- Concept pages and creating concepts by citing them ---------------------------------------------------------- */
+.concept-page { position: absolute; inset: 0; }
+.concept-page-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: 760px; margin: 0 auto 6px; color: #8cbec5; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.concept-page-header select { padding: 2px 6px; border: 1px solid #45525f; border-radius: 5px; background: #151b22; color: #e4eaf0; font: inherit; font-size: 12px; text-transform: none; letter-spacing: 0; }
+.concept-page-hint { margin-left: auto; color: #6f7d8c; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.concept-page-hint code { padding: 0 4px; border-radius: 3px; background: #1c242d; color: #a6b5c4; font-size: 11px; }
+.concept-page-sections { max-width: 760px; margin: 28px auto 0; }
+.concept-page-sections em { font-style: normal; font-weight: 500; color: #8cbec5; }
+.note-relation { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 4px; background: rgba(154, 168, 255, 0.16); color: #b3bcff; font-size: 10px; font-weight: 800; letter-spacing: 0.04em; vertical-align: 1px; }
+button.note-unlinked { font: inherit; background: none; cursor: pointer; }
+button.note-unlinked:hover { border-color: #8cbec5; color: #e4eaf0; }
+.note-picker li.note-picker-create { margin-top: 2px; border-top: 1px solid #323b46; border-radius: 0 0 4px 4px; color: #9fd6dc; }
+.note-create-concept { position: absolute; z-index: 35; top: calc(100% + 4px); left: 40px; width: min(380px, calc(100% - 40px)); padding: 12px; border: 1px solid #45525f; border-radius: 8px; background: #151b22; box-shadow: 0 10px 28px #0007; color: #c4d0dc; font-size: 13px; line-height: 1.4; }
+.note-create-title { margin: 0 0 10px; color: #a6b5c4; }
+.note-create-title strong { color: #f3f6fa; }
+.note-create-similar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; padding: 6px 8px; border-radius: 6px; background: rgba(232, 196, 106, 0.08); color: #e8c46a; font-size: 12px; }
+.note-create-similar button { padding: 2px 8px; border: 1px solid rgba(232, 196, 106, 0.4); border-radius: 5px; background: none; color: #f3f6fa; font: inherit; cursor: pointer; }
+.note-create-similar button:hover, .note-create-similar button:focus-visible { background: rgba(232, 196, 106, 0.16); }
+.note-create-concept label, .note-create-relation { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 8px; margin-bottom: 8px; }
+.note-create-relation { grid-template-columns: 84px 90px 1fr; }
+.note-create-concept label > span, .note-create-relation > span { color: #8d9aa8; font-size: 12px; }
+.note-create-concept input, .note-create-concept select { min-width: 0; padding: 5px 7px; border: 1px solid #45525f; border-radius: 5px; background: #10151c; color: #e4eaf0; font: inherit; font-size: 13px; }
+.note-create-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.note-create-actions .flow-btn { min-height: 30px; font-size: 12px; }
+.note-create-hint { margin: 8px 0 0; color: #6f7d8c; font-size: 11px; text-align: right; }
+@media (max-width: 600px) {
+  .note-create-concept { left: 0; width: 100%; }
+  .note-create-relation { grid-template-columns: 84px 1fr; }
+  .note-create-relation select { grid-column: 2; }
+  .concept-page-hint { margin-left: 0; }
+}
+
+/* --- Compact step card, concept picker, vaults, search hint, math ------------------------------------------------ */
+.flow-inspector-compact { width: min(290px, calc(100% - 28px)); padding: 12px; }
+.flow-inspector-compact .flow-inspector-kicker { margin-bottom: 4px; }
+.flow-step-name { display: block; width: calc(100% - 28px); padding: 2px 0; border: 0; border-bottom: 1px solid transparent; background: none; color: #f8f7f2; font: inherit; font-size: 16px; font-weight: 750; outline: none; }
+.flow-step-name:focus { border-bottom-color: #45525f; }
+.flow-step-description { display: block; width: 100%; margin-top: 6px; padding: 4px 6px; border: 1px solid transparent; border-radius: 6px; background: rgba(255, 255, 255, 0.03); color: #c4d0dc; font: inherit; font-size: 13px; line-height: 1.45; resize: vertical; outline: none; }
+.flow-step-description:focus { border-color: #45525f; background: rgba(255, 255, 255, 0.05); }
+.flow-step-concept, .flow-step-link { display: flex; align-items: flex-start; gap: 7px; width: 100%; margin-top: 8px; padding: 6px 8px; border: 1px solid rgba(140, 190, 197, 0.25); border-radius: 6px; background: rgba(140, 190, 197, 0.07); color: #c4d0dc; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.flow-step-concept:hover, .flow-step-link:hover { background: rgba(140, 190, 197, 0.14); }
+.flow-step-concept svg, .flow-step-link svg { flex-shrink: 0; margin-top: 2px; color: #8cbec5; }
+.flow-step-concept strong { display: block; color: #9fd6dc; font-weight: 700; }
+.flow-step-concept small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: #a6b5c4; }
+.flow-step-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; padding: 2px 4px 2px 0; border: 0; background: none; color: #8d9aa8; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.flow-step-more:hover { color: #e4eaf0; }
+.flow-step-details { display: grid; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+
+.flow-concept-picker { position: relative; }
+.flow-concept-picker-list { position: absolute; z-index: 40; top: calc(100% + 3px); left: 0; right: 0; margin: 0; padding: 4px; max-height: 240px; overflow-y: auto; list-style: none; border: 1px solid #45525f; border-radius: 6px; background: #151b22; box-shadow: 0 8px 24px #0006; font-size: 13px; }
+.flow-concept-picker-list li { padding: 5px 8px; border-radius: 4px; color: #c4d0dc; cursor: pointer; }
+.flow-concept-picker-list li[aria-selected='true'], .flow-concept-picker-list li:hover { background: rgba(56, 216, 204, 0.14); color: #f3f6fa; }
+.flow-concept-picker-list li.flow-concept-picker-none { color: #8d9aa8; font-style: italic; }
+.flow-concept-picker-list li.flow-concept-picker-create { border-top: 1px solid #323b46; border-radius: 0 0 4px 4px; color: #9fd6dc; }
+.note-create-relation .flow-concept-picker input { width: 100%; min-width: 0; padding: 5px 7px; font-size: 13px; }
+
+.flow-nav-header-main { min-width: 0; flex: 1; }
+.flow-nav-header .vault-switcher { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 6px; border-radius: 6px; color: #e4eaf0; font: inherit; font-size: 12px; font-weight: 750; letter-spacing: 0; text-transform: none; }
+.flow-nav-header .vault-switcher:hover { background: rgba(255, 255, 255, 0.07); }
+.vault-switcher svg { flex-shrink: 0; color: #8cbec5; }
+.vault-switcher-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.workspace-tools .workspace-search-btn { width: auto; padding: 0 8px; gap: 6px; }
+.workspace-kbd { padding: 1px 5px; border: 1px solid #45525f; border-bottom-width: 2px; border-radius: 4px; color: #a6b5c4; font: inherit; font-size: 10px; font-weight: 700; line-height: 14px; }
+@media (max-width: 700px) {
+  .workspace-kbd { display: none; }
+  .workspace-tools .workspace-search-btn { width: 32px; padding: 0; }
+}
+
+.note-math .katex { font-size: 1.05em; }
+.note-math-display { display: block; margin: 6px 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
+.note-math .katex-error { color: #f59f7d; }

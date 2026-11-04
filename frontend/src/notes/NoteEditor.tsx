@@ -1,10 +1,13 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 
 import { api } from '../api/client';
-import type { Concept, NoteBlock, NoteDetail } from '../types';
+import type { Concept, NoteBlock } from '../types';
 import { historyStore } from '../workspace/history';
+import { CreateConceptPopover, type NewConcept } from './CreateConceptPopover';
+import { MathText } from './MathText';
 import {
+  collapsedAncestors,
   emptyBlock,
   hasChildren,
   indent,
@@ -15,6 +18,7 @@ import {
   move,
   normalize,
   outdent,
+  relationPrefix,
   segments,
   split,
   toEditable,
@@ -25,17 +29,33 @@ import {
 
 const SAVE_DELAY_MS = 600;
 
+/** Anything edited as an outline: a note, or a concept's own page. */
+export type OutlineDocument = { id: number; name: string; blocks: NoteBlock[] };
+
 type Props = {
-  note: NoteDetail;
+  note: OutlineDocument;
   concepts: Concept[];
+  /** Saves the outline; group folds the save into an earlier Undo step. Defaults to saving a note. */
+  save?: (blocks: NoteBlock[], group?: number) => Promise<unknown>;
+  /** Creates a concept cited as [[name]]. Without it, unknown names simply stay unlinked text. */
+  createConcept?: (concept: NewConcept) => Promise<Concept>;
+  titleLabel?: string;
+  /** Shown above the title (e.g. a concept's type) and below the outline (e.g. its backlinks). */
+  header?: ReactNode;
+  children?: ReactNode;
   /** Put the cursor in the title, e.g. right after "New note". */
   focusTitle?: boolean;
   onRename: (name: string) => Promise<void>;
   onOpenConcept: (conceptId: number) => void;
   onError: (message: string | null) => void;
+  /** Reveal and briefly highlight one bullet, e.g. when arriving from a concept's backlinks. */
+  highlight?: { blockId: string; requestId: number };
 };
 
 type Picker = { blockId: string; start: number; query: string; active: number };
+type PickerOption = { kind: 'concept'; concept: Concept } | { kind: 'create'; name: string };
+/** A [[name]] being turned into a concept: typed just now (at start, `length` characters) or an unlinked chip. */
+type Creating = { blockId: string; name: string; typed?: { start: number; length: number } };
 
 /** A note with only its starting empty bullet is saved as an empty outline. */
 const payloadOf = (blocks: NoteBlock[]) => (blocks.length === 1 && !blocks[0].text && !blocks[0].depth ? [] : blocks);
@@ -45,11 +65,15 @@ const payloadOf = (blocks: NoteBlock[]) => (blocks.length === 1 && !blocks[0].te
  * plain textarea with the raw text, so formatting and [[links]] stay simple to type. Changes save on their own a
  * moment after typing stops, and every save until focus leaves the note joins one Undo step.
  */
-export function NoteEditor({ note, concepts, focusTitle, onRename, onOpenConcept, onError }: Props) {
+export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, titleLabel = 'Note title', header, children, focusTitle, onRename, onOpenConcept, onError, highlight }: Props) {
   const [blocks, setBlocks] = useState<NoteBlock[]>(() => (note.blocks.length ? note.blocks : [emptyBlock()]));
   const [title, setTitle] = useState(note.name);
   const [editing, setEditing] = useState<string | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const [creating, setCreating] = useState<Creating | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  /** Folded bullets shown open for viewing only; never saved. */
+  const [openForViewing, setOpenForViewing] = useState<ReadonlySet<string>>(() => new Set());
   const root = useRef<HTMLDivElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
   const focusRequest = useRef<{ id: string; caret: number | 'end' } | null>(null);
@@ -59,12 +83,12 @@ export function NoteEditor({ note, concepts, focusTitle, onRename, onOpenConcept
   const timer = useRef<number | undefined>(undefined);
   const group = useRef<number | undefined>(undefined);
   const session = useRef(0);
-  const callbacks = useRef({ onError });
-  callbacks.current = { onError };
+  const callbacks = useRef({ onError, saveBlocks });
+  callbacks.current = { onError, saveBlocks };
 
   const byId = useMemo(() => new Map(concepts.map((concept) => [concept.id, concept])), [concepts]);
   const byName = useMemo(() => new Map(concepts.map((concept) => [concept.name.toLowerCase(), concept])), [concepts]);
-  const shown = useMemo(() => visibleIndices(blocks), [blocks]);
+  const shown = useMemo(() => visibleIndices(blocks, openForViewing), [blocks, openForViewing]);
 
   function save() {
     window.clearTimeout(timer.current);
@@ -74,7 +98,8 @@ export function NoteEditor({ note, concepts, focusTitle, onRename, onOpenConcept
     if (serialized === saved.current) return;
     saved.current = serialized;
     const started = session.current;
-    void api.updateNote(note.id, { blocks: payload }, group.current)
+    const write = callbacks.current.saveBlocks ?? ((next: NoteBlock[], joined?: number) => api.updateNote(note.id, { blocks: next }, joined));
+    void write(payload, group.current)
       .then(() => {
         if (session.current === started) group.current ??= historyStore.getSnapshot().undo.at(-1)?.id;
         callbacks.current.onError(null);
@@ -93,6 +118,20 @@ export function NoteEditor({ note, concepts, focusTitle, onRename, onOpenConcept
     titleInput.current?.focus();
     titleInput.current?.select();
   }, [focusTitle]);
+
+  // Arriving at a bullet: open the branches hiding it for viewing only (the saved outline keeps them folded).
+  useEffect(() => {
+    if (!highlight) return undefined;
+    const hiding = collapsedAncestors(latest.current, highlight.blockId);
+    if (hiding.length) setOpenForViewing((current) => new Set([...current, ...hiding]));
+    setFlash(highlight.blockId);
+    const timeout = window.setTimeout(() => setFlash(null), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [highlight?.blockId, highlight?.requestId]);
+
+  useEffect(() => {
+    if (flash) root.current?.querySelector<HTMLElement>(`[data-block-row="${flash}"]`)?.scrollIntoView?.({ block: 'center' });
+  }, [flash]);
 
   useLayoutEffect(() => {
     const request = focusRequest.current;
@@ -147,6 +186,48 @@ export function NoteEditor({ note, concepts, focusTitle, onRename, onOpenConcept
     setPicker(open ? { blockId: block.id, start: open.start, query: open.query, active: 0 } : null);
   }
 
+  /** The [[ picker: matching concepts, then "Create" when the name is not a concept yet. */
+  function pickerOptions(query: string): PickerOption[] {
+    const options: PickerOption[] = matchConcepts(concepts, query).map((concept) => ({ kind: 'concept', concept }));
+    const name = query.trim();
+    if (createConcept && name && !byName.has(name.toLowerCase())) options.push({ kind: 'create', name });
+    return options;
+  }
+
+  function choose(index: number, element: HTMLTextAreaElement, option: PickerOption) {
+    if (option.kind === 'concept') { chooseConcept(index, element, option.concept); return; }
+    if (!picker) return;
+    setCreating({ blockId: blocks[index].id, name: option.name, typed: { start: picker.start, length: element.selectionStart - picker.start } });
+    setPicker(null);
+  }
+
+  /** Ends a concept creation: the cited name links conceptId, or stays plain text when null. */
+  function finishCreating(conceptId: number | null, conceptName?: string) {
+    const target = creating;
+    setCreating(null);
+    if (!target) return;
+    const index = latest.current.findIndex((item) => item.id === target.blockId);
+    if (index < 0) return;
+    const current = latest.current[index];
+    let editable = toEditable(current.text, byId);
+    let caret: number | 'end' = 'end';
+    if (target.typed && editable.startsWith('[[', target.typed.start)) {
+      const end = target.typed.start + target.typed.length;
+      const closed = editable.startsWith(']]', end) ? end + 2 : end;
+      const replacement = conceptId !== null ? `[[c:${conceptId}]]` : `[[${target.name}]]`;
+      editable = editable.slice(0, target.typed.start) + replacement + editable.slice(closed);
+      caret = target.typed.start + (conceptId !== null ? `[[${conceptName ?? target.name}]]`.length : replacement.length);
+    } else if (conceptId !== null) {
+      editable = editable.replace(`[[${target.name}]]`, `[[c:${conceptId}]]`);
+    } else {
+      return;
+    }
+    const next = latest.current.slice();
+    next[index] = { ...current, text: toStored(editable, byName) };
+    update(next);
+    if (target.typed) edit(current.id, caret);
+  }
+
   function chooseConcept(index: number, element: HTMLTextAreaElement, concept: Concept) {
     if (!picker) return;
     const value = element.value;
@@ -174,7 +255,7 @@ export function NoteEditor({ note, concepts, focusTitle, onRename, onOpenConcept
     const { value, selectionStart: caret, selectionEnd } = element;
     const block = blocks[index];
     const position = shown.indexOf(index);
-    const options = picker?.blockId === block.id ? matchConcepts(concepts, picker.query) : [];
+    const options = picker?.blockId === block.id ? pickerOptions(picker.query) : [];
 
     if (options.length && picker) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -184,7 +265,7 @@ export function NoteEditor({ note, concepts, focusTitle, onRename, onOpenConcept
       }
       if (event.key === 'Enter' || event.key === 'Tab') {
         event.preventDefault();
-        chooseConcept(index, element, options[picker.active] ?? options[0]);
+        choose(index, element, options[picker.active] ?? options[0]);
         return;
       }
     }
@@ -256,10 +337,11 @@ export function NoteEditor({ note, concepts, focusTitle, onRename, onOpenConcept
 
   return (
     <div ref={root} className="note-editor" data-testid="note-editor" onBlur={leaveEditor}>
+      {header}
       <input
         ref={titleInput}
         className="note-title"
-        aria-label="Note title"
+        aria-label={titleLabel}
         value={title}
         maxLength={140}
         onChange={(event) => setTitle(event.target.value)}
@@ -273,23 +355,30 @@ export function NoteEditor({ note, concepts, focusTitle, onRename, onOpenConcept
         {shown.map((index) => {
           const block = blocks[index];
           const parent = hasChildren(blocks, index);
+          const viewingOpen = openForViewing.has(block.id);
+          const folded = block.collapsed && !viewingOpen;
           const isEditing = editing === block.id;
-          const options = isEditing && picker?.blockId === block.id ? matchConcepts(concepts, picker.query) : [];
+          const options = isEditing && picker?.blockId === block.id ? pickerOptions(picker.query) : [];
+          const relation = relationPrefix(block.text);
           return (
-            <div key={block.id} className="note-block" role="listitem" aria-level={block.depth + 1} style={{ paddingLeft: block.depth * 22 }} data-testid="note-block">
+            <div key={block.id} className={`note-block${flash === block.id ? ' note-block-flash' : ''}`} role="listitem" aria-level={block.depth + 1} style={{ paddingLeft: block.depth * 22 }} data-testid="note-block" data-block-row={block.id}>
               {parent ? (
                 <button
                   type="button"
                   className="note-toggle"
-                  aria-label={block.collapsed ? 'Expand' : 'Collapse'}
-                  aria-expanded={!block.collapsed}
+                  aria-label={folded ? 'Expand' : 'Collapse'}
+                  aria-expanded={!folded}
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => update(toggleCollapsed(blocks, index))}
+                  onClick={() => {
+                    // A branch opened only for viewing folds back without changing the saved outline.
+                    if (viewingOpen) setOpenForViewing((current) => new Set([...current].filter((id) => id !== block.id)));
+                    else update(toggleCollapsed(blocks, index));
+                  }}
                 >
-                  {block.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                  {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
                 </button>
               ) : <span className="note-toggle-space" />}
-              <span className={`note-bullet${parent && block.collapsed ? ' note-bullet-collapsed' : ''}`} aria-hidden="true" />
+              <span className={`note-bullet${parent && folded ? ' note-bullet-collapsed' : ''}`} aria-hidden="true" />
               {isEditing ? (
                 <div className="note-input-wrap">
                   <textarea
@@ -304,18 +393,19 @@ export function NoteEditor({ note, concepts, focusTitle, onRename, onOpenConcept
                   />
                   {options.length > 0 && picker && (
                     <ul className="note-picker" role="listbox" aria-label="Link a concept">
-                      {options.map((concept, position) => (
+                      {options.map((option, position) => (
                         <li
-                          key={concept.id}
+                          key={option.kind === 'concept' ? option.concept.id : 'create'}
                           role="option"
+                          className={option.kind === 'create' ? 'note-picker-create' : undefined}
                           aria-selected={position === picker.active}
                           onMouseDown={(event) => {
                             event.preventDefault();
                             const element = root.current?.querySelector<HTMLTextAreaElement>(`textarea[data-block-id="${block.id}"]`);
-                            if (element) chooseConcept(index, element, concept);
+                            if (element) choose(index, element, option);
                           }}
                         >
-                          {concept.name}
+                          {option.kind === 'concept' ? option.concept.name : `Create "${option.name}"`}
                         </li>
                       ))}
                     </ul>
@@ -330,21 +420,35 @@ export function NoteEditor({ note, concepts, focusTitle, onRename, onOpenConcept
                   onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); edit(block.id); } }}
                   onMouseDown={(event) => { if (!(event.target as HTMLElement).closest('.note-concept')) { event.preventDefault(); edit(block.id); } }}
                 >
-                  {block.text ? segments(block.text, byId).map((segment, position) =>
+                  {relation && <span className="note-relation">{relation.label}</span>}
+                  {block.text ? segments(relation ? relation.rest : block.text, byId).map((segment, position) =>
                     segment.kind === 'concept' ? (
                       <button key={position} type="button" tabIndex={-1} className="note-concept" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); onOpenConcept(segment.id); }}>{segment.name}</button>
                     ) : segment.kind === 'unlinked' ? (
-                      <span key={position} className="note-unlinked" title="No concept with this name">{segment.text}</span>
-                    ) : segment.kind === 'bold' ? <strong key={position}>{segment.text}</strong>
+                      createConcept && segment.text !== 'Missing concept' ? (
+                        <button key={position} type="button" tabIndex={-1} className="note-unlinked" title="Not a concept yet: click to create it" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); setCreating({ blockId: block.id, name: segment.text }); }}>{segment.text}</button>
+                      ) : <span key={position} className="note-unlinked" title="No concept with this name">{segment.text}</span>
+                    ) : segment.kind === 'math' ? <MathText key={position} tex={segment.tex} display={segment.display} />
+                      : segment.kind === 'bold' ? <strong key={position}>{segment.text}</strong>
                       : segment.kind === 'italic' ? <em key={position}>{segment.text}</em>
                         : <span key={position}>{segment.text}</span>,
                   ) : blocks.length === 1 ? <span className="note-placeholder">Start typing. Enter adds a bullet, Tab indents, [[ links a concept.</span> : null}
                 </div>
               )}
+              {creating?.blockId === block.id && createConcept && (
+                <CreateConceptPopover
+                  name={creating.name}
+                  concepts={concepts}
+                  onCreate={async (details) => { const created = await createConcept(details); finishCreating(created.id, created.name); }}
+                  onPick={(concept) => finishCreating(concept.id, concept.name)}
+                  onCancel={() => finishCreating(null)}
+                />
+              )}
             </div>
           );
         })}
       </div>
+      {children}
     </div>
   );
 }

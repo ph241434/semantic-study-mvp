@@ -64,9 +64,58 @@ def move_note(db: Session, note: models.Note, move_in: schemas.NoteMove) -> mode
     return note
 
 
-def plain_text(db: Session, note: models.Note) -> str:
-    """The note's bullets as searchable text, with concept links shown by their current names."""
-    text = "\n".join(block.get("text", "") for block in note.blocks or [])
+def _with_names(db: Session, text: str) -> str:
+    """Replaces [[c:<id>]] links with the concepts' current names (links to missing concepts drop out)."""
     ids = {int(match) for match in CONCEPT_LINK.findall(text)}
     names = {concept.id: concept.name for concept in db.query(models.Concept).filter(models.Concept.id.in_(ids))} if ids else {}
     return CONCEPT_LINK.sub(lambda match: names.get(int(match.group(1)), ""), text)
+
+
+def blocks_plain_text(db: Session, blocks: list[dict]) -> str:
+    """An outline's bullets as plain text, with concept links shown by their current names."""
+    return _with_names(db, "\n".join(block.get("text", "") for block in blocks or []))
+
+
+def plain_text(db: Session, note: models.Note) -> str:
+    """The note's bullets as searchable text, with concept links shown by their current names."""
+    return blocks_plain_text(db, note.blocks)
+
+
+MENTION_LIMIT = 100
+
+
+def concept_mentions(db: Session, concept_id: int) -> schemas.ConceptMentions | None:
+    """Every note bullet that links the concept and every flowchart step that uses it: the concept's backlinks."""
+    concept = db.query(models.Concept).filter(models.Concept.id == concept_id).first()
+    if concept is None:
+        return None
+    token = f"[[c:{concept_id}]]"
+    notes = []
+    for note in db.query(models.Note).order_by(models.Note.name, models.Note.id):
+        for block in note.blocks or []:
+            if token in block.get("text", ""):
+                notes.append(schemas.NoteMention(note_id=note.id, note_name=note.name, block_id=block["id"], text=_with_names(db, block["text"])))
+    from .concept_service import parse_relation
+
+    # Other concepts' pages that cite it. Relationship bullets are left out: they show as relationships instead.
+    pages = []
+    for other in db.query(models.Concept).filter(models.Concept.id != concept_id).order_by(models.Concept.name, models.Concept.id):
+        for block in other.blocks or []:
+            if token in block.get("text", "") and parse_relation(block["text"]) is None:
+                pages.append(schemas.ConceptPageMention(concept_id=other.id, concept_name=other.name, block_id=block["id"], text=_with_names(db, block["text"])))
+    steps = (
+        db.query(models.FlowNode, models.Flowchart)
+        .join(models.Flowchart, models.Flowchart.id == models.FlowNode.flowchart_id)
+        .filter(models.FlowNode.concept_id == concept_id)
+        .order_by(models.Flowchart.name, models.FlowNode.label, models.FlowNode.id)
+        .all()
+    )
+    return schemas.ConceptMentions(
+        concept_id=concept_id,
+        notes=notes[:MENTION_LIMIT],
+        pages=pages[:MENTION_LIMIT],
+        steps=[
+            schemas.StepMention(node_id=node.id, flowchart_id=chart.id, flowchart_name=chart.name, label=node.label)
+            for node, chart in steps[:MENTION_LIMIT]
+        ],
+    )

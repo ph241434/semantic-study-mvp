@@ -28,6 +28,8 @@ vi.mock('./api/client', () => ({
     concepts: vi.fn(),
     relationships: vi.fn(),
     workspaceSearch: vi.fn(),
+    conceptMentions: vi.fn(),
+    vaults: vi.fn(),
   },
 }));
 
@@ -102,6 +104,7 @@ describe('App top-level navigation', () => {
     vi.mocked(api.concepts).mockResolvedValue([]);
     vi.mocked(api.relationships).mockResolvedValue([]);
     vi.mocked(api.notes).mockResolvedValue([]);
+    vi.mocked(api.vaults).mockResolvedValue([{ id: 1, name: 'My vault', sort_order: 0 }]);
   });
 
   afterEach(() => {
@@ -216,14 +219,20 @@ describe('App top-level navigation', () => {
     vi.mocked(api.workspaceSearch).mockResolvedValue([result]);
     vi.mocked(api.flowcharts).mockResolvedValue([flowchartSummary, targetChart]);
     vi.mocked(api.flowchart).mockImplementation(async (id) => ({ flowchart: id === 6 ? targetChart : flowchartSummary, nodes: [], edges: [] }));
+    const targetConcept = { id: 101, name: 'Target result', description: 'The summary.', concept_type: 'concept' as const, mastery_score: 0, confidence: 0.3, created_at: '', updated_at: '', last_reviewed_at: null, next_review_at: null, review_interval_days: 1, blocks: [{ id: 'a', text: 'The summary.', depth: 0, collapsed: false }] };
+    vi.mocked(api.concepts).mockResolvedValue([targetConcept]);
+    vi.mocked(api.conceptMentions).mockResolvedValue({ concept_id: 101, notes: [], steps: [], pages: [] });
     render(<App />); await openKnowledgeBrowser();
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Target' } });
     fireEvent.click(await screen.findByRole('option', { name: /Target result/ }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     if (kind === 'concept') {
-      expect(await screen.findByTestId('graph-breadcrumb')).toHaveTextContent('Target result');
-      expect(api.graph).toHaveBeenCalledWith(101, 1);
+      // A concept opens its own page in the workspace, not the old graph screen.
+      const page = await screen.findByTestId('concept-page');
+      expect(within(page).getByRole('textbox', { name: 'Concept name' })).toHaveValue('Target result');
+      expect(page).toHaveTextContent('The summary.');
+      expect(api.graph).not.toHaveBeenCalled();
     } else if (kind === 'folder') {
       expect(await screen.findByRole('treeitem', { name: 'Cryptography' })).toHaveAttribute('aria-expanded', 'true');
     } else {

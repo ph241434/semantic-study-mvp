@@ -48,6 +48,14 @@ def move_note(note_id: int, move_in: schemas.NoteMove, db: Session = Depends(get
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/concepts/{concept_id}/mentions", response_model=schemas.ConceptMentions)
+def get_concept_mentions(concept_id: int, db: Session = Depends(get_db)):
+    mentions = service.concept_mentions(db, concept_id)
+    if mentions is None:
+        raise HTTPException(status_code=404, detail="Concept not found")
+    return mentions
+
+
 @router.delete("/notes/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_note(note_id: int, db: Session = Depends(get_db)):
     trash(db, "note", note_id)

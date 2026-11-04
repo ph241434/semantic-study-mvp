@@ -16,9 +16,10 @@ from . import models
 current_request = ContextVar("workspace_request", default=None)
 ROW_MODELS = {
     model.__tablename__: model
-    for model in (models.KnowledgeEntry, models.Flowchart, models.FlowNode, models.FlowEdge, models.Concept, models.Note)
+    for model in (models.KnowledgeEntry, models.Flowchart, models.FlowNode, models.FlowEdge, models.Concept, models.Note, models.Relationship)
 }
-CONTENT_MODELS = tuple(ROW_MODELS.values())
+# Models that go to Trash. Relationships are history-tracked but not trashable: undo deletes and recreates them.
+CONTENT_MODELS = tuple(model for model in ROW_MODELS.values() if hasattr(model, "trash_batch_id"))
 
 
 def lock_workspace(db):
@@ -67,6 +68,7 @@ def difference(before: dict, after: dict) -> tuple[dict, dict]:
 def affected(db, before: dict, after: dict) -> dict:
     diagrams = set()
     changed_concepts = {int(item_id) for item_id in before.get("concepts", {})}
+    changed_relationships = bool(before.get("relationships"))
     if changed_concepts:
         diagrams.update(row[0] for row in db.execute(
             select(models.FlowNode.__table__.c.flowchart_id).where(
@@ -95,7 +97,7 @@ def affected(db, before: dict, after: dict) -> dict:
         )
     return {
         "entries": bool(before.get("knowledge_entries") or changed_concepts),
-        "concepts": bool(changed_concepts),
+        "concepts": bool(changed_concepts) or changed_relationships,
         "flowcharts": bool(before.get("flowcharts") or before.get("flow_nodes") or before.get("flow_edges")),
         "diagram_ids": sorted(diagrams),
         "notes": bool(before.get("notes")),
@@ -107,6 +109,9 @@ def affected(db, before: dict, after: dict) -> dict:
 
 
 def mutation_label(request) -> str:
+    override = getattr(request.state, "workspace_label", None)
+    if override:
+        return override
     path = request.url.path
     if path.endswith('/detail'):
         return 'Create detailed flowchart'
@@ -196,7 +201,7 @@ class WorkspaceRoute(APIRoute):
 
 
 def raw_item(db, model, item_id):
-    return db.query(model).execution_options(include_deleted=True).filter(model.id == item_id).first()
+    return db.query(model).execution_options(include_deleted=True, all_vaults=True).filter(model.id == item_id).first()
 
 
 def rename_concept(db, concept_id: int, name: str):
@@ -402,6 +407,9 @@ def replay(db, action_id: int, redo: bool):
             if values is None:
                 if record is None:
                     continue
+                if not hasattr(model, "deleted_at"):
+                    db.delete(record)
+                    continue
                 kind = "concept_file" if table == "knowledge_entries" and record.entry_type == "concept" else {"knowledge_entries": "folder", "flowcharts": "flowchart", "flow_nodes": "node", "flow_edges": "edge", "concepts": "concept", "notes": "note"}[table]
                 batch = models.WorkspaceTrash(kind=kind, item_id=record.id, name=getattr(record, "name", getattr(record, "label", None)) or "Connection")
                 db.add(batch)
@@ -456,11 +464,12 @@ def search(db, query: str, limit: int = 50):
             add("folder", entry.id, entry.name, path(entry.parent_id))
     for chart in charts.values():
         add("flowchart", chart.id, chart.name, path(chart.folder_id), chart.description, flowchart_id=chart.id)
+    from .note_service import blocks_plain_text, plain_text
+
     for concept in db.query(models.Concept):
         locations = sorted((path(entry.parent_id) for entry in entries.values() if entry.concept_id == concept.id), key=lambda location: (len(location), str(location)))
-        add("concept", concept.id, concept.name, locations[0] if locations else [], concept.description, concept_id=concept.id)
-    from .note_service import plain_text
-
+        page_text = "\n".join((concept.description, blocks_plain_text(db, concept.blocks)))
+        add("concept", concept.id, concept.name, locations[0] if locations else [], page_text, concept_id=concept.id)
     for note in db.query(models.Note):
         add("note", note.id, note.name, path(note.folder_id), plain_text(db, note), note_id=note.id)
     for node in db.query(models.FlowNode):

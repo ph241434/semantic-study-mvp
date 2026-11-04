@@ -3,7 +3,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from .. import schemas, workspace_service as service
+from .. import concept_service, models, schemas, workspace_service as service
 
 
 router = APIRouter(prefix="/workspace", tags=["workspace"], route_class=service.WorkspaceRoute)
@@ -19,10 +19,31 @@ def workspace_trash(db: Session = Depends(get_db)):
     return service.trash_list(db)
 
 
-@router.patch("/concepts/{concept_id}", response_model=schemas.ConceptRead)
-def rename_concept(concept_id: int, payload: schemas.WorkspaceConceptRename, db: Session = Depends(get_db)):
+def _label(text: str) -> None:
+    request = service.current_request.get()
+    if request is not None:
+        request.state.workspace_label = text
+
+
+@router.post("/concepts", response_model=schemas.ConceptRead, status_code=201)
+def create_concept(payload: schemas.WorkspaceConceptCreate, db: Session = Depends(get_db)):
+    _label("Create concept")
     try:
-        return service.rename_concept(db, concept_id, payload.name)
+        return concept_service.create_concept(db, payload)
+    except concept_service.ConceptConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.patch("/concepts/{concept_id}", response_model=schemas.ConceptRead)
+def update_concept(concept_id: int, payload: schemas.WorkspaceConceptUpdate, db: Session = Depends(get_db)):
+    concept = db.query(models.Concept).filter_by(id=concept_id).first()
+    if concept is None:
+        raise HTTPException(404, "Concept not found")
+    _label("Edit concept" if payload.blocks is not None or payload.concept_type is not None else "Rename concept")
+    try:
+        return concept_service.update_concept(db, concept, payload)
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "A concept with that name already exists") from exc

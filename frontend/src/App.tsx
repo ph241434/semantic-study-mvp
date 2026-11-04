@@ -24,7 +24,7 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>(INITIAL_SCREEN);
   const [dialog, setDialog] = useState<'search' | 'trash' | 'help' | 'settings' | null>(() => shouldOpenHelp() ? 'help' : null);
-  const [searchTarget, setSearchTarget] = useState<{ flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; requestId: number }>();
+  const [searchTarget, setSearchTarget] = useState<{ flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; conceptId?: number; requestId: number }>();
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
   // Kept here so each flowchart's positions / pan / zoom survive leaving and returning to the workspace.
   const viewStates = useRef(createViewStateStore()).current;
@@ -125,12 +125,14 @@ function App() {
 
   function selectSearchResult(result: WorkspaceSearchResult) {
     const requestId = Date.now();
-    if (result.kind === 'concept') {
-      navigate({ mode: 'graph', originFolderId: result.path.at(-1)?.id ?? null, trail: [{ id: result.concept_id ?? result.id, name: result.title }] });
-    } else {
-      setSearchTarget(result.kind === 'note' ? { noteId: result.note_id ?? result.id, requestId } : result.kind === 'folder' ? { folderId: result.id, requestId } : { flowchartId: result.flowchart_id ?? result.id, nodeId: result.kind === 'node' ? result.node_id ?? result.id : undefined, requestId });
-      if (screen.mode !== 'flowchart') navigate({ mode: 'flowchart' });
-    }
+    // A concept opens its own page in the workspace, like a note.
+    setSearchTarget(
+      result.kind === 'concept' ? { conceptId: result.concept_id ?? result.id, requestId }
+        : result.kind === 'note' ? { noteId: result.note_id ?? result.id, requestId }
+          : result.kind === 'folder' ? { folderId: result.id, requestId }
+            : { flowchartId: result.flowchart_id ?? result.id, nodeId: result.kind === 'node' ? result.node_id ?? result.id : undefined, requestId },
+    );
+    if (screen.mode !== 'flowchart') navigate({ mode: 'flowchart' });
   }
 
   const workspaceTools = <WorkspaceToolbar onSearch={() => setDialog('search')} onTrash={() => setDialog('trash')} onHelp={() => setDialog('help')} onSettings={() => setDialog('settings')} />;

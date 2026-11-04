@@ -1,5 +1,6 @@
 import type {
   Concept,
+  ConceptMentions,
   ConceptType,
   Dashboard,
   FlowEdge,
@@ -28,8 +29,10 @@ import type {
   Relationship,
   ReviewResponse,
   TrashItem,
+  Vault,
   WorkspaceSearchResult,
 } from '../types';
+import { currentVaultId } from '../workspace/vaultSetting';
 import { beginWorkspaceEdit, captureHistoryContext, emitWorkspaceChange, historyStore, recordHistory, workspaceSession, type WorkspaceChanges } from '../workspace/history';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
@@ -46,6 +49,7 @@ async function request<T>(path: string, options: RequestInit = {}, notify = fals
       headers: {
         'Content-Type': 'application/json',
         'X-Workspace-Session': workspaceSession,
+        'X-Vault': String(currentVaultId()),
         ...options.headers,
       },
     });
@@ -226,6 +230,19 @@ export const api = {
   moveNote: (id: number, payload: { folder_id: number | null; position: number | null }) =>
     request<Note>(`/notes/${id}/move`, { method: 'POST', body: JSON.stringify(payload) }, true),
   trashNote: (id: number) => request<void>(`/notes/${id}`, { method: 'DELETE' }, true),
+  vaults: () => request<Vault[]>('/vaults'),
+  createVault: (name: string) => request<Vault>('/vaults', { method: 'POST', body: JSON.stringify({ name }) }),
+  renameVault: (id: number, name: string) => request<Vault>(`/vaults/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
+  deleteVault: (id: number) => request<void>(`/vaults/${id}`, { method: 'DELETE' }),
+  conceptMentions: (conceptId: number) => request<ConceptMentions>(`/concepts/${conceptId}/mentions`),
+  /** A concept created by citing it in an outline; only the name is required. */
+  createWorkspaceConcept: (payload: { name: string; concept_type?: ConceptType; description?: string; relation?: { type: string; target_id: number } | null }) =>
+    request<Concept>('/workspace/concepts', { method: 'POST', body: JSON.stringify(payload) }),
+  /** Saves a concept's page; its description and outgoing relationships follow from it. */
+  updateConceptPage: (id: number, blocks: NoteBlock[], group?: number) =>
+    request<Concept>(`/workspace/concepts/${id}`, { method: 'PATCH', body: JSON.stringify({ blocks }), ...(group ? { headers: { 'X-Workspace-Group': String(group) } } : {}) }),
+  setConceptType: (id: number, conceptType: ConceptType) =>
+    request<Concept>(`/workspace/concepts/${id}`, { method: 'PATCH', body: JSON.stringify({ concept_type: conceptType }) }, true),
   addToRecall: (flowchartId: number) => request<void>(`/recall/flowcharts/${flowchartId}`, { method: 'POST' }),
   removeFromRecall: (flowchartId: number) => request<void>(`/recall/flowcharts/${flowchartId}`, { method: 'DELETE' }),
 };

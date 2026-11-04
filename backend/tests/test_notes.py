@@ -106,3 +106,32 @@ def test_search_finds_notes_by_title_and_content_with_concept_names(client: Test
     by_content = client.get("/workspace/search", params={"q": "priority queue"}).json()
     assert any(item["kind"] == "note" and item["id"] == note["id"] for item in by_content)
     assert not any(item["kind"] == "note" for item in client.get("/workspace/search", params={"q": "c:"}).json())
+
+
+def test_concept_mentions_list_linking_bullets_and_steps(client: TestClient):
+    queue = client.post("/concepts", json={"name": "Priority queue", "concept_type": "concept"}).json()
+    heap = client.post("/concepts", json={"name": "Heap", "concept_type": "concept"}).json()
+    lecture = make_note(client, "Lecture")
+    client.patch(f"/notes/{lecture['id']}", json={"blocks": [
+        block("a", f"Pop the [[c:{queue['id']}]] each round"),
+        block("b", "No link here"),
+        block("c", f"A [[c:{heap['id']}]] backs the [[c:{queue['id']}]]", 1),
+    ]})
+    other = make_note(client, "Other")
+    client.patch(f"/notes/{other['id']}", json={"blocks": [block("x", f"Only [[c:{heap['id']}]]")]})
+    chart = client.post("/flowcharts", json={"name": "Dijkstra"}).json()
+    step = client.post(f"/flowcharts/{chart['id']}/nodes", json={"label": "Pick closest", "concept_id": queue["id"]}).json()
+    client.post(f"/flowcharts/{chart['id']}/nodes", json={"label": "Unrelated"})
+
+    body = client.get(f"/concepts/{queue['id']}/mentions").json()
+    assert body["notes"] == [
+        {"note_id": lecture["id"], "note_name": "Lecture", "block_id": "a", "text": "Pop the Priority queue each round"},
+        {"note_id": lecture["id"], "note_name": "Lecture", "block_id": "c", "text": "A Heap backs the Priority queue"},
+    ]
+    assert body["steps"] == [{"node_id": step["id"], "flowchart_id": chart["id"], "flowchart_name": "Dijkstra", "label": "Pick closest"}]
+
+    # Trashed notes and steps stop counting as mentions.
+    client.delete(f"/notes/{lecture['id']}")
+    client.delete(f"/flow-nodes/{step['id']}")
+    assert client.get(f"/concepts/{queue['id']}/mentions").json() | {"concept_id": 0} == {"concept_id": 0, "notes": [], "steps": [], "pages": []}
+    assert client.get("/concepts/9999/mentions").status_code == 404

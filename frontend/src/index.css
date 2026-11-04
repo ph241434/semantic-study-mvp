@@ -2206,3 +2206,12 @@ button.note-bullet-button:hover { background: #38d8cc; box-shadow: 0 0 0 3px rgb
 /* In the faded detail bullets the hint sits at the end of the line, clear of the "Did you mean" row below. */
 .note-draft .note-ghost-hint { top: 50%; right: 4px; left: auto; transform: translateY(-50%); background: none; }
 
+/* --- Sidebar: Journal and Files, two file systems --------------------------------------------------------------- */
+.flow-nav-views { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 0 8px 6px; padding: 3px; border-radius: 7px; background: rgba(255, 255, 255, 0.04); }
+.flow-nav-views button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; padding: 4px 6px; border: 0; border-radius: 5px; background: none; color: rgba(248, 247, 242, 0.55); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.flow-nav-views button:hover { color: #f3f6fa; }
+.flow-nav-views button.flow-nav-view-active { background: rgba(56, 216, 204, 0.14); color: #e9fbf8; }
+.flow-nav-views .flow-nav-badge { padding: 0 5px; font-size: 10px; }
+.flow-nav-views button:focus-visible { outline: 2px solid #38d8cc; outline-offset: 1px; }
+.flow-nav-journal-head { display: flex; gap: 6px; padding: 2px 8px 6px; }
+.flow-nav-journal-head .flow-nav-journal-action { gap: 4px; padding: 3px 8px; }

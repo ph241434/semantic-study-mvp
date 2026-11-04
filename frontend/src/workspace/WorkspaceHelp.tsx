@@ -60,6 +60,7 @@ export function WorkspaceHelp({ onClose }: { onClose: () => void }) {
       </section>
       <section aria-labelledby="help-journal">
         <h3 id="help-journal">Journal</h3>
+        <p>The sidebar has two file systems, switched at its top: <strong>Journal</strong>, your daily notes (named by date, like 1/1/2026) and general notes, filed by year and month; and <strong>Files</strong>, your folders, flowcharts and concepts. Opening something shows the one it lives in.</p>
         <p>The app opens on today's note. Write freely there or in a general note; nothing has to be filed. When something is worth keeping, make it a special bullet (type &gt;&gt; at the start, or click its dot). Once you move on, it asks what it is (a concept page, a note, an addition to a concept, or a flowchart) and where it goes, then moves it there and leaves a link in your journal.</p>
       </section>
       <section aria-labelledby="help-recall">

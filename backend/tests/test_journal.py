@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session
 
 from app import models
-from app.migrations import ensure_journal
+from app.migrations import ensure_journal, rename_daily_notes
 
 
 OWNER = {"X-Workspace-Session": "journal-test"}
@@ -32,7 +32,7 @@ def promote(client: TestClient, note_id: int, **payload):
 
 def test_one_daily_note_per_day_and_the_journal_is_newest_first(client: TestClient):
     first = today(client)
-    assert (first["name"], first["journal_date"], first["folder_id"]) == ("Wed 4 Nov 2026", "2026-11-04", None)
+    assert (first["name"], first["journal_date"], first["folder_id"]) == ("11/4/2026", "2026-11-04", None)
     assert today(client)["id"] == first["id"]
     yesterday = today(client, "2026-11-03")
     folder = client.post("/knowledge", json={"name": "Graphs"}).json()
@@ -40,8 +40,8 @@ def test_one_daily_note_per_day_and_the_journal_is_newest_first(client: TestClie
     general = client.post("/notes", json={"name": "Reading list"}).json()
 
     journal = [item["name"] for item in client.get("/journal").json()]
-    assert set(journal) == {"Wed 4 Nov 2026", "Tue 3 Nov 2026", "Reading list"}  # filed notes aren't journal entries
-    assert journal.index("Wed 4 Nov 2026") < journal.index("Tue 3 Nov 2026")
+    assert set(journal) == {"11/4/2026", "11/3/2026", "Reading list"}  # filed notes aren't journal entries
+    assert journal.index("11/4/2026") < journal.index("11/3/2026")
     assert yesterday["id"] != first["id"] and general["journal_date"] is None
 
 
@@ -173,3 +173,21 @@ def test_the_note_list_counts_waiting_send_bullets(client: TestClient):
     write(client, note["id"], [b("a", "One", 0, "send"), b("b", "Two"), b("c", "Three", 1, "send")])
     listed = next(item for item in client.get("/notes").json() if item["id"] == note["id"])
     assert listed["send_count"] == 2
+
+
+def test_daily_notes_with_their_first_automatic_name_take_the_numeric_one(tmp_path):
+    database = tmp_path / "semantic_study.db"
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT, journal_date DATE)"))
+        connection.execute(text(
+            "INSERT INTO notes (id, name, journal_date) VALUES "
+            "(1, 'Wed 4 Nov 2026', '2026-11-04'), (2, 'Exam prep', '2026-11-03'), (3, 'Thu 1 Jan 2026', '2026-01-01'), (4, 'Wed 4 Nov 2026', NULL)"
+        ))
+    assert rename_daily_notes(engine) is not None
+    assert len(list(tmp_path.glob("semantic_study.before-daily-note-names-*.sqlite3"))) == 1
+    with engine.connect() as connection:
+        names = dict(connection.execute(text("SELECT id, name FROM notes")).all())
+    # Renamed by hand, or not a daily note at all: left alone.
+    assert names == {1: "11/4/2026", 2: "Exam prep", 3: "1/1/2026", 4: "Wed 4 Nov 2026"}
+    assert rename_daily_notes(engine) is None

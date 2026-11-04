@@ -111,32 +111,48 @@ export function buildFolderTree(entries: KnowledgeEntry[], flowcharts: Flowchart
   };
 }
 
-const DAY_MS = 86_400_000;
-
 function localDay(value: string): Date {
   const [year, month, day] = value.slice(0, 10).split('-').map(Number);
   return new Date(year, month - 1, day);
 }
 
-/**
- * Journal notes newest first, grouped as Today, Yesterday, This week, then by month. A daily note counts on its
- * day; a general note on the day it was started.
- */
-export function journalGroups(notes: Note[], now = new Date()): { label: string; notes: Note[] }[] {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const dayOf = (note: Note) => (note.journal_date ? localDay(note.journal_date) : new Date(note.created_at)).getTime();
-  const sorted = notes.slice().sort((a, b) => dayOf(b) - dayOf(a) || b.created_at.localeCompare(a.created_at));
-  const groups: { label: string; notes: Note[] }[] = [];
-  for (const note of sorted) {
-    const day = new Date(dayOf(note));
-    const age = Math.floor((today - new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime()) / DAY_MS);
-    const label = age <= 0 ? 'Today' : age === 1 ? 'Yesterday' : age < 7 ? 'This week' : day.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-    const last = groups.at(-1);
-    if (last?.label === label) last.notes.push(note);
-    else groups.push({ label, notes: [note] });
-  }
-  return groups;
+const pad = (value: number) => String(value).padStart(2, '0');
+export const journalYearKey = (year: number) => `jyear-${year}`;
+export const journalMonthKey = (year: number, month: number) => `jmonth-${year}-${pad(month + 1)}`;
+
+/** The day a journal note belongs to: a daily note's own day, a general note's day it was started. */
+function journalDay(note: Note): Date {
+  if (note.journal_date) return localDay(note.journal_date);
+  const started = new Date(note.created_at);
+  return Number.isNaN(started.getTime()) ? new Date() : started;
 }
+
+export type JournalMonth = { key: string; label: string; notes: Note[] };
+export type JournalYear = { key: string; year: number; months: JournalMonth[] };
+
+/** Journal notes as their own small file system: a folder per year, one per month inside it, newest first. */
+export function journalTree(notes: Note[]): JournalYear[] {
+  const sorted = notes.slice().sort((a, b) => journalDay(b).getTime() - journalDay(a).getTime() || b.created_at.localeCompare(a.created_at));
+  const years: JournalYear[] = [];
+  for (const note of sorted) {
+    const day = journalDay(note);
+    const year = day.getFullYear();
+    const month = day.getMonth();
+    let last = years.at(-1);
+    if (last?.year !== year) { last = { key: journalYearKey(year), year, months: [] }; years.push(last); }
+    let current = last.months.at(-1);
+    if (current?.key !== journalMonthKey(year, month)) {
+      current = { key: journalMonthKey(year, month), label: new Date(year, month, 1).toLocaleDateString(undefined, { month: 'long' }), notes: [] };
+      last.months.push(current);
+    }
+    current.notes.push(note);
+  }
+  return years;
+}
+
+/** Which of the sidebar's two file systems is shown: the journal, or the files (folders, flowcharts, concepts). */
+export type SidebarView = 'journal' | 'files';
+export const SIDEBAR_VIEW_KEY = 'semanticStudy.sidebarView';
 
 /** The folder's own id plus every ancestor above it, nearest first. Used to auto-expand a path to a target folder. */
 function ancestorFolderIds(entries: KnowledgeEntry[], folderId: number | null): number[] {
@@ -222,6 +238,45 @@ export function FlowNavigator({
   const unfiledNotes = notesByFolder.get(null) ?? [];
   const journalMode = Boolean(onOpenToday);
   const waiting = unfiledNotes.reduce((total, note) => total + (note.send_count ?? 0), 0);
+  const years = useMemo(() => journalTree(unfiledNotes), [unfiledNotes]);
+  const [view, setView] = useState<SidebarView>(() => {
+    try { return localStorage.getItem(SIDEBAR_VIEW_KEY) === 'files' ? 'files' : 'journal'; } catch { return 'journal'; }
+  });
+  const showing: SidebarView = journalMode ? view : 'files';
+  // This month's folder starts open; the others open as you visit them.
+  const [journalOpen, setJournalOpen] = useState<ReadonlySet<string>>(() => {
+    const now = new Date();
+    return new Set([journalYearKey(now.getFullYear()), journalMonthKey(now.getFullYear(), now.getMonth())]);
+  });
+  const toggleJournal = (key: string) => setJournalOpen((current) => {
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
+  function chooseView(next: SidebarView) {
+    setView(next);
+    try { localStorage.setItem(SIDEBAR_VIEW_KEY, next); } catch { /* the choice just isn't remembered */ }
+  }
+  // Opening something shows the file system it lives in: a journal note in the journal, anything filed in the files.
+  const shownItem = useRef<{ note: number | null; flowchart: number | null }>({ note: null, flowchart: null });
+  useEffect(() => {
+    if (!journalMode) return;
+    const last = shownItem.current;
+    if (currentNoteId !== null && currentNoteId !== last.note) {
+      const note = notes.find((item) => item.id === currentNoteId);
+      if (!note) return; // not listed yet: try again once it is
+      const inJournal = unfiledNotes.includes(note);
+      setView(inJournal ? 'journal' : 'files');
+      if (inJournal) {
+        const day = journalDay(note);
+        setJournalOpen((current) => new Set([...current, journalYearKey(day.getFullYear()), journalMonthKey(day.getFullYear(), day.getMonth())]));
+      }
+    } else if (currentNoteId === null && currentFlowchartId !== null && currentFlowchartId !== last.flowchart) {
+      setView('files');
+    }
+    shownItem.current = { note: currentNoteId, flowchart: currentFlowchartId };
+  }, [journalMode, currentNoteId, currentFlowchartId, notes, unfiledNotes]);
   const matchingConcepts = useMemo(() => {
     const term = query.trim().toLowerCase();
     return concepts.filter((concept) => !term || concept.name.toLowerCase().includes(term)).slice(0, 60);
@@ -241,6 +296,7 @@ export function FlowNavigator({
   useEffect(() => {
     if (!creationRequest) return;
     setCollapsed(false);
+    setView('files');
     const ids = ancestorFolderIds(entries, creationRequest.parentId);
     if (ids.length === 0) return;
     setClosed((current) => {
@@ -313,7 +369,7 @@ export function FlowNavigator({
     event.preventDefault(); event.stopPropagation();
   }
 
-  const firstKey = tree.folders[0] ? `folder-${tree.folders[0].entry.id}` : tree.unfiled[0] ? `flowchart-${tree.unfiled[0].id}` : tree.unfiledConcepts[0] ? `concept-${tree.unfiledConcepts[0].id}` : null;
+  const firstKey = showing === 'journal' ? years[0]?.key ?? null : tree.folders[0] ? `folder-${tree.folders[0].entry.id}` : tree.unfiled[0] ? `flowchart-${tree.unfiled[0].id}` : tree.unfiledConcepts[0] ? `concept-${tree.unfiledConcepts[0].id}` : null;
   useEffect(() => {
     if (focusedKey && !treeRef.current?.querySelector(`[data-tree-key="${focusedKey}"]`)) setFocusedKey(firstKey);
   }, [closed, entries, flowcharts, focusedKey, firstKey]);
@@ -532,6 +588,25 @@ export function FlowNavigator({
     </div>
   );
 
+  const journalFolder = (key: string, label: string, depth: number, count: number, children: () => ReactNode) => {
+    const open = journalOpen.has(key);
+    return (
+      <div key={key} role="treeitem" aria-level={depth + 1} aria-expanded={open} aria-label={label} data-tree-key={key} data-label={label}
+        tabIndex={(focusedKey ?? firstKey) === key ? 0 : -1}
+        onFocus={(event) => { if (event.target.closest('[data-tree-key]') === event.currentTarget) setFocusedKey(key); }}>
+        <div className="flow-nav-entry">
+          <button type="button" tabIndex={-1} className="flow-nav-row flow-nav-folder" style={{ paddingLeft: 8 + depth * 14 }} onClick={() => toggleJournal(key)}>
+            {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            {depth === 0 ? <Folder size={14} /> : <CalendarDays size={14} />}
+            <span className="flow-nav-name">{label}</span>
+            <span className="flow-nav-counts" aria-hidden="true">{count}</span>
+          </button>
+        </div>
+        {open && <div role="group">{children()}</div>}
+      </div>
+    );
+  };
+
   const folderRow = (node: FolderNode, depth: number) => {
     const key = `folder-${node.entry.id}`;
     const isClosed = closed.has(key);
@@ -618,16 +693,38 @@ export function FlowNavigator({
           </button>
         </span>
       </div>
+      {journalMode && (
+        <div className="flow-nav-views" role="tablist" aria-label="Sidebar view">
+          <button type="button" role="tab" aria-selected={showing === 'journal'} className={showing === 'journal' ? 'flow-nav-view-active' : undefined} onClick={() => chooseView('journal')}>
+            <CalendarDays size={13} aria-hidden="true" />Journal
+            {waiting > 0 && <span className="flow-nav-badge flow-nav-send" title="Special bullets waiting to be sent">{waiting} ➜</span>}
+          </button>
+          <button type="button" role="tab" aria-selected={showing === 'files'} className={showing === 'files' ? 'flow-nav-view-active' : undefined} onClick={() => chooseView('files')}>
+            <Folder size={13} aria-hidden="true" />Files
+          </button>
+        </div>
+      )}
       <div
         ref={treeRef}
         role="tree"
-        aria-label="Folders, flowcharts, and concepts"
+        aria-label={showing === 'journal' ? 'Journal' : 'Folders, flowcharts, and concepts'}
         onKeyDown={treeKey}
         className={`flow-nav-scroll${drag ? ' flow-nav-drag-active' : ''}`}
         data-testid="flow-nav-scroll"
-        onContextMenu={(event) => openMenu(event, { kind: 'root' })}
+        onContextMenu={showing === 'files' ? (event) => openMenu(event, { kind: 'root' }) : undefined}
         {...dropProps({ kind: 'root' })}
       >
+        {showing === 'journal' ? (
+          <>
+            <div className="flow-nav-journal-head">
+              <button type="button" className="flow-nav-journal-action" onClick={onOpenToday}><CalendarDays size={13} aria-hidden="true" />Today</button>
+              {onCreateGeneralNote && <button type="button" className="flow-nav-journal-action" onClick={onCreateGeneralNote} title="New general note"><Plus size={13} aria-hidden="true" />General note</button>}
+            </div>
+            {years.length === 0 && <p className="flow-nav-empty">No notes yet. Today starts one.</p>}
+            {years.map((year) => journalFolder(year.key, String(year.year), 0, year.months.reduce((total, month) => total + month.notes.length, 0), () =>
+              year.months.map((month) => journalFolder(month.key, month.label, 1, month.notes.length, () => month.notes.map((note) => noteRow(note, 2))))))}
+          </>
+        ) : (<>
         {creationRequest?.kind === 'folder' && creationRequest.parentId === null && (
           <InlineCreatePanel title="New folder" onCancel={() => onRequestCreation(null)}>
             <NewFolderForm
@@ -651,22 +748,6 @@ export function FlowNavigator({
               }}
             />
           </InlineCreatePanel>
-        )}
-        {journalMode && (
-          <div className="flow-nav-journal" role="group" aria-label="Journal">
-            <div className="flow-nav-row flow-nav-section flow-nav-journal-head">
-              <span>Journal</span>
-              {waiting > 0 && <span className="flow-nav-badge flow-nav-send" title="Special bullets waiting to be sent">{waiting} ➜</span>}
-              <button type="button" className="flow-nav-journal-action" onClick={onOpenToday}>Today</button>
-              {onCreateGeneralNote && <button type="button" className="flow-nav-journal-action" onClick={onCreateGeneralNote} aria-label="New general note" title="New general note"><Plus size={13} /></button>}
-            </div>
-            {journalGroups(unfiledNotes).map((group) => (
-              <div key={group.label} role="group" aria-label={group.label}>
-                <div className="flow-nav-journal-label">{group.label}</div>
-                {group.notes.map((note) => noteRow(note, 0))}
-              </div>
-            ))}
-          </div>
         )}
         {tree.folders.length === 0 && tree.unfiled.length === 0 && tree.unfiledConcepts.length === 0 && (journalMode || unfiledNotes.length === 0) && <p className="flow-nav-empty">No flowcharts yet.</p>}
         {tree.folders.map((node) => folderRow(node, 0))}
@@ -710,6 +791,7 @@ export function FlowNavigator({
             ))}
           </>
         )}
+        </>)}
         {drag && (
           <div className={`flow-nav-root-drop${dragClasses({ kind: 'root' })}`} data-testid="flow-nav-root-drop">
             <CornerLeftUp size={13} />

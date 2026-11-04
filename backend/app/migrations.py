@@ -52,6 +52,7 @@ def run_migrations(engine: Engine) -> None:
     ensure_concept_blocks(engine)
     ensure_vaults(engine)
     ensure_journal(engine)
+    rename_daily_notes(engine)
 
 
 def backup_database(engine: Engine, label: str) -> Path | None:
@@ -199,4 +200,29 @@ def ensure_journal(engine: Engine) -> Path | None:
         if "vault_id" in columns or "vault_id" in {column["name"] for column in inspect(engine).get_columns("notes")}:
             connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_notes_vault_journal_date ON notes(vault_id, journal_date)"))
     Promotion.__table__.create(engine, checkfirst=True)
+    return backup
+
+
+def rename_daily_notes(engine: Engine) -> Path | None:
+    """Daily notes still carrying their first automatic name ("Wed 4 Nov 2026") take the numeric one (11/4/2026).
+    A daily note renamed by hand keeps its name. Backs the database up before renaming anything."""
+    from datetime import date
+
+    from .promote_service import journal_name, old_journal_name
+
+    inspector = inspect(engine)
+    if "notes" not in inspector.get_table_names() or "journal_date" not in {column["name"] for column in inspector.get_columns("notes")}:
+        return None
+    with engine.connect() as connection:
+        rows = connection.execute(text("SELECT id, name, journal_date FROM notes WHERE journal_date IS NOT NULL")).all()
+    renames = []
+    for note_id, name, value in rows:
+        day = value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
+        if name == old_journal_name(day):
+            renames.append({"id": note_id, "name": journal_name(day)})
+    if not renames:
+        return None
+    backup = backup_database(engine, "daily-note-names")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE notes SET name = :name WHERE id = :id"), renames)
     return backup

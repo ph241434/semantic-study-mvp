@@ -212,6 +212,7 @@ const openPage = async (overrides: Partial<Parameters<typeof FlowchartPage>[0]> 
 describe('FlowchartPage: hierarchical flowchart workspace', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/');
+    localStorage.removeItem('semanticStudy.sidebarView'); // a Journal/Files choice made in one test shouldn't carry over
     // Most tests drive the step card's full controls, so they start with More open (its default is closed).
     localStorage.setItem('semanticStudy.stepMore', 'open');
     vi.clearAllMocks();
@@ -1076,7 +1077,10 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       await openPage();
       const gmail = screen.getByRole('treeitem', { name: 'Gmail E2EE' });
       expect(within(gmail).getByRole('treeitem', { name: 'Lecture notes' })).toBeInTheDocument();
-      expect(screen.getByRole('treeitem', { name: 'Scratch' }).closest('[role="treeitem"][aria-level="1"]')).toBeTruthy();
+      expect(screen.queryByRole('treeitem', { name: 'Scratch' })).not.toBeInTheDocument(); // a loose note is in the Journal
+      fireEvent.click(screen.getByRole('tab', { name: /Journal/ }));
+      expect(within(screen.getByRole('tree', { name: 'Journal' })).getByRole('treeitem', { name: 'Scratch' })).toHaveAttribute('aria-level', '3');
+      fireEvent.click(screen.getByRole('tab', { name: /Files/ }));
 
       fireEvent.click(screen.getByRole('button', { name: 'Lecture notes' }));
       const editor = await screen.findByTestId('note-editor');
@@ -1153,6 +1157,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
     it('renames, moves and trashes notes through the sidebar menu', async () => {
       vi.mocked(api.trashNote).mockResolvedValue(undefined);
       await openPage();
+      fireEvent.click(screen.getByRole('tab', { name: /Journal/ }));
       fireEvent.contextMenu(screen.getByRole('button', { name: 'Scratch' }));
       expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Move to…', 'Move to Trash']);
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
@@ -1174,15 +1179,21 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       vi.mocked(api.promoteSuggestion).mockResolvedValue({ folder_id: null, folder_name: 'Inbox', inbox: true });
     });
 
-    it("starts on today's note and lists loose notes in the Journal, not Unfiled", async () => {
+    it("starts on today's note, with the Journal shown and loose notes in it rather than in the files", async () => {
       render(<FlowchartPage entries={entries} startInJournal />);
       const editor = await screen.findByTestId('note-editor');
       expect(within(editor).getByRole('textbox', { name: 'Note title' })).toHaveValue('Today note');
       expect(api.journalToday).toHaveBeenCalledWith(day);
-      const journal = screen.getByRole('group', { name: 'Journal' });
-      expect(within(within(journal).getByRole('group', { name: 'Today' })).getByRole('button', { name: /Today note/ })).toBeInTheDocument();
-      expect(within(journal).getByRole('button', { name: 'Scratch' })).toBeInTheDocument();
-      expect(within(journal).getAllByTitle(/waiting to be sent/).length).toBeGreaterThan(0);
+      await waitFor(() => expect(screen.getByRole('tab', { name: /Journal/ })).toHaveAttribute('aria-selected', 'true'));
+      const journal = screen.getByRole('tree', { name: 'Journal' });
+      expect(within(journal).getByRole('treeitem', { name: 'Today note' })).toHaveAttribute('aria-selected', 'true');
+      expect(within(journal).getByRole('treeitem', { name: 'Scratch' })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /Journal/ })).toHaveTextContent('1 ➜');
+
+      fireEvent.click(screen.getByRole('tab', { name: /Files/ }));
+      const files = screen.getByRole('tree', { name: 'Folders, flowcharts, and concepts' });
+      expect(within(files).getByRole('treeitem', { name: 'Gmail E2EE' })).toBeInTheDocument();
+      expect(within(files).queryByRole('treeitem', { name: 'Scratch' })).not.toBeInTheDocument();
     });
 
     it('sends a special bullet into the file system and shows the link left behind', async () => {

@@ -40,6 +40,12 @@ class PromoteConflict(PromoteError):
 
 
 def journal_name(day: date) -> str:
+    """A daily note's name: the date as month/day/year, like 1/1/2026."""
+    return f"{day.month}/{day.day}/{day.year}"
+
+
+def old_journal_name(day: date) -> str:
+    """How daily notes were named at first ("Wed 4 Nov 2026"); renamed at startup unless renamed by hand."""
     return f"{day:%a} {day.day} {day:%b %Y}"
 
 

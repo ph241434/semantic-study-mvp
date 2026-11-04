@@ -16,7 +16,7 @@ import { useRecallEnabled } from '../workspace/recallSetting';
 import { VaultSwitcher } from '../workspace/VaultSwitcher';
 import { OriginLine } from '../notes/OriginLine';
 import { NoteEditor } from '../notes/NoteEditor';
-import type { NewConcept } from '../notes/CreateConceptPopover';
+import type { NewConcept } from '../notes/ConceptDraft';
 import { ConceptPage } from '../concepts/ConceptPage';
 
 type Props = {

@@ -231,6 +231,38 @@ export function matchConcepts(concepts: Concept[], query: string, limit = 8): Co
   return [...starts, ...contains].slice(0, limit);
 }
 
+/** One suggestion of the [[ completion: an existing concept, or creating a new one with the typed name. */
+export type LinkOption = { kind: 'concept'; concept: Concept } | { kind: 'create'; name: string };
+
+/**
+ * What the [[ completion offers for the typed name: names starting with it, names containing it, close spellings,
+ * then (when allowed) a new concept. Nothing until something is typed.
+ */
+export function linkOptions(concepts: Concept[], query: string, canCreate: boolean): LinkOption[] {
+  const name = query.trim();
+  if (!name) return [];
+  const matches = matchConcepts(concepts, query);
+  const close = similarConcepts(concepts, name).filter((concept) => !matches.includes(concept));
+  // A near spelling ("priority queues" for "Priority queue") is likelier meant than a new concept; a name that only
+  // contains a shorter one ("Johnson's Algorithm" around "Algorithm") is likelier new, so it comes after creating.
+  const wanted = comparable(name).length;
+  const near = close.filter((concept) => Math.abs(comparable(concept.name).length - wanted) <= 2);
+  const loose = close.filter((concept) => !near.includes(concept));
+  const option = (concept: Concept): LinkOption => ({ kind: 'concept', concept });
+  const creating: LinkOption[] = canCreate && !concepts.some((concept) => concept.name.toLowerCase() === name.toLowerCase()) ? [{ kind: 'create', name }] : [];
+  return [...matches.map(option), ...near.map(option), ...creating, ...loose.map(option)];
+}
+
+/**
+ * The faded text after the caret, as in a code editor: the rest of the name when what was typed starts it, plus
+ * the closing ]]. Null when the match is elsewhere in the name; it is then named beside the line instead.
+ */
+export function completionSuffix(option: LinkOption, query: string): string | null {
+  if (option.kind === 'create') return ']]';
+  const { name } = option.concept;
+  return name.toLowerCase().startsWith(query.toLowerCase()) ? `${name.slice(query.length)}]]` : null;
+}
+
 // --- concept pages: relation bullets and creating concepts by citing them ---------------------------------------
 
 export const CONCEPT_TYPES: Concept['concept_type'][] = ['concept', 'definition', 'mechanism', 'property', 'example', 'theorem', 'algorithm', 'application'];
@@ -247,6 +279,19 @@ export function relationPrefix(text: string): { label: string; rest: string } | 
   const rest = text.slice(match[0].length);
   if (!/\[\[[^[\]\n]+\]\]/.test(rest)) return null;
   return { label: match[1].trim().replace(/[_-]+/g, ' ').toUpperCase(), rest };
+}
+
+/** A stored relationship bullet's parts: "contrasts with:: [[c:16]]" gives its type and the first linked concept. */
+export function relationParts(text: string): { type: string; targetId: number } | null {
+  const match = RELATION_PREFIX.exec(text);
+  const target = match ? /\[\[c:(\d+)\]\]/.exec(text.slice(match[0].length)) : null;
+  return match && target ? { type: match[1].trim(), targetId: Number(target[1]) } : null;
+}
+
+/** The concept type a one-line summary starts by naming ("An algorithm that…"), or plain 'concept'. */
+export function typeFromSummary(summary: string): Concept['concept_type'] {
+  const word = /^\s*(?:an?|the)\s+([a-z]+)/i.exec(summary)?.[1].toLowerCase();
+  return CONCEPT_TYPES.find((type) => type === word) ?? 'concept';
 }
 
 const comparable = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '').replace(/(es|s)$/, '');

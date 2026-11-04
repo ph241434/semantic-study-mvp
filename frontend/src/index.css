@@ -2184,3 +2184,25 @@ button.note-bullet-button:hover { background: #38d8cc; box-shadow: 0 0 0 3px rgb
   .note-send { left: 0; width: 100%; }
   .note-send-kinds { grid-template-columns: 1fr; }
 }
+
+/* --- [[ completion as faded text, and a new concept's faded detail bullets ------------------------------------ */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.note-ghost { position: absolute; inset: 0; z-index: 1; padding: 1px 4px; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; font: inherit; line-height: inherit; }
+.note-ghost-typed { color: transparent; }
+.note-ghost-text { color: rgba(228, 234, 240, 0.34); }
+.note-ghost-hint { position: absolute; z-index: 30; top: calc(100% + 2px); left: 0; display: inline-flex; align-items: center; gap: 8px; padding: 1px 6px; border: 0; border-radius: 4px; background: rgba(21, 27, 34, 0.94); color: rgba(196, 208, 220, 0.55); font: inherit; font-size: 11px; line-height: 18px; white-space: nowrap; cursor: pointer; }
+.note-ghost-hint:hover { color: #c4d0dc; }
+.note-ghost-name { color: rgba(159, 214, 220, 0.8); }
+.note-ghost-hint kbd { padding: 0 4px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 3px; font: inherit; font-size: 10px; }
+
+.note-bullet-draft { background: transparent; box-shadow: inset 0 0 0 1px rgba(141, 154, 168, 0.55); }
+.note-draft-input { background: transparent; box-shadow: none; color: #c4d0dc; }
+.note-draft-input:focus { background: rgba(255, 255, 255, 0.03); box-shadow: 0 0 0 1px rgba(56, 216, 204, 0.22); }
+.note-draft-input::placeholder { color: rgba(196, 208, 220, 0.3); font-style: italic; }
+.note-draft-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 1px; padding-bottom: 4px; color: rgba(196, 208, 220, 0.42); font-size: 11px; }
+.note-draft-similar { display: inline-flex; align-items: center; gap: 6px; }
+.note-draft-similar button { padding: 0 7px; border: 1px solid #323b46; border-radius: 999px; background: none; color: #9fd6dc; font: inherit; cursor: pointer; }
+.note-draft-hint .flow-error { margin: 0; }
+/* In the faded detail bullets the hint sits at the end of the line, clear of the "Did you mean" row below. */
+.note-draft .note-ghost-hint { top: 50%; right: 4px; left: auto; transform: translateY(-50%); background: none; }
+

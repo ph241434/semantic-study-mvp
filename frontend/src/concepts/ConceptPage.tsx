@@ -1,7 +1,7 @@
 import { BookOpen } from 'lucide-react';
 
 import { ConceptMentionsList, type MentionHandlers } from '../flowchart/FlowInspector';
-import type { NewConcept } from '../notes/CreateConceptPopover';
+import type { NewConcept } from '../notes/ConceptDraft';
 import { NoteEditor } from '../notes/NoteEditor';
 import { OriginLine } from '../notes/OriginLine';
 import { CONCEPT_TYPES } from '../notes/outline';

@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import type { Concept, NoteBlock } from '../types';
 import {
+  completionSuffix,
   guessSendKind,
   indent,
+  linkOptions,
   linkQuery,
   matchConcepts,
   mergeIntoPrevious,
@@ -11,6 +13,7 @@ import {
   normalize,
   outdent,
   plainName,
+  relationParts,
   relationPrefix,
   segments,
   similarConcepts,
@@ -18,6 +21,7 @@ import {
   toEditable,
   toggleCollapsed,
   toStored,
+  typeFromSummary,
   visibleIndices,
 } from './outline';
 
@@ -185,5 +189,34 @@ describe('journal: links to notes and flowcharts, and special bullets', () => {
   it('gives a bullet a plain name: concepts by name, formatting and item links dropped', () => {
     expect(plainName('**Notes** on [[c:7]] → [[n:5]]', byId)).toBe('Notes on Priority queue');
     expect(plainName('[[Bellman-Ford]]', byId)).toBe('Bellman-Ford');
+  });
+});
+
+describe('[[ completion and new concept details', () => {
+  const concepts = [{ id: 7, name: 'Priority queue' }, { id: 9, name: 'Heap' }, { id: 4, name: "Dijkstra's Algorithm" }] as Concept[];
+
+  it('suggests names starting with the query, then containing it, then close spellings, then a new concept', () => {
+    expect(linkOptions(concepts, '', true)).toEqual([]);
+    expect(linkOptions(concepts, 'he', true).map((option) => (option.kind === 'concept' ? option.concept.name : `+${option.name}`))).toEqual(['Heap', '+he']);
+    expect(linkOptions(concepts, 'priority queues', true).map((option) => (option.kind === 'concept' ? option.concept.name : `+${option.name}`))).toEqual(['Priority queue', '+priority queues']);
+    expect(linkOptions(concepts, 'heap', true).map((option) => option.kind)).toEqual(['concept']); // already a concept
+    // A longer new name merely containing an existing one offers the new concept first.
+    expect(linkOptions([...concepts, { id: 3, name: 'Algorithm' } as Concept], 'Johnson Test Algorithm', true).map((option) => (option.kind === 'concept' ? option.concept.name : `+${option.name}`)))
+      .toEqual(['+Johnson Test Algorithm', 'Algorithm']);
+    expect(linkOptions(concepts, 'zzz', false)).toEqual([]);
+  });
+
+  it('fades in the rest of a name only when the query starts it', () => {
+    expect(completionSuffix({ kind: 'concept', concept: concepts[2] }, 'dijk')).toBe("stra's Algorithm]]");
+    expect(completionSuffix({ kind: 'concept', concept: concepts[2] }, 'algo')).toBeNull();
+    expect(completionSuffix({ kind: 'create', name: 'Bellman-Ford' }, 'Bellman-Ford')).toBe(']]');
+  });
+
+  it('reads a relationship bullet and a type named in a summary', () => {
+    expect(relationParts('contrasts with:: [[c:4]] — greedy')).toEqual({ type: 'contrasts with', targetId: 4 });
+    expect(relationParts('uses:: [[Heap]]')).toBeNull();
+    expect(typeFromSummary('An algorithm for negative edges')).toBe('algorithm');
+    expect(typeFromSummary('the theorem that bounds it')).toBe('theorem');
+    expect(typeFromSummary('Relaxes every edge')).toBe('concept');
   });
 });

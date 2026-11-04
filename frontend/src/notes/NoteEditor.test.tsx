@@ -61,21 +61,46 @@ describe('NoteEditor', () => {
     expect(api.updateNote).not.toHaveBeenCalled();
   });
 
-  it('links concepts with [[, stores them by id, and opens them from the chip', async () => {
-    const { props } = setup([block('a', '')]);
+  it('completes [[ with the rest of the name faded after the caret, and Tab accepts it as a link by id', async () => {
+    const { props, container } = setup([block('a', '')]);
     fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
     type('Pop the [[pri');
-    const picker = screen.getByRole('listbox', { name: 'Link a concept' });
-    expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual(['Priority queue']);
-    fireEvent.keyDown(input(), { key: 'Enter' });
-    expect(input()).toHaveValue('Pop the [[Priority queue]]');
+    expect(container.querySelector('.note-ghost-text')).toHaveTextContent('ority queue]]');
+    expect(screen.getByRole('button', { name: 'Accept suggestion: Priority queue' })).toBeInTheDocument();
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    fireEvent.keyDown(input(), { key: 'Tab' });
+    expect(input()).toHaveValue('Pop the [[Priority queue]]');
+    expect(container.querySelector('.note-ghost')).not.toBeInTheDocument();
 
     fireEvent.blur(input());
     await flush();
     expect(savedBlocks()?.[0].text).toBe('Pop the [[c:7]]');
     fireEvent.click(screen.getByRole('button', { name: 'Priority queue' }));
     expect(props.onOpenConcept).toHaveBeenCalledWith(7);
+  });
+
+  it('names a match found inside a name beside the line, and the arrow keys cycle through the matches', () => {
+    const { container } = setup([block('a', '')]);
+    fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+    type('[[e');
+    expect(container.querySelector('.note-ghost')).not.toBeInTheDocument(); // neither name starts with "e"
+    expect(screen.getByRole('button', { name: 'Accept suggestion: Priority queue' })).toHaveTextContent('→ Priority queue1 of 2 · ↑↓Tab');
+    fireEvent.keyDown(input(), { key: 'ArrowDown' });
+    expect(screen.getByRole('status')).toHaveTextContent('Suggestion: Heap, 2 of 2');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(input()).toHaveValue('[[Heap]]');
+  });
+
+  it('waits for a name before suggesting anything, and Esc dismisses the suggestion', () => {
+    const { container } = setup([block('a', '')]);
+    fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+    type('See [[');
+    expect(screen.queryByRole('button', { name: /Accept suggestion/ })).not.toBeInTheDocument();
+    type('See [[He');
+    expect(container.querySelector('.note-ghost-text')).toHaveTextContent('ap]]');
+    fireEvent.keyDown(input(), { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: /Accept suggestion/ })).not.toBeInTheDocument();
+    expect(input()).toHaveValue('See [[He');
   });
 
   it('shows bold and italic, and Ctrl+B wraps the selection', () => {
@@ -147,46 +172,84 @@ describe('NoteEditor', () => {
     expect(api.updateNote).not.toHaveBeenCalled();
   });
 
-  it('creates a concept from the [[ picker with only its name, and links it', async () => {
+  it('a new name asks what it is and what it connects to in faded bullets, which stay in the note and make the concept', async () => {
     const createConcept = vi.fn(async (details: { name: string }) => ({ id: 30, name: details.name }) as Concept);
-    setup([block('a', '')], { createConcept });
+    const { container } = setup([block('a', '')], { createConcept });
     fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
     type('Compare with [[Bellman-Ford');
-    const options = within(screen.getByRole('listbox', { name: 'Link a concept' })).getAllByRole('option');
-    expect(options.map((option) => option.textContent)).toEqual(['Create "Bellman-Ford"']);
-    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(container.querySelector('.note-ghost-text')).toHaveTextContent(']]');
+    expect(screen.getByRole('button', { name: 'Accept suggestion: New concept "Bellman-Ford"' })).toHaveTextContent('new concept');
+    fireEvent.keyDown(input(), { key: 'Tab' });
 
-    const popover = screen.getByRole('dialog', { name: 'New concept: Bellman-Ford' });
-    expect(within(popover).getByRole('combobox', { name: 'Concept type' })).toHaveFocus();
-    await act(async () => { fireEvent.keyDown(within(popover).getByRole('combobox', { name: 'Concept type' }), { key: 'Enter' }); });
-    expect(createConcept).toHaveBeenCalledWith({ name: 'Bellman-Ford', concept_type: 'concept', description: '', relation: null });
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const draft = screen.getByRole('group', { name: 'New concept: Bellman-Ford' });
+    const what = within(draft).getByRole('textbox', { name: 'What it is' });
+    const connects = within(draft).getByRole('textbox', { name: 'What it connects to' });
+    expect(what).toHaveFocus();
+    expect(connects).toHaveAttribute('placeholder', 'uses:: [[…]]');
+    fireEvent.change(what, { target: { value: 'An algorithm for negative edge weights' } });
+    fireEvent.keyDown(what, { key: 'Tab' });
+    expect(connects).toHaveFocus();
+    expect(connects).toHaveValue('uses:: [[');
+
+    fireEvent.change(connects, { target: { value: 'uses:: [[He' } });
+    expect(draft.querySelector('.note-ghost-text')).toHaveTextContent('ap]]');
+    fireEvent.keyDown(connects, { key: 'Tab' });
+    expect(connects).toHaveValue('uses:: [[Heap]]');
+    expect(createConcept).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.keyDown(connects, { key: 'Tab' }); });
+
+    expect(createConcept).toHaveBeenCalledWith({
+      name: 'Bellman-Ford',
+      concept_type: 'algorithm',
+      description: 'An algorithm for negative edge weights',
+      relation: { type: 'uses', target_id: 9 },
+    });
+    expect(screen.queryByRole('group', { name: /New concept/ })).not.toBeInTheDocument();
     await flush();
-    expect(savedBlocks()?.[0].text).toBe('Compare with [[c:30]]');
+    expect(savedBlocks()?.map(({ text, depth }) => [text, depth])).toEqual([
+      ['Compare with [[c:30]]', 0],
+      ['An algorithm for negative edge weights', 1],
+      ['uses:: [[c:9]]', 1],
+    ]);
   });
 
-  it('offers close matches first and keeps the name as plain text on Esc', async () => {
+  it('leaves out detail bullets left blank, and Esc creates the concept with just its name', async () => {
+    const createConcept = vi.fn(async (details: { name: string }) => ({ id: 31, name: details.name }) as Concept);
+    setup([block('a', 'Before'), block('b', '')], { createConcept });
+    fireEvent.mouseDown(bullets()[1].querySelector('.note-text')!);
+    type('[[Floyd-Warshall');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    const what = screen.getByRole('textbox', { name: 'What it is' });
+    fireEvent.keyDown(what, { key: 'Tab' }); // visits "what it connects to" but writes nothing there
+    await act(async () => { fireEvent.keyDown(screen.getByRole('textbox', { name: 'What it connects to' }), { key: 'Escape' }); });
+    expect(createConcept).toHaveBeenCalledWith({ name: 'Floyd-Warshall', concept_type: 'concept', description: '', relation: null });
+    await flush();
+    expect(savedBlocks()?.map((item) => item.text)).toEqual(['Before', '[[c:31]]']);
+  });
+
+  it('offers close spellings first; Backspace in the empty first bullet keeps the name as plain text', async () => {
     const createConcept = vi.fn();
     setup([block('a', '')], { createConcept });
     fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
     type('Pop the [[priority queues');
+    expect(screen.getByRole('button', { name: 'Accept suggestion: Priority queue' })).toHaveTextContent('→ Priority queue');
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
-    expect(within(screen.getByRole('listbox')).getByRole('option', { selected: true })).toHaveTextContent('Create "priority queues"');
     fireEvent.keyDown(input(), { key: 'Enter' });
 
-    const popover = screen.getByRole('dialog', { name: 'New concept: priority queues' });
-    const match = within(popover).getByRole('button', { name: 'Priority queue' });
-    expect(match).toHaveFocus();
-    fireEvent.keyDown(popover, { key: 'Escape' });
+    const draft = screen.getByRole('group', { name: 'New concept: priority queues' });
+    expect(within(draft).getByRole('button', { name: 'Priority queue' })).toBeInTheDocument(); // "Did you mean"
+    fireEvent.keyDown(within(draft).getByRole('textbox', { name: 'What it is' }), { key: 'Backspace' });
     expect(createConcept).not.toHaveBeenCalled();
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
     expect(input()).toHaveValue('Pop the [[priority queues]]');
 
-    // The unlinked name stays clickable: choosing the suggested match links the existing concept.
+    // The unlinked name stays clickable: its faded bullets offer the close match, which links the existing concept.
     fireEvent.blur(input());
     fireEvent.click(screen.getByRole('button', { name: 'priority queues' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Priority queue' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'New concept: priority queues' })).getByRole('button', { name: 'Priority queue' }));
     await flush();
     expect(savedBlocks()?.[0].text).toBe('Pop the [[c:7]]');
+    expect(createConcept).not.toHaveBeenCalled();
   });
 
   it('shows relation bullets with their type and saves through the given save function', async () => {

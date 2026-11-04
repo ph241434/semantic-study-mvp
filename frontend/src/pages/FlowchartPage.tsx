@@ -10,10 +10,11 @@ import { RecallReviewList } from '../flowchart/RecallReviewList';
 import { needLevel } from '../flowchart/recallNeed';
 import { applyFlowchartMove, applyFolderMove, type SidebarMove } from '../flowchart/sidebarDnd';
 import { createViewStateStore, type FlowchartViewState, type FlowchartViewStateStore } from '../flowchart/viewStateStore';
-import type { Concept, FlowEdgeType, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Note, NoteBlock, NoteDetail, RecallReviewItem, Relationship } from '../types';
+import type { Concept, FlowEdgeType, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Note, NoteBlock, NoteDetail, PromoteRequest, RecallReviewItem, Relationship } from '../types';
 import { registerHistoryContext, subscribeWorkspaceChanges } from '../workspace/history';
 import { useRecallEnabled } from '../workspace/recallSetting';
 import { VaultSwitcher } from '../workspace/VaultSwitcher';
+import { OriginLine } from '../notes/OriginLine';
 import { NoteEditor } from '../notes/NoteEditor';
 import type { NewConcept } from '../notes/CreateConceptPopover';
 import { ConceptPage } from '../concepts/ConceptPage';
@@ -27,6 +28,8 @@ type Props = {
   /** Replaces the given entries (matched by id) in the app-wide entries list — used when folders are moved. */
   onEntriesChanged?: (entries: KnowledgeEntry[]) => void;
   workspaceTools?: ReactNode;
+  /** Open today's daily note when the workspace starts (the app does; tests of the canvas don't). */
+  startInJournal?: boolean;
   searchTarget?: { flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; conceptId?: number; requestId: number };
 };
 
@@ -58,6 +61,7 @@ export function FlowchartPage({
   onEntriesChanged,
   workspaceTools,
   searchTarget,
+  startInJournal = false,
 }: Props) {
   const ownViewStates = useRef(createViewStateStore());
   const viewStates = externalViewStates ?? ownViewStates.current;
@@ -187,6 +191,33 @@ export function FlowchartPage({
       .catch(() => setOpenConceptId(null));
   }), []);
 
+  /** Today's daily note, by the browser's local date; created on first use. */
+  async function openToday() {
+    const now = new Date();
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    try {
+      const note = await api.journalToday(day);
+      setNotes((current) => (current.some((item) => item.id === note.id) ? current : [...current, note]));
+      openNote(note.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open today's note");
+    }
+  }
+
+  /** Sends a special bullet's branch into the file system, then shows the note as it is now. */
+  async function promoteBullet(noteId: number, blockId: string, request: Omit<PromoteRequest, 'block_id'>) {
+    const result = await api.promote(noteId, { ...request, block_id: blockId });
+    setNoteDetail(result.note);
+    setNoteLoad((count) => count + 1);
+    setNotes((current) => current.map((item) => (item.id === result.note.id ? { ...item, ...result.note } : item)));
+    if (result.kind === 'note') api.notes().then(setNotes).catch(() => undefined);
+  }
+
+  const itemNames = useMemo(() => ({
+    notes: new Map(notes.map((item) => [item.id, item.name])),
+    flowcharts: new Map(flowcharts.map((item) => [item.id, item.name])),
+  }), [notes, flowcharts]);
+
   async function createNote(folderId: number | null) {
     try {
       const note = await api.createNote({ name: 'Untitled note', folder_id: folderId });
@@ -276,6 +307,8 @@ export function FlowchartPage({
       const requested = Number(new URLSearchParams(window.location.search).get('flowchart')) || null;
       const first = pickInitialFlowchart(list, requested);
       if (first) setPath((current) => (current.length ? current : [first.id]));
+      // Journal first: start on today's note unless a link or search result asked for something else.
+      if (startInJournal && requested === null && !searchTarget) void openToday();
     });
     api.concepts().then((list) => active && setConcepts(list)).catch(() => undefined);
     api.relationships().then((list) => active && setRelationships(list)).catch(() => undefined);
@@ -707,6 +740,8 @@ export function FlowchartPage({
           onOpenNote={openNote}
           onCreateNote={(folderId) => void createNote(folderId)}
           header={<VaultSwitcher />}
+          onOpenToday={() => void openToday()}
+          onCreateGeneralNote={() => void createNote(null)}
           creationRequest={creationRequest}
           onRequestCreation={setCreationRequest}
           onOpenFlowchart={openFlowchart}
@@ -743,6 +778,12 @@ export function FlowchartPage({
               onOpenConcept={(id) => setConceptId(id)}
               createConcept={createConcept}
               onError={setError}
+              header={<OriginLine kind="note" itemId={noteDetail.id} onOpen={(noteId, blockId) => { openNote(noteId); setNoteHighlight({ blockId, requestId: Date.now() }); }} />}
+              onPromote={(blockId, request) => promoteBullet(noteDetail.id, blockId, request)}
+              entries={entries}
+              suggest={(blockId) => api.promoteSuggestion(noteDetail.id, blockId)}
+              items={itemNames}
+              onOpenItem={(item, id) => { if (item === 'note') openNote(id); else openFlowchart(id); }}
             />
           ) : <p className="flow-status">Loading…</p>)}
           {openConceptId !== null && (conceptPage ? (

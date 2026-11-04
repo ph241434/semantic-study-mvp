@@ -116,6 +116,10 @@ vi.mock('../api/client', () => ({
     createVault: vi.fn(),
     addToRecall: vi.fn(),
     removeFromRecall: vi.fn(),
+    journalToday: vi.fn(),
+    promote: vi.fn(),
+    promoteSuggestion: vi.fn(),
+    origin: vi.fn(),
   },
 }));
 
@@ -218,6 +222,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
     vi.mocked(api.notes).mockResolvedValue([]);
     vi.mocked(api.vaults).mockResolvedValue([{ id: 1, name: 'My vault', sort_order: 0 }]);
     vi.mocked(api.conceptMentions).mockImplementation(async (id: number) => ({ concept_id: id, notes: [], steps: [] }));
+    vi.mocked(api.origin).mockResolvedValue(null);
     vi.mocked(api.flowchart).mockImplementation(async (id: number) => (id === 1 ? project : encryption));
     vi.mocked(api.updateFlowNode).mockImplementation(async (id: number, patch) => ({ ...(project.nodes.find((item) => item.id === id) ?? project.nodes[0]), id, ...patch }) as FlowNode);
   });
@@ -1152,6 +1157,54 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Move to…', 'Move to Trash']);
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
       await waitFor(() => expect(api.trashNote).toHaveBeenCalledWith(41));
+    });
+  });
+
+  describe('journal', () => {
+    const now = new Date();
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const today = { id: 50, name: 'Today note', folder_id: null, sort_order: 0, created_at: now.toISOString(), updated_at: '', journal_date: day, send_count: 1 };
+    const scratch = { id: 41, name: 'Scratch', folder_id: null, sort_order: 0, created_at: now.toISOString(), updated_at: '' };
+    const marked = [{ id: 's', text: 'Bellman-Ford', depth: 0, collapsed: false, kind: 'send' as const }, { id: 't', text: 'Relaxes every edge', depth: 1, collapsed: false }];
+
+    beforeEach(() => {
+      vi.mocked(api.notes).mockResolvedValue([today, scratch]);
+      vi.mocked(api.journalToday).mockResolvedValue({ ...today, blocks: marked });
+      vi.mocked(api.note).mockImplementation(async (id: number) => (id === 50 ? { ...today, blocks: marked } : { ...scratch, blocks: [] }));
+      vi.mocked(api.promoteSuggestion).mockResolvedValue({ folder_id: null, folder_name: 'Inbox', inbox: true });
+    });
+
+    it("starts on today's note and lists loose notes in the Journal, not Unfiled", async () => {
+      render(<FlowchartPage entries={entries} startInJournal />);
+      const editor = await screen.findByTestId('note-editor');
+      expect(within(editor).getByRole('textbox', { name: 'Note title' })).toHaveValue('Today note');
+      expect(api.journalToday).toHaveBeenCalledWith(day);
+      const journal = screen.getByRole('group', { name: 'Journal' });
+      expect(within(within(journal).getByRole('group', { name: 'Today' })).getByRole('button', { name: /Today note/ })).toBeInTheDocument();
+      expect(within(journal).getByRole('button', { name: 'Scratch' })).toBeInTheDocument();
+      expect(within(journal).getAllByTitle(/waiting to be sent/).length).toBeGreaterThan(0);
+    });
+
+    it('sends a special bullet into the file system and shows the link left behind', async () => {
+      vi.mocked(api.promote).mockResolvedValue({
+        note: { ...today, send_count: 0, blocks: [{ id: 's', text: '→ [[c:1]]', depth: 0, collapsed: false }] },
+        kind: 'concept', item_id: 1, item_name: 'Bellman-Ford', folder_id: 9,
+      });
+      render(<FlowchartPage entries={entries} startInJournal />);
+      const editor = await screen.findByTestId('note-editor');
+      fireEvent.click(within(editor).getByRole('button', { name: 'Send to your files' }));
+      const dialog = screen.getByRole('dialog', { name: 'Send to your files' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(api.promote).toHaveBeenCalledWith(50, { block_id: 's', kind: 'concept', name: 'Bellman-Ford', folder_id: null }));
+      expect(await within(screen.getByTestId('note-editor')).findByRole('button', { name: 'AES-GCM' })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Send to your files' })).not.toBeInTheDocument();
+    });
+
+    it('keeps the canvas when a link asks for a flowchart', async () => {
+      window.history.replaceState(null, '', '/?flowchart=1');
+      render(<FlowchartPage entries={entries} startInJournal />);
+      await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
+      expect(api.journalToday).not.toHaveBeenCalled();
     });
   });
 });

@@ -51,6 +51,7 @@ def run_migrations(engine: Engine) -> None:
     ensure_workspace_recovery(engine)
     ensure_concept_blocks(engine)
     ensure_vaults(engine)
+    ensure_journal(engine)
 
 
 def backup_database(engine: Engine, label: str) -> Path | None:
@@ -176,4 +177,26 @@ def ensure_vaults(engine: Engine) -> Path | None:
             connection.execute(text("CREATE INDEX ix_concepts_name ON concepts(name)"))
         if "concepts" in tables:
             connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_concepts_vault_name ON concepts(vault_id, name)"))
+    return backup
+
+
+def ensure_journal(engine: Engine) -> Path | None:
+    """Daily notes: ``notes.journal_date`` (one per day per vault) and the ``promotions`` table recording where
+    promoted items came from. Additive only; backs the database up before changing the notes table."""
+    from .models import Promotion
+
+    inspector = inspect(engine)
+    if "notes" not in inspector.get_table_names():
+        return None
+    columns = {column["name"] for column in inspector.get_columns("notes")}
+    backup = None
+    if "journal_date" not in columns:
+        backup = backup_database(engine, "journal")
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE notes ADD COLUMN journal_date DATE"))
+    with engine.begin() as connection:
+        connection.execute(text("CREATE INDEX IF NOT EXISTS ix_notes_journal_date ON notes(journal_date)"))
+        if "vault_id" in columns or "vault_id" in {column["name"] for column in inspect(engine).get_columns("notes")}:
+            connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_notes_vault_journal_date ON notes(vault_id, journal_date)"))
+    Promotion.__table__.create(engine, checkfirst=True)
     return backup

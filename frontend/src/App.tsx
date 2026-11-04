@@ -144,6 +144,7 @@ function App() {
         onEntriesChanged={handleEntriesChanged}
         workspaceTools={workspaceTools}
         searchTarget={searchTarget}
+        startInJournal
       />
     ) : screen.mode === 'filesystem' ? (
       <KnowledgePage

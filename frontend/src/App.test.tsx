@@ -30,6 +30,9 @@ vi.mock('./api/client', () => ({
     workspaceSearch: vi.fn(),
     conceptMentions: vi.fn(),
     vaults: vi.fn(),
+    journalToday: vi.fn(),
+    origin: vi.fn(),
+    note: vi.fn(),
   },
 }));
 
@@ -105,6 +108,9 @@ describe('App top-level navigation', () => {
     vi.mocked(api.relationships).mockResolvedValue([]);
     vi.mocked(api.notes).mockResolvedValue([]);
     vi.mocked(api.vaults).mockResolvedValue([{ id: 1, name: 'My vault', sort_order: 0 }]);
+    // The app starts on today's note; most tests here are about the canvas, so that request fails quietly.
+    vi.mocked(api.journalToday).mockRejectedValue(new Error('offline'));
+    vi.mocked(api.origin).mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -122,6 +128,16 @@ describe('App top-level navigation', () => {
     expect(screen.getByRole('button', { name: 'Help' })).toBeInTheDocument();
     expect(screen.queryByTestId('knowledge-list')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mock-graph-canvas')).not.toBeInTheDocument();
+  });
+
+  it("opens on today's journal note", async () => {
+    const today = { id: 11, name: 'Wed 4 Nov 2026', folder_id: null, sort_order: 0, created_at: '', updated_at: '', journal_date: '2026-11-04', blocks: [] };
+    vi.mocked(api.journalToday).mockResolvedValue(today);
+    vi.mocked(api.note).mockResolvedValue(today);
+    render(<App />);
+    const editor = await screen.findByTestId('note-editor');
+    expect(within(editor).getByRole('textbox', { name: 'Note title' })).toHaveValue('Wed 4 Nov 2026');
+    expect(api.journalToday).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
   });
 
   it('preserves legacy knowledge history links and the way back without a workspace entry point', async () => {

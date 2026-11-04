@@ -1,4 +1,4 @@
-import { BookOpen, ChevronDown, ChevronRight, CornerLeftUp, FileText, Folder, Network, NotebookText, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
+import { BookOpen, CalendarDays, ChevronDown, ChevronRight, CornerLeftUp, FileText, Folder, Network, NotebookText, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode, type FocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
@@ -49,6 +49,9 @@ type Props = {
   onCreateNote?: (folderId: number | null) => void;
   /** Shown at the top of the sidebar in place of a title (the vault switcher). */
   header?: ReactNode;
+  /** With these, notes outside folders form a Journal section in time order instead of sitting in "Unfiled". */
+  onOpenToday?: () => void;
+  onCreateGeneralNote?: () => void;
 };
 
 const recallHint = (level: RecallLevel | null) => (level ? `In recall · needs review: ${level}` : 'In recall · no steps yet');
@@ -108,6 +111,33 @@ export function buildFolderTree(entries: KnowledgeEntry[], flowcharts: Flowchart
   };
 }
 
+const DAY_MS = 86_400_000;
+
+function localDay(value: string): Date {
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+/**
+ * Journal notes newest first, grouped as Today, Yesterday, This week, then by month. A daily note counts on its
+ * day; a general note on the day it was started.
+ */
+export function journalGroups(notes: Note[], now = new Date()): { label: string; notes: Note[] }[] {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayOf = (note: Note) => (note.journal_date ? localDay(note.journal_date) : new Date(note.created_at)).getTime();
+  const sorted = notes.slice().sort((a, b) => dayOf(b) - dayOf(a) || b.created_at.localeCompare(a.created_at));
+  const groups: { label: string; notes: Note[] }[] = [];
+  for (const note of sorted) {
+    const day = new Date(dayOf(note));
+    const age = Math.floor((today - new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime()) / DAY_MS);
+    const label = age <= 0 ? 'Today' : age === 1 ? 'Yesterday' : age < 7 ? 'This week' : day.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    const last = groups.at(-1);
+    if (last?.label === label) last.notes.push(note);
+    else groups.push({ label, notes: [note] });
+  }
+  return groups;
+}
+
 /** The folder's own id plus every ancestor above it, nearest first. Used to auto-expand a path to a target folder. */
 function ancestorFolderIds(entries: KnowledgeEntry[], folderId: number | null): number[] {
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
@@ -150,6 +180,8 @@ export function FlowNavigator({
   onOpenNote,
   onCreateNote,
   header,
+  onOpenToday,
+  onCreateGeneralNote,
 }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(new Set());
@@ -188,6 +220,8 @@ export function FlowNavigator({
     return grouped;
   }, [entries, notes]);
   const unfiledNotes = notesByFolder.get(null) ?? [];
+  const journalMode = Boolean(onOpenToday);
+  const waiting = unfiledNotes.reduce((total, note) => total + (note.send_count ?? 0), 0);
   const matchingConcepts = useMemo(() => {
     const term = query.trim().toLowerCase();
     return concepts.filter((concept) => !term || concept.name.toLowerCase().includes(term)).slice(0, 60);
@@ -479,8 +513,9 @@ export function FlowNavigator({
           onClick={() => onOpenNote?.(note.id)}
           onContextMenu={(event) => openMenu(event, { kind: 'note', id: note.id, name: note.name })}
         >
-          <NotebookText size={14} />
+          {note.journal_date ? <CalendarDays size={14} /> : <NotebookText size={14} />}
           <span className="flow-nav-name" id={`flow-name-note-${note.id}`}>{note.name}</span>
+          {(note.send_count ?? 0) > 0 && <span className="flow-nav-badge flow-nav-send" title={`${note.send_count} special bullets waiting to be sent`}>{note.send_count} ➜</span>}
         </button>
       </div>
     </div>
@@ -617,13 +652,29 @@ export function FlowNavigator({
             />
           </InlineCreatePanel>
         )}
-        {tree.folders.length === 0 && tree.unfiled.length === 0 && tree.unfiledConcepts.length === 0 && unfiledNotes.length === 0 && <p className="flow-nav-empty">No flowcharts yet.</p>}
+        {journalMode && (
+          <div className="flow-nav-journal" role="group" aria-label="Journal">
+            <div className="flow-nav-row flow-nav-section flow-nav-journal-head">
+              <span>Journal</span>
+              {waiting > 0 && <span className="flow-nav-badge flow-nav-send" title="Special bullets waiting to be sent">{waiting} ➜</span>}
+              <button type="button" className="flow-nav-journal-action" onClick={onOpenToday}>Today</button>
+              {onCreateGeneralNote && <button type="button" className="flow-nav-journal-action" onClick={onCreateGeneralNote} aria-label="New general note" title="New general note"><Plus size={13} /></button>}
+            </div>
+            {journalGroups(unfiledNotes).map((group) => (
+              <div key={group.label} role="group" aria-label={group.label}>
+                <div className="flow-nav-journal-label">{group.label}</div>
+                {group.notes.map((note) => noteRow(note, 0))}
+              </div>
+            ))}
+          </div>
+        )}
+        {tree.folders.length === 0 && tree.unfiled.length === 0 && tree.unfiledConcepts.length === 0 && (journalMode || unfiledNotes.length === 0) && <p className="flow-nav-empty">No flowcharts yet.</p>}
         {tree.folders.map((node) => folderRow(node, 0))}
-        {(tree.unfiled.length > 0 || tree.unfiledConcepts.length > 0 || unfiledNotes.length > 0) && (
+        {(tree.unfiled.length > 0 || tree.unfiledConcepts.length > 0 || (!journalMode && unfiledNotes.length > 0)) && (
           <div>
             <div className="flow-nav-row flow-nav-section">Unfiled</div>
             {tree.unfiled.map((flowchart) => flowchartRow(flowchart, 0))}
-            {unfiledNotes.map((note) => noteRow(note, 0))}
+            {!journalMode && unfiledNotes.map((note) => noteRow(note, 0))}
             {tree.unfiledConcepts.map((entry) => conceptRow(entry, 0))}
           </div>
         )}

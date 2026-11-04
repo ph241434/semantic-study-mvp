@@ -2,10 +2,11 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 
 import { api } from '../api/client';
-import type { Concept, NoteBlock } from '../types';
+import type { Concept, KnowledgeEntry, NoteBlock, PromoteRequest, PromoteSuggestion } from '../types';
 import { historyStore } from '../workspace/history';
 import { CreateConceptPopover, type NewConcept } from './CreateConceptPopover';
 import { MathText } from './MathText';
+import { SendPopover } from './SendPopover';
 import {
   collapsedAncestors,
   emptyBlock,
@@ -18,7 +19,12 @@ import {
   move,
   normalize,
   outdent,
+  plainName,
+  guessSendKind,
   relationPrefix,
+  SEND_MARKER,
+  subtreeEnd,
+  type ItemNames,
   segments,
   split,
   toEditable,
@@ -50,6 +56,14 @@ type Props = {
   onError: (message: string | null) => void;
   /** Reveal and briefly highlight one bullet, e.g. when arriving from a concept's backlinks. */
   highlight?: { blockId: string; requestId: number };
+  /** Sends a special bullet's branch into the file system (journal notes). Without it there are no special bullets. */
+  onPromote?: (blockId: string, request: Omit<PromoteRequest, 'block_id'>) => Promise<void>;
+  /** Folders for the Send popup's destination picker, and its suggested folder for a bullet. */
+  entries?: KnowledgeEntry[];
+  suggest?: (blockId: string) => Promise<PromoteSuggestion>;
+  /** Names for note and flowchart links, and what opening one does. */
+  items?: ItemNames;
+  onOpenItem?: (item: 'note' | 'flowchart', id: number) => void;
 };
 
 type Picker = { blockId: string; start: number; query: string; active: number };
@@ -65,12 +79,18 @@ const payloadOf = (blocks: NoteBlock[]) => (blocks.length === 1 && !blocks[0].te
  * plain textarea with the raw text, so formatting and [[links]] stay simple to type. Changes save on their own a
  * moment after typing stops, and every save until focus leaves the note joins one Undo step.
  */
-export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, titleLabel = 'Note title', header, children, focusTitle, onRename, onOpenConcept, onError, highlight }: Props) {
+export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, titleLabel = 'Note title', header, children, focusTitle, onRename, onOpenConcept, onError, highlight, onPromote, entries = [], suggest, items, onOpenItem }: Props) {
   const [blocks, setBlocks] = useState<NoteBlock[]>(() => (note.blocks.length ? note.blocks : [emptyBlock()]));
   const [title, setTitle] = useState(note.name);
   const [editing, setEditing] = useState<string | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [creating, setCreating] = useState<Creating | null>(null);
+  /** The special bullet whose Send popup is open, and those put off with "Later" while this note is open. */
+  const [sending, setSending] = useState<string | null>(null);
+  const later = useRef(new Set<string>());
+  const previousEditing = useRef<string | null>(null);
+  const pendingSend = useRef<string | null>(null);
+  const inflight = useRef<Promise<unknown>>(Promise.resolve());
   const [flash, setFlash] = useState<string | null>(null);
   /** Folded bullets shown open for viewing only; never saved. */
   const [openForViewing, setOpenForViewing] = useState<ReadonlySet<string>>(() => new Set());
@@ -99,7 +119,7 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
     saved.current = serialized;
     const started = session.current;
     const write = callbacks.current.saveBlocks ?? ((next: NoteBlock[], joined?: number) => api.updateNote(note.id, { blocks: next }, joined));
-    void write(payload, group.current)
+    inflight.current = write(payload, group.current)
       .then(() => {
         if (session.current === started) group.current ??= historyStore.getSnapshot().undo.at(-1)?.id;
         callbacks.current.onError(null);
@@ -111,6 +131,57 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   }
   const saveRef = useRef(save);
   saveRef.current = save;
+
+  /** Saves anything pending and waits for every save to land, so the server sees the outline as shown. */
+  async function flush() {
+    save();
+    await inflight.current;
+  }
+
+  // A special bullet asks where it goes once you've written its branch: when editing moves out of it.
+  useEffect(() => {
+    const previous = previousEditing.current;
+    previousEditing.current = editing;
+    if (!onPromote || editing === previous) return;
+    const list = latest.current;
+    const now = editing === null ? -1 : list.findIndex((block) => block.id === editing);
+    const outside = (index: number) => now < index || now >= subtreeEnd(list, index);
+    // Enter on a branch's last bullet makes an empty bullet just after it, usually about to be indented into it:
+    // that waits for the next move instead of asking straight away.
+    const waiting = pendingSend.current;
+    pendingSend.current = null;
+    if (waiting !== null) {
+      const index = list.findIndex((block) => block.id === waiting);
+      if (index >= 0 && list[index].kind === 'send' && !later.current.has(waiting) && outside(index)) {
+        if (now === subtreeEnd(list, index) && !list[now].text) pendingSend.current = waiting;
+        else setSending(waiting);
+        return;
+      }
+    }
+    if (previous === null) return;
+    const from = list.findIndex((block) => block.id === previous);
+    if (from < 0) return;
+    for (let index = from; index >= 0; index -= 1) {
+      if (list[index].depth > list[from].depth) continue;
+      const end = subtreeEnd(list, index);
+      if (from >= end) continue;
+      if (list[index].kind === 'send' && !later.current.has(list[index].id)) {
+        if (!outside(index)) return;
+        if (now === end && !list[now].text) pendingSend.current = list[index].id;
+        else setSending(list[index].id);
+        return;
+      }
+      if (list[index].depth === 0) return;
+    }
+  }, [editing, onPromote]);
+
+  function setKind(blockId: string, kind: 'send' | undefined) {
+    update(latest.current.map((block) => {
+      if (block.id !== blockId) return block;
+      const { kind: _old, ...rest } = block;
+      return kind ? { ...rest, kind } : rest;
+    }));
+  }
 
   useEffect(() => () => saveRef.current(), []);
   useEffect(() => {
@@ -180,6 +251,13 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   function setText(index: number, editable: string, caret: number) {
     const block = blocks[index];
     const next = blocks.slice();
+    // ">> " at the start of a bullet marks it as a special bullet to send into your files.
+    if (onPromote && editable.startsWith(SEND_MARKER) && block.kind !== 'send') {
+      next[index] = { ...block, kind: 'send', text: toStored(editable.slice(SEND_MARKER.length), byName) };
+      update(next);
+      focusRequest.current = { id: block.id, caret: Math.max(0, caret - SEND_MARKER.length) };
+      return;
+    }
     next[index] = { ...block, text: toStored(editable, byName) };
     update(next);
     const open = linkQuery(editable, caret);
@@ -378,7 +456,25 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
                   {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
                 </button>
               ) : <span className="note-toggle-space" />}
-              <span className={`note-bullet${parent && folded ? ' note-bullet-collapsed' : ''}`} aria-hidden="true" />
+              {block.kind === 'send' ? (
+                <button
+                  type="button"
+                  className="note-bullet-send"
+                  aria-label="Send to your files"
+                  title="Special bullet: send it to your files"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => { later.current.delete(block.id); setSending(block.id); }}
+                >➜</button>
+              ) : onPromote ? (
+                <button
+                  type="button"
+                  className={`note-bullet note-bullet-button${parent && folded ? ' note-bullet-collapsed' : ''}`}
+                  aria-label="Mark as a special bullet"
+                  title="Mark as a special bullet to send to your files (or type >> )"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => setKind(block.id, 'send')}
+                />
+              ) : <span className={`note-bullet${parent && folded ? ' note-bullet-collapsed' : ''}`} aria-hidden="true" />}
               {isEditing ? (
                 <div className="note-input-wrap">
                   <textarea
@@ -421,19 +517,33 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
                   onMouseDown={(event) => { if (!(event.target as HTMLElement).closest('.note-concept')) { event.preventDefault(); edit(block.id); } }}
                 >
                   {relation && <span className="note-relation">{relation.label}</span>}
-                  {block.text ? segments(relation ? relation.rest : block.text, byId).map((segment, position) =>
+                  {block.text ? segments(relation ? relation.rest : block.text, byId, items).map((segment, position) =>
                     segment.kind === 'concept' ? (
                       <button key={position} type="button" tabIndex={-1} className="note-concept" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); onOpenConcept(segment.id); }}>{segment.name}</button>
                     ) : segment.kind === 'unlinked' ? (
                       createConcept && segment.text !== 'Missing concept' ? (
                         <button key={position} type="button" tabIndex={-1} className="note-unlinked" title="Not a concept yet: click to create it" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); setCreating({ blockId: block.id, name: segment.text }); }}>{segment.text}</button>
                       ) : <span key={position} className="note-unlinked" title="No concept with this name">{segment.text}</span>
+                    ) : segment.kind === 'item' ? (
+                      <button key={position} type="button" tabIndex={-1} className="note-concept note-item" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); onOpenItem?.(segment.item, segment.id); }}>{segment.name}</button>
                     ) : segment.kind === 'math' ? <MathText key={position} tex={segment.tex} display={segment.display} />
                       : segment.kind === 'bold' ? <strong key={position}>{segment.text}</strong>
                       : segment.kind === 'italic' ? <em key={position}>{segment.text}</em>
                         : <span key={position}>{segment.text}</span>,
                   ) : blocks.length === 1 ? <span className="note-placeholder">Start typing. Enter adds a bullet, Tab indents, [[ links a concept.</span> : null}
                 </div>
+              )}
+              {sending === block.id && block.kind === 'send' && onPromote && (
+                <SendPopover
+                  name={plainName(block.text, byId)}
+                  guess={guessSendKind(blocks, index, byId)}
+                  concepts={concepts}
+                  entries={entries}
+                  suggest={suggest ? () => flush().then(() => suggest(block.id)) : undefined}
+                  onSend={async (request) => { await flush(); await onPromote(block.id, request); setSending(null); }}
+                  onLater={() => { later.current.add(block.id); setSending(null); }}
+                  onUnmark={() => { setKind(block.id, undefined); setSending(null); }}
+                />
               )}
               {creating?.blockId === block.id && createConcept && (
                 <CreateConceptPopover

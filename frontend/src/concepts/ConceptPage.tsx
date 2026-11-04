@@ -3,6 +3,7 @@ import { BookOpen } from 'lucide-react';
 import { ConceptMentionsList, type MentionHandlers } from '../flowchart/FlowInspector';
 import type { NewConcept } from '../notes/CreateConceptPopover';
 import { NoteEditor } from '../notes/NoteEditor';
+import { OriginLine } from '../notes/OriginLine';
 import { CONCEPT_TYPES } from '../notes/outline';
 import type { Concept, ConceptType, NoteBlock, Relationship } from '../types';
 
@@ -41,6 +42,7 @@ export function ConceptPage({ concept, concepts, relationships, save, createConc
         {CONCEPT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
       </select>
       <span className="concept-page-hint">First bullet is the summary · write <code>uses:: [[…]]</code> for a relationship</span>
+      {onOpenNote && <OriginLine kind="concept" itemId={concept.id} onOpen={onOpenNote} />}
     </div>
   );
 

@@ -2150,3 +2150,37 @@ button.note-unlinked:hover { border-color: #8cbec5; color: #e4eaf0; }
 .note-math .katex { font-size: 1.05em; }
 .note-math-display { display: block; margin: 6px 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
 .note-math .katex-error { color: #f59f7d; }
+
+/* --- Journal and special bullets ------------------------------------------------------------------------------- */
+.flow-nav-journal { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.flow-nav-journal-head { display: flex; align-items: center; gap: 6px; }
+.flow-nav-journal-head > span:first-child { flex: 1; }
+.flow-nav-journal-action { display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid rgba(56, 216, 204, 0.35); border-radius: 5px; background: rgba(56, 216, 204, 0.08); color: #9fd6dc; font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; cursor: pointer; }
+.flow-nav-journal-action:hover { background: rgba(56, 216, 204, 0.16); }
+.flow-nav-journal-label { padding: 6px 12px 2px; color: rgba(248, 247, 242, 0.38); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.flow-nav-send { background: rgba(232, 196, 106, 0.16); color: #e8c46a; }
+
+button.note-bullet-button { padding: 0; border: 0; cursor: pointer; }
+button.note-bullet-button:hover { background: #38d8cc; box-shadow: 0 0 0 3px rgba(56, 216, 204, 0.25); }
+.note-bullet-send { flex-shrink: 0; width: 18px; height: 22px; margin: 2px 4px 0 0; padding: 0; border: 0; border-radius: 4px; background: none; color: #e8c46a; font-size: 14px; line-height: 22px; cursor: pointer; }
+.note-bullet-send:hover { background: rgba(232, 196, 106, 0.14); }
+.note-item { border-color: rgba(154, 168, 255, 0.35); background: rgba(154, 168, 255, 0.1); color: #c5ccff; }
+.note-origin { display: inline-flex; align-items: center; gap: 6px; max-width: 760px; margin: 0 auto 10px; padding: 3px 8px; border: 1px solid #323b46; border-radius: 999px; background: none; color: #a6b5c4; font: inherit; font-size: 12px; cursor: pointer; }
+.note-editor > .note-origin { display: flex; width: fit-content; }
+.note-origin:hover { color: #e4eaf0; border-color: #45525f; }
+.concept-page-header .note-origin { margin: 0; text-transform: none; letter-spacing: 0; font-weight: 500; }
+
+.note-send { position: absolute; z-index: 35; top: calc(100% + 4px); left: 40px; width: min(400px, calc(100% - 40px)); padding: 12px; border: 1px solid #45525f; border-radius: 8px; background: #151b22; box-shadow: 0 10px 28px #0007; color: #c4d0dc; font-size: 13px; line-height: 1.4; }
+.note-send-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.note-send-kinds label { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid #323b46; border-radius: 6px; cursor: pointer; }
+.note-send-kinds label.note-send-kind-active { border-color: rgba(56, 216, 204, 0.55); background: rgba(56, 216, 204, 0.08); color: #f3f6fa; }
+.note-send-kinds input { accent-color: #38d8cc; }
+.note-send-hint { margin: 6px 0 8px; color: #8d9aa8; font-size: 12px; }
+.note-send-field { display: grid; grid-template-columns: 60px 1fr; align-items: center; gap: 8px; margin-bottom: 8px; }
+.note-send-field > span { color: #8d9aa8; font-size: 12px; }
+.note-send-field .flow-input { min-width: 0; font-size: 13px; }
+.note-send-inline { margin-left: 8px; padding: 0; border: 0; background: none; color: #9fd6dc; font: inherit; text-decoration: underline; cursor: pointer; }
+@media (max-width: 600px) {
+  .note-send { left: 0; width: 100%; }
+  .note-send-kinds { grid-template-columns: 1fr; }
+}

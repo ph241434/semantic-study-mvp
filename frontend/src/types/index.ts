@@ -285,7 +285,9 @@ export type RecallReviewItem = {
 };
 
 /** One bullet of an outline note. Concept links in text are stored as [[c:<concept id>]]. */
-export type NoteBlock = { id: string; text: string; depth: number; collapsed: boolean };
+/** One bullet of an outline note. Links in text: [[c:id]] concepts, [[n:id]] notes, [[f:id]] flowcharts.
+ * kind "send" marks a special bullet to be promoted into the file system. */
+export type NoteBlock = { id: string; text: string; depth: number; collapsed: boolean; kind?: 'send' };
 
 export type Note = {
   id: number;
@@ -294,9 +296,19 @@ export type Note = {
   sort_order: number;
   created_at: string;
   updated_at: string;
+  /** Set for a daily note: the journal day it belongs to (YYYY-MM-DD). */
+  journal_date?: string | null;
+  /** Special bullets still waiting to be sent. */
+  send_count?: number;
 };
 
 export type NoteDetail = Note & { blocks: NoteBlock[] };
+
+export type PromoteKind = 'concept' | 'note' | 'concept_addition' | 'flowchart';
+export type PromoteRequest = { block_id: string; kind: PromoteKind; name?: string; folder_id?: number | null; concept_id?: number | null };
+export type PromoteResult = { note: NoteDetail; kind: PromoteKind; item_id: number; item_name: string; folder_id: number | null };
+export type PromoteSuggestion = { folder_id: number | null; folder_name: string; inbox: boolean };
+export type PromotionOrigin = { kind: PromoteKind; source_note_id: number; source_note_name: string; source_block_id: string; journal_date: string | null; created_at: string };
 
 /** Backlinks of a concept: the note bullets that link it and the flowchart steps that use it. */
 export type ConceptMentions = {

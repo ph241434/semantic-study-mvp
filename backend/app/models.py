@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     CheckConstraint,
     Column,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -336,16 +337,39 @@ class Note(VaultScoped, Trashable, Base):
     """
 
     __tablename__ = "notes"
+    # One daily note per day in each vault. Notes without a date (general notes, filed notes) are not limited.
+    __table_args__ = (Index("ix_notes_vault_journal_date", "vault_id", "journal_date", unique=True),)
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(140), nullable=False, index=True)
     folder_id = Column(Integer, ForeignKey("knowledge_entries.id"), nullable=True, index=True)
     sort_order = Column(Integer, nullable=False, default=0, server_default="0")
     blocks = Column(JSON, nullable=False, default=list)
+    # Set for a daily note: the journal day it belongs to.
+    journal_date = Column(Date, nullable=True, index=True)
+
+    @property
+    def send_count(self) -> int:
+        """Special bullets still waiting to be sent into the file system."""
+        return sum(1 for block in self.blocks or [] if block.get("kind") == "send")
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
     folder = orm_relationship("KnowledgeEntry")
+
+
+class Promotion(VaultScoped, Base):
+    """Where something in the file system came from: a bullet promoted out of a journal (or any) note."""
+
+    __tablename__ = "promotions"
+
+    id = Column(Integer, primary_key=True)
+    # concept, note, concept_addition or flowchart; item_id is the concept, note or flowchart it went to.
+    kind = Column(String(20), nullable=False)
+    item_id = Column(Integer, nullable=False, index=True)
+    source_note_id = Column(Integer, ForeignKey("notes.id"), nullable=False, index=True)
+    source_block_id = Column(String(40), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
 class FlowNodeMemory(Base):

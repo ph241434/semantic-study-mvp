@@ -58,6 +58,10 @@ export function WorkspaceHelp({ onClose }: { onClose: () => void }) {
           <li>Trash keeps deleted items available for restoration. Undo and Redo cover supported workspace edits in the current browser session; reloading starts a new history.</li>
         </ul>
       </section>
+      <section aria-labelledby="help-journal">
+        <h3 id="help-journal">Journal</h3>
+        <p>The app opens on today's note. Write freely there or in a general note; nothing has to be filed. When something is worth keeping, make it a special bullet (type &gt;&gt; at the start, or click its dot). Once you move on, it asks what it is (a concept page, a note, an addition to a concept, or a flowchart) and where it goes, then moves it there and leaves a link in your journal.</p>
+      </section>
       <section aria-labelledby="help-recall">
         <h3 id="help-recall">Memory Recall (optional)</h3>
         <p>Turn on Memory recall in Settings to test yourself. Recall hides the steps you have gone longest without seeing; recall each one, click it to check, and mark whether you knew it. Nothing is tracked for review until you add it: right-click a flowchart and choose Add to recall. Added flowcharts get a faint green, yellow or red tint in the sidebar by how badly they need revisiting, and Recall › Review list ranks them from most to least in need of review, even ones that are not due yet.</p>

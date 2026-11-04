@@ -20,6 +20,10 @@ import type {
   Note,
   NoteBlock,
   NoteDetail,
+  PromoteRequest,
+  PromoteResult,
+  PromoteSuggestion,
+  PromotionOrigin,
   Question,
   Rating,
   RecallPlan,
@@ -40,7 +44,7 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
 const creationActions = new Map<number, number>();
 
 async function request<T>(path: string, options: RequestInit = {}, notify = false): Promise<T> {
-  const editing = Boolean(options.method && options.method !== 'GET' && /^\/(knowledge|flowcharts|flow-nodes|flow-edges|notes|workspace\/trash|workspace\/concepts)(\/|$)/.test(path));
+  const editing = Boolean(options.method && options.method !== 'GET' && /^\/(knowledge|flowcharts|flow-nodes|flow-edges|notes|journal|workspace\/trash|workspace\/concepts)(\/|$)/.test(path));
   const finish = editing ? beginWorkspaceEdit() : undefined;
   try {
     const before = options.method && options.method !== 'GET' ? captureHistoryContext() : undefined;
@@ -55,8 +59,12 @@ async function request<T>(path: string, options: RequestInit = {}, notify = fals
     });
 
     if (!response.ok) {
-      const detail = await response.json().catch(() => ({ detail: response.statusText }));
-      throw new Error(detail.detail ?? 'Request failed');
+      const body = await response.json().catch(() => ({ detail: response.statusText }));
+      // A detail can be a message or a {message, ...} object with more to act on (e.g. an existing concept's id).
+      const error = new Error(typeof body.detail === 'string' ? body.detail : body.detail?.message ?? 'Request failed') as Error & { detail?: unknown; status?: number };
+      error.detail = body.detail;
+      error.status = response.status;
+      throw error;
     }
 
     const actionId = Number(response.headers?.get('X-Workspace-Action'));
@@ -230,6 +238,13 @@ export const api = {
   moveNote: (id: number, payload: { folder_id: number | null; position: number | null }) =>
     request<Note>(`/notes/${id}/move`, { method: 'POST', body: JSON.stringify(payload) }, true),
   trashNote: (id: number) => request<void>(`/notes/${id}`, { method: 'DELETE' }, true),
+  /** Today's daily note (the browser's local date), created on first use. */
+  journalToday: (day: string) => request<NoteDetail>('/journal/today', { method: 'POST', body: JSON.stringify({ date: day }) }),
+  promoteSuggestion: (noteId: number, blockId: string) => request<PromoteSuggestion>(`/notes/${noteId}/blocks/${encodeURIComponent(blockId)}/suggestion`),
+  /** Moves a special bullet's branch into the file system; one undo step. */
+  promote: (noteId: number, payload: PromoteRequest) =>
+    request<PromoteResult>(`/notes/${noteId}/promote`, { method: 'POST', body: JSON.stringify(payload) }, true),
+  origin: (kind: 'concept' | 'note' | 'flowchart', itemId: number) => request<PromotionOrigin | null>(`/origins/${kind}/${itemId}`),
   vaults: () => request<Vault[]>('/vaults'),
   createVault: (name: string) => request<Vault>('/vaults', { method: 'POST', body: JSON.stringify({ name }) }),
   renameVault: (id: number, name: string) => request<Vault>(`/vaults/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),

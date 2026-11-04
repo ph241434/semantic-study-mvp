@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
 
 
 CONCEPT_TYPES = {
@@ -55,6 +55,16 @@ class NoteBlock(BaseModel):
     text: str = Field(default="", max_length=10_000)
     depth: int = Field(default=0, ge=0)
     collapsed: bool = False
+    # "send": a special bullet marked to be promoted into the file system.
+    kind: Literal["send"] | None = None
+
+    @model_serializer(mode="wrap")
+    def drop_plain_kind(self, handler):
+        # Ordinary bullets are stored and sent without a kind, exactly as before special bullets existed.
+        data = handler(self)
+        if isinstance(data, dict) and data.get("kind") is None:
+            data.pop("kind", None)
+        return data
 
 
 def _normalize_blocks(blocks: list[NoteBlock]) -> list[NoteBlock]:
@@ -629,10 +639,59 @@ class NoteRead(BaseModel):
     sort_order: int
     created_at: datetime
     updated_at: datetime
+    journal_date: date | None = None
+    send_count: int = 0
 
 
 class NoteDetail(NoteRead):
     blocks: list[NoteBlock]
+
+
+class JournalToday(BaseModel):
+    """The browser's local date, so "today" matches the person's day rather than the server's."""
+
+    date: date
+
+
+PromoteKind = Literal["concept", "note", "concept_addition", "flowchart"]
+
+
+class PromoteRequest(BaseModel):
+    block_id: str = Field(min_length=1, max_length=40)
+    kind: PromoteKind
+    name: str | None = Field(default=None, max_length=140)
+    folder_id: int | None = None
+    concept_id: int | None = None
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else value
+
+
+class PromoteResult(BaseModel):
+    note: NoteDetail
+    kind: PromoteKind
+    item_id: int
+    item_name: str
+    folder_id: int | None
+
+
+class PromoteSuggestion(BaseModel):
+    """Where a promoted branch probably belongs; inbox means no better folder was found."""
+
+    folder_id: int | None
+    folder_name: str
+    inbox: bool
+
+
+class PromotionOrigin(BaseModel):
+    kind: PromoteKind
+    source_note_id: int
+    source_note_name: str
+    source_block_id: str
+    journal_date: date | None
+    created_at: datetime
 
 
 class NoteMention(BaseModel):

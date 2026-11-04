@@ -166,7 +166,7 @@ export function toEditable(text: string, byId: ReadonlyMap<number, Concept>): st
 /** Edited → stored: [[Priority queue]] is saved by id when a concept has that name, so links follow renames. */
 export function toStored(text: string, byName: ReadonlyMap<string, Concept>): string {
   return text.replace(TYPED_LINK, (match, name: string) => {
-    if (/^c:\d+$/.test(name)) return match;
+    if (/^[cnf]:\d+$/.test(name)) return match;
     const concept = byName.get(name.trim().toLowerCase());
     return concept ? `[[c:${concept.id}]]` : match;
   });
@@ -176,29 +176,38 @@ export type Segment =
   | { kind: 'text' | 'bold' | 'italic'; text: string }
   | { kind: 'concept'; id: number; name: string }
   | { kind: 'unlinked'; text: string }
-  | { kind: 'math'; tex: string; display: boolean };
+  | { kind: 'math'; tex: string; display: boolean }
+  | { kind: 'item'; item: 'note' | 'flowchart'; id: number; name: string };
+
+/** Names for [[n:id]] note links and [[f:id]] flowchart links (left behind when something is promoted). */
+export type ItemNames = { notes: ReadonlyMap<number, string>; flowcharts: ReadonlyMap<number, string> };
+const NO_ITEMS: ItemNames = { notes: new Map(), flowcharts: new Map() };
 
 /**
  * Display math $$…$$, inline math $…$, concept links, **bold** and *italic*, tried in that order so formulas keep
  * their own * and _. An inline formula can't start or end with a space or be followed by a digit, so prices like
  * "$5 and $10" stay text; \$ is always a literal dollar sign.
  */
-const INLINE = /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$|(?<![\\$])\$(?=[^\s$])([^$\n]*?[^\s\\$])\$(?![\d$])|\[\[c:(\d+)\]\]|\[\[([^[\]\n]+?)\]\]|\*\*([^*\n]+?)\*\*|\*([^*\n]+?)\*/g;
+const INLINE = /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$|(?<![\\$])\$(?=[^\s$])([^$\n]*?[^\s\\$])\$(?![\d$])|\[\[c:(\d+)\]\]|\[\[([nf]):(\d+)\]\]|\[\[([^[\]\n]+?)\]\]|\*\*([^*\n]+?)\*\*|\*([^*\n]+?)\*/g;
 
 const plain = (text: string) => text.replace(/\\\$/g, '$');
 
 /** Splits stored text into what the outline displays: plain text, math, **bold**, *italic* and concept links. */
-export function segments(text: string, byId: ReadonlyMap<number, Concept>): Segment[] {
+export function segments(text: string, byId: ReadonlyMap<number, Concept>, items: ItemNames = NO_ITEMS): Segment[] {
   const result: Segment[] = [];
   let last = 0;
   for (const match of text.matchAll(INLINE)) {
     if (match.index > last) result.push({ kind: 'text', text: plain(text.slice(last, match.index)) });
-    const [, display, inline, id, typed, bold, italic] = match;
+    const [, display, inline, id, itemKind, itemId, typed, bold, italic] = match;
     if (display !== undefined) result.push({ kind: 'math', tex: display.trim(), display: true });
     else if (inline !== undefined) result.push({ kind: 'math', tex: inline, display: false });
     else if (id !== undefined) {
       const concept = byId.get(Number(id));
       result.push(concept ? { kind: 'concept', id: concept.id, name: concept.name } : { kind: 'unlinked', text: 'Missing concept' });
+    } else if (itemKind !== undefined) {
+      const item = itemKind === 'n' ? 'note' : 'flowchart';
+      const name = (item === 'note' ? items.notes : items.flowcharts).get(Number(itemId));
+      result.push({ kind: 'item', item, id: Number(itemId), name: name ?? (item === 'note' ? 'Note' : 'Flowchart') });
     } else if (typed !== undefined) result.push({ kind: 'unlinked', text: typed });
     else if (bold !== undefined) result.push({ kind: 'bold', text: plain(bold) });
     else result.push({ kind: 'italic', text: plain(italic) });
@@ -265,4 +274,43 @@ export function similarConcepts(concepts: Concept[], name: string, limit = 3): C
     return null;
   }).filter((item): item is { concept: Concept; score: number } => item !== null);
   return scored.sort((a, b) => a.score - b.score || a.concept.name.localeCompare(b.concept.name)).slice(0, limit).map((item) => item.concept);
+}
+
+// --- the journal: special bullets that get sent into the file system ---------------------------------------------
+
+export type SendKind = 'concept' | 'note' | 'concept_addition' | 'flowchart';
+
+/** Typing ">> " at the start of a bullet turns it into a special bullet. */
+export const SEND_MARKER = '>> ';
+
+/** The bullet and everything under it. */
+export function branch(blocks: NoteBlock[], index: number): NoteBlock[] {
+  return blocks.slice(index, subtreeEnd(blocks, index));
+}
+
+/** A first guess at what a special bullet is, from its text and the bullets under it. */
+export function guessSendKind(blocks: NoteBlock[], index: number, byId: ReadonlyMap<number, Concept>): { kind: SendKind; conceptId?: number } {
+  const text = blocks[index].text.trim();
+  const children = branch(blocks, index).slice(1);
+  const steps = children.filter((block) => block.depth === blocks[index].depth + 1);
+  const cited = [...text.matchAll(/\[\[c:(\d+)\]\]/g)].map((match) => Number(match[1])).filter((id) => byId.has(id));
+  const words = text.replace(/\[\[c:\d+\]\]/g, 'X').split(/\s+/).filter(Boolean).length;
+  if (cited.length === 1 && words <= 6) return { kind: 'concept_addition', conceptId: cited[0] };
+  const numbered = steps.length >= 2 && steps.every((block) => /^\s*(\d+[.)]|step\b)/i.test(block.text));
+  if (steps.length >= 2 && (numbered || /\b(steps?|process|procedure|how to|workflow|algorithm)\b/i.test(text))) return { kind: 'flowchart' };
+  if (/^\[\[[^[\]\n]+\]\]$/.test(text) || (words <= 5 && text.length <= 48)) return { kind: 'concept' };
+  return { kind: 'note' };
+}
+
+/** A bullet's text as a plain name: links by name, formatting removed. */
+export function plainName(text: string, byId: ReadonlyMap<number, Concept>): string {
+  return text
+    .replace(/\[\[c:(\d+)\]\]/g, (_match, id: string) => byId.get(Number(id))?.name ?? '')
+    .replace(/\[\[[nf]:\d+\]\]/g, '')
+    .replace(/\[\[([^[\]\n]+?)\]\]/g, '$1')
+    .replace(/\*\*(.+?)\*\*|\*(.+?)\*/g, (_match, bold?: string, italic?: string) => bold ?? italic ?? '')
+    .replace(/→/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
 }

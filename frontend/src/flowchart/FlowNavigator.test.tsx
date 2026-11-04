@@ -13,7 +13,7 @@ vi.mock('../api/client', () => ({
   },
 }));
 
-import { buildFolderTree, FlowNavigator, type CreationRequest } from './FlowNavigator';
+import { buildFolderTree, FlowNavigator, journalGroups, type CreationRequest } from './FlowNavigator';
 import { api } from '../api/client';
 
 function folder(id: number, name: string, parentId: number | null, sortOrder = 0): KnowledgeEntry {
@@ -47,6 +47,59 @@ function navProps(overrides: Partial<ComponentProps<typeof FlowNavigator>> = {})
 function renderNav(overrides: Partial<ComponentProps<typeof FlowNavigator>> = {}) {
   return render(<FlowNavigator {...navProps(overrides)} />);
 }
+
+describe('journalGroups', () => {
+  const note = (id: number, journal: string | null, created: string) => ({ id, name: `n${id}`, folder_id: null, sort_order: 0, created_at: created, updated_at: '', journal_date: journal });
+
+  it('orders the journal newest first: Today, Yesterday, This week, then by month', () => {
+    const now = new Date(2026, 10, 4, 15);
+    const groups = journalGroups([
+      note(1, '2026-10-02', '2026-10-02T09:00:00'),
+      note(2, '2026-11-04', '2026-11-04T08:00:00'),
+      note(3, null, '2026-11-03T20:00:00'),
+      note(4, '2026-11-01', '2026-11-01T08:00:00'),
+      note(5, null, '2026-11-04T12:00:00'),
+    ], now);
+    expect(groups.map((group) => [group.label, group.notes.map((item) => item.id)])).toEqual([
+      ['Today', [5, 2]],
+      ['Yesterday', [3]],
+      ['This week', [4]],
+      [new Date(2026, 9, 2).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), [1]],
+    ]);
+  });
+});
+
+describe('FlowNavigator: journal section', () => {
+  afterEach(cleanup);
+
+  it('shows Today and New general note, and counts special bullets waiting to be sent', () => {
+    const onOpenToday = vi.fn();
+    const onCreateGeneralNote = vi.fn();
+    const created = new Date().toISOString();
+    renderNav({
+      notes: [
+        { id: 1, name: 'Daily', folder_id: null, sort_order: 0, created_at: created, updated_at: '', journal_date: null, send_count: 2 },
+        { id: 2, name: 'Filed', folder_id: 7, sort_order: 0, created_at: created, updated_at: '' },
+      ],
+      entries: [folder(7, 'Algorithms', null)],
+      onOpenToday,
+      onCreateGeneralNote,
+    });
+    const journal = screen.getByRole('group', { name: 'Journal' });
+    expect(within(journal).getByRole('button', { name: /Daily/ })).toBeInTheDocument();
+    expect(within(journal).queryByRole('button', { name: /Filed/ })).not.toBeInTheDocument();
+    expect(within(journal).getAllByText('2 ➜')).toHaveLength(2);
+    fireEvent.click(within(journal).getByRole('button', { name: 'Today' }));
+    fireEvent.click(within(journal).getByRole('button', { name: 'New general note' }));
+    expect(onOpenToday).toHaveBeenCalled();
+    expect(onCreateGeneralNote).toHaveBeenCalled();
+  });
+
+  it('has no journal section without the journal actions', () => {
+    renderNav({ notes: [{ id: 1, name: 'Loose', folder_id: null, sort_order: 0, created_at: '', updated_at: '' }] });
+    expect(screen.queryByRole('group', { name: 'Journal' })).not.toBeInTheDocument();
+  });
+});
 
 describe('FlowNavigator: context menus', () => {
   afterEach(cleanup);

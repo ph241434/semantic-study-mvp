@@ -132,6 +132,89 @@ export function ConceptPicker({
   );
 }
 
+/** Folders with their full path ("Algorithms / Graph Algorithms"), sorted by path. */
+export function folderPaths(entries: KnowledgeEntry[]): { id: number; path: string }[] {
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  return entries.filter((entry) => entry.entry_type === 'folder').map((entry) => {
+    const parts = [entry.name];
+    const seen = new Set([entry.id]);
+    let parent = entry.parent_id;
+    while (parent !== null && byId.has(parent) && !seen.has(parent)) { seen.add(parent); parts.unshift(byId.get(parent)!.name); parent = byId.get(parent)!.parent_id; }
+    return { id: entry.id, path: parts.join(' / ') };
+  }).sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * Pick a folder by typing part of its name or path. null means the Inbox (created on first use), which is always
+ * offered first.
+ */
+export function FolderPicker({ entries, value, onChange, label = 'Destination folder' }: {
+  entries: KnowledgeEntry[];
+  value: number | null;
+  onChange: (folderId: number | null) => void;
+  label?: string;
+}) {
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const folders = useMemo(() => folderPaths(entries).filter((folder) => folder.path !== 'Inbox'), [entries]);
+  const current = value === null ? 'Inbox' : folders.find((folder) => folder.id === value)?.path ?? 'Inbox';
+  const options = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    const matches = folders.filter((folder) => !term || folder.path.toLowerCase().includes(term)).slice(0, 8);
+    return [{ id: null as number | null, path: 'Inbox' }, ...matches].filter((option) => option.id !== null || !term || 'inbox'.includes(term));
+  }, [folders, query]);
+
+  function choose(id: number | null) {
+    onChange(id);
+    setOpen(false);
+    setQuery('');
+  }
+
+  return (
+    <div className="flow-concept-picker">
+      <input
+        className="flow-input"
+        role="combobox"
+        aria-label={label}
+        aria-expanded={open && options.length > 0}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        value={open ? query : current}
+        placeholder="Search folders…"
+        onFocus={() => { setOpen(true); setQuery(''); setActive(0); }}
+        onBlur={() => setOpen(false)}
+        onChange={(event) => { setQuery(event.target.value); setOpen(true); setActive(0); }}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (options.length) setActive((index) => (index + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length);
+          } else if (event.key === 'Enter' && open && options[active]) {
+            event.preventDefault();
+            event.stopPropagation();
+            choose(options[active].id);
+          } else if (event.key === 'Escape' && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(false);
+            setQuery('');
+          }
+        }}
+      />
+      {open && options.length > 0 && (
+        <ul id={listId} className="flow-concept-picker-list" role="listbox" aria-label={label}>
+          {options.map((option, index) => (
+            <li key={option.id ?? 'inbox'} role="option" aria-selected={index === active} onMouseDown={(event) => { event.preventDefault(); choose(option.id); }}>
+              {option.path}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function NewFlowchartForm({
   folderId,
   folderName,

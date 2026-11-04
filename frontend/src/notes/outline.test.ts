@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Concept, NoteBlock } from '../types';
 import {
+  guessSendKind,
   indent,
   linkQuery,
   matchConcepts,
@@ -9,6 +10,7 @@ import {
   move,
   normalize,
   outdent,
+  plainName,
   relationPrefix,
   segments,
   similarConcepts,
@@ -154,5 +156,34 @@ describe('math', () => {
       { kind: 'text', text: 'Costs $3, see ' },
       { kind: 'math', tex: 'x', display: false },
     ]);
+  });
+});
+
+describe('journal: links to notes and flowcharts, and special bullets', () => {
+  const byId = new Map([[7, { id: 7, name: 'Priority queue' } as Concept], [9, { id: 9, name: 'Heap' } as Concept]]);
+  const items = { notes: new Map([[5, 'Lecture 3']]), flowcharts: new Map([[3, 'Dijkstra']]) };
+  const b = (id: string, text: string, depth = 0): NoteBlock => ({ id, text, depth, collapsed: false });
+
+  it('renders [[n:id]] and [[f:id]] as item chips, and leaves them alone when storing', () => {
+    expect(segments('→ [[n:5]] and [[f:3]]', byId, items)).toEqual([
+      { kind: 'text', text: '→ ' },
+      { kind: 'item', item: 'note', id: 5, name: 'Lecture 3' },
+      { kind: 'text', text: ' and ' },
+      { kind: 'item', item: 'flowchart', id: 3, name: 'Dijkstra' },
+    ]);
+    expect(toStored('→ [[n:5]] and [[f:3]]', new Map())).toBe('→ [[n:5]] and [[f:3]]');
+  });
+
+  it('guesses what a special bullet is from its text and the bullets under it', () => {
+    expect(guessSendKind([b('a', 'Bellman-Ford'), b('b', 'Relaxes every edge', 1)], 0, byId)).toEqual({ kind: 'concept' });
+    expect(guessSendKind([b('a', 'More on [[c:9]]'), b('b', 'Sift down is O(log n)', 1)], 0, byId)).toEqual({ kind: 'concept_addition', conceptId: 9 });
+    expect(guessSendKind([b('a', 'Run the algorithm'), b('b', '1. Set distances', 1), b('c', '2. Relax edges', 1)], 0, byId)).toEqual({ kind: 'flowchart' });
+    expect(guessSendKind([b('a', 'How to run Dijkstra by hand'), b('b', 'Pick the nearest', 1), b('c', 'Relax its edges', 1)], 0, byId)).toEqual({ kind: 'flowchart' });
+    expect(guessSendKind([b('a', 'The lecturer said negative edges break the greedy choice entirely')], 0, byId)).toEqual({ kind: 'note' });
+  });
+
+  it('gives a bullet a plain name: concepts by name, formatting and item links dropped', () => {
+    expect(plainName('**Notes** on [[c:7]] → [[n:5]]', byId)).toBe('Notes on Priority queue');
+    expect(plainName('[[Bellman-Ford]]', byId)).toBe('Bellman-Ford');
   });
 });

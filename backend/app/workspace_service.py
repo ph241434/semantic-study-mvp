@@ -1,13 +1,13 @@
 """Transactional workspace history, recoverable deletion, and workspace search."""
 
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import date, datetime
 from functools import wraps
 import re
 
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
-from sqlalchemy import DateTime, select
+from sqlalchemy import Date, DateTime, select
 from sqlalchemy.exc import OperationalError
 
 from . import models
@@ -16,7 +16,7 @@ from . import models
 current_request = ContextVar("workspace_request", default=None)
 ROW_MODELS = {
     model.__tablename__: model
-    for model in (models.KnowledgeEntry, models.Flowchart, models.FlowNode, models.FlowEdge, models.Concept, models.Note, models.Relationship)
+    for model in (models.KnowledgeEntry, models.Flowchart, models.FlowNode, models.FlowEdge, models.Concept, models.Note, models.Relationship, models.Promotion)
 }
 # Models that go to Trash. Relationships are history-tracked but not trashable: undo deletes and recreates them.
 CONTENT_MODELS = tuple(model for model in ROW_MODELS.values() if hasattr(model, "trash_batch_id"))
@@ -46,7 +46,7 @@ def snapshot(db) -> dict:
     return {
         name: {
             str(row["id"]): {
-                key: value.isoformat() if isinstance(value, datetime) else value for key, value in row.items()
+                key: value.isoformat() if isinstance(value, (datetime, date)) else value for key, value in row.items()
             }
             for row in db.execute(select(model.__table__)).mappings()
         }
@@ -424,6 +424,8 @@ def replay(db, action_id: int, redo: bool):
                     value = values[column.name]
                     if value is not None and isinstance(column.type, DateTime):
                         value = datetime.fromisoformat(value)
+                    elif value is not None and isinstance(column.type, Date):
+                        value = date.fromisoformat(value)
                     setattr(record, column.name, value)
     db.flush()
     db.expire_all()

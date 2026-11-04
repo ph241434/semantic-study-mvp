@@ -217,4 +217,61 @@ describe('NoteEditor', () => {
     expect(props.onRename).toHaveBeenCalledWith('Dijkstra');
     expect(input()).toHaveValue('Body');
   });
+  describe('special bullets', () => {
+    const journal = (blocks: NoteBlock[], onPromote = vi.fn(async () => undefined)) =>
+      setup(blocks, { onPromote, suggest: vi.fn(async () => ({ folder_id: null, folder_name: 'Inbox', inbox: true })) });
+    const text = (index: number) => bullets()[index].querySelector('.note-text')!;
+
+    it('">> " marks a bullet to send, and it asks what it is once you move on from its branch', async () => {
+      const onPromote = vi.fn(async () => undefined);
+      journal([block('a', ''), block('b', 'Next thought')], onPromote);
+      fireEvent.mouseDown(text(0));
+      type('>> Bellman-Ford');
+      expect(input().value).toBe('Bellman-Ford');
+      expect(screen.getByRole('button', { name: 'Send to your files' })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Send to your files' })).not.toBeInTheDocument();
+
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      type('Relaxes every edge V-1 times');
+      fireEvent.keyDown(input(), { key: 'Tab' });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(); // still inside its branch
+
+      fireEvent.mouseDown(text(2));
+      const dialog = screen.getByRole('dialog', { name: 'Send to your files' });
+      expect(within(dialog).getByRole('radio', { name: 'Concept page' })).toBeChecked();
+      expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue('Bellman-Ford');
+
+      await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Send' })); });
+      expect(savedBlocks()?.[0]).toMatchObject({ id: 'a', text: 'Bellman-Ford', kind: 'send' });
+      expect(onPromote).toHaveBeenCalledWith('a', { kind: 'concept', name: 'Bellman-Ford', folder_id: null });
+    });
+
+    it('Later keeps the bullet waiting without asking again, and its arrow reopens the question', async () => {
+      journal([block('a', 'Bellman-Ford'), block('b', 'Next')]);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Mark as a special bullet' })[0]);
+      fireEvent.mouseDown(text(0));
+      fireEvent.mouseDown(text(1));
+      fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      fireEvent.mouseDown(text(0));
+      fireEvent.mouseDown(text(1));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      await flush();
+      expect(savedBlocks()?.[0].kind).toBe('send');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Send to your files' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Unmark' }));
+      await flush();
+      expect(savedBlocks()?.[0].kind).toBeUndefined();
+    });
+
+    it('has no special bullets outside the journal', () => {
+      setup([block('a', '')]);
+      expect(screen.queryByRole('button', { name: 'Mark as a special bullet' })).not.toBeInTheDocument();
+      fireEvent.mouseDown(text(0));
+      type('>> quoted');
+      expect(input().value).toBe('>> quoted');
+    });
+  });
 });

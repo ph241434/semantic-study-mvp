@@ -1270,10 +1270,10 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       const title = await screen.findByRole('textbox', { name: 'Note title' });
       await waitFor(() => expect(title).toHaveFocus());
 
-      expect(screen.getByRole('treeitem', { name: 'Scratch' }).querySelector('.flow-nav-name')).toHaveClass('flow-nav-name-new');
+      expect(screen.getByRole('treeitem', { name: 'Scratch' }).querySelector('svg')).toHaveClass('flow-nav-icon-new');
       fireEvent.click(screen.getByRole('button', { name: /^Scratch/ }));
       await waitFor(() => expect(api.seen).toHaveBeenCalledWith('note', 41));
-      expect(screen.getByRole('treeitem', { name: 'Scratch' }).querySelector('.flow-nav-name')).not.toHaveClass('flow-nav-name-new');
+      expect(screen.getByRole('treeitem', { name: 'Scratch' }).querySelector('svg')).not.toHaveClass('flow-nav-icon-new');
     });
 
     it('typing in a note hides the top bar and sidebar; the left or top edge brings both back; pulling the top bar up hides it', async () => {

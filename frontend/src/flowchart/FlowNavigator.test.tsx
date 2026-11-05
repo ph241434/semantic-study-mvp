@@ -124,8 +124,9 @@ describe('FlowNavigator: Journal and Files', () => {
     expect(within(algorithms).getAllByRole('button')[0]).toHaveTextContent('Algorithms1/21');
     expect(algorithms.querySelector('.flow-nav-new-count')).toHaveTextContent(/^1$/); // just a green number, no symbol
     expect(algorithms).toHaveAttribute('aria-description', '1 flowcharts and 2 concepts including subfolders, 1 new');
-    expect(within(files).getByRole('treeitem', { name: 'Bellman-Ford' }).querySelector('.flow-nav-name')).toHaveClass('flow-nav-name-new');
-    expect(within(files).getByRole('treeitem', { name: 'Dijkstra' }).querySelector('.flow-nav-name')).not.toHaveClass('flow-nav-name-new');
+    expect(within(files).getByRole('treeitem', { name: 'Bellman-Ford' }).querySelector('svg')).toHaveClass('flow-nav-icon-new'); // a green icon
+    expect(within(files).getByRole('treeitem', { name: 'Bellman-Ford' }).querySelector('.flow-nav-name')!.className).toBe('flow-nav-name'); // the name stays plain
+    expect(within(files).getByRole('treeitem', { name: 'Dijkstra' }).querySelector('svg')).not.toHaveClass('flow-nav-icon-new');
 
     const topLevel = () => within(files).getAllByRole('treeitem').filter((item) => item.getAttribute('aria-level') === '1').map((item) => item.dataset.label);
     expect(topLevel()).toEqual(['Algorithms', 'Cooking']); // as arranged

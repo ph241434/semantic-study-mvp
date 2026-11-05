@@ -587,8 +587,8 @@ export function FlowNavigator({
       onDragEnd={endDrag}
       {...dropProps({ kind: 'flowchart', id: flowchart.id })}
     >
-      <Workflow size={14} aria-hidden="true" />
-      <span className={`flow-nav-name${flowchart.is_new ? ' flow-nav-name-new' : ''}`} id={`flow-name-flowchart-${flowchart.id}`}>{flowchart.name}</span>
+      <Workflow size={14} aria-hidden="true" className={flowchart.is_new ? 'flow-nav-icon-new' : undefined} />
+      <span className="flow-nav-name" id={`flow-name-flowchart-${flowchart.id}`}>{flowchart.name}</span>
       {flowchart.is_new && <span className="sr-only"> (new)</span>}
       {recallLevels?.has(flowchart.id) && <span className="flow-nav-recall-label">{recallHint(recallLevels.get(flowchart.id) ?? null)}</span>}
     </button>
@@ -607,8 +607,8 @@ export function FlowNavigator({
           onClick={() => onOpenNote?.(note.id)}
           onContextMenu={(event) => openMenu(event, { kind: 'note', id: note.id, name: note.name })}
         >
-          {note.journal_date ? <CalendarDays size={14} /> : <NotebookText size={14} />}
-          <span className={`flow-nav-name${note.is_new ? ' flow-nav-name-new' : ''}`} id={`flow-name-note-${note.id}`}>{note.name}</span>
+          {note.journal_date ? <CalendarDays size={14} className={note.is_new ? 'flow-nav-icon-new' : undefined} /> : <NotebookText size={14} className={note.is_new ? 'flow-nav-icon-new' : undefined} />}
+          <span className="flow-nav-name" id={`flow-name-note-${note.id}`}>{note.name}</span>
           {note.is_new && <span className="sr-only"> (new)</span>}
           {(note.send_count ?? 0) > 0 && <span className="flow-nav-new-count" title={`${note.send_count} ${note.send_count === 1 ? 'line' : 'lines'} waiting to be sent`}>{note.send_count}</span>}
         </button>
@@ -622,7 +622,7 @@ export function FlowNavigator({
         <button type="button" tabIndex={-1} className="flow-nav-row flow-nav-file flow-nav-concept" style={{ paddingLeft: 12 + depth * 14 }} onClick={() => entry.concept_id !== null && onSelectConcept(entry.concept_id)} onContextMenu={(event) => {
           event.preventDefault(); event.stopPropagation();
           if (entry.concept_id !== null) openMenu(event, { kind: 'concept', id: entry.concept_id, entryId: entry.id, name: entry.name });
-        }}><BookOpen size={14} /><span id={`flow-name-concept-${entry.id}`} className={`flow-nav-name${entry.is_new ? ' flow-nav-name-new' : ''}`}>{entry.name}</span>{entry.is_new && <span className="sr-only"> (new)</span>}</button>
+        }}><BookOpen size={14} className={entry.is_new ? 'flow-nav-icon-new' : undefined} /><span id={`flow-name-concept-${entry.id}`} className="flow-nav-name">{entry.name}</span>{entry.is_new && <span className="sr-only"> (new)</span>}</button>
       </div>
     </div>
   );

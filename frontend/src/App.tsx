@@ -10,6 +10,7 @@ import { subscribeWorkspaceChanges } from './workspace/history';
 import { WorkspaceSearch, WorkspaceToolbar, WorkspaceTrash } from './workspace/WorkspaceTools';
 import { shouldOpenHelp, WorkspaceHelp } from './workspace/WorkspaceHelp';
 import { WorkspaceSettings } from './workspace/WorkspaceSettings';
+import { CommandGuide } from './workspace/CommandGuide';
 
 type Screen =
   | { mode: 'flowchart' }
@@ -23,7 +24,7 @@ function App() {
   const [entries, setEntries] = useState<KnowledgeEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>(INITIAL_SCREEN);
-  const [dialog, setDialog] = useState<'search' | 'trash' | 'help' | 'settings' | null>(() => shouldOpenHelp() ? 'help' : null);
+  const [dialog, setDialog] = useState<'search' | 'trash' | 'help' | 'settings' | 'commands' | null>(() => shouldOpenHelp() ? 'help' : null);
   const [searchTarget, setSearchTarget] = useState<{ flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; conceptId?: number; requestId: number }>();
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
   // Kept here so each flowchart's positions / pan / zoom survive leaving and returning to the workspace.
@@ -173,7 +174,8 @@ function App() {
     {dialog === 'search' && <WorkspaceSearch onClose={() => setDialog(null)} onSelect={selectSearchResult} />}
     {dialog === 'trash' && <WorkspaceTrash onClose={() => setDialog(null)} />}
     {dialog === 'help' && <WorkspaceHelp onClose={() => setDialog(null)} />}
-    {dialog === 'settings' && <WorkspaceSettings onClose={() => setDialog(null)} onTrash={() => setDialog('trash')} onHelp={() => setDialog('help')} />}
+    {dialog === 'settings' && <WorkspaceSettings onClose={() => setDialog(null)} onTrash={() => setDialog('trash')} onHelp={() => setDialog('help')} onCommands={() => setDialog('commands')} />}
+    {dialog === 'commands' && <CommandGuide onClose={() => setDialog(null)} />}
   </>;
 }
 

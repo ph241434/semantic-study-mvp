@@ -666,7 +666,7 @@ class NoteDetail(NoteRead):
 
 class JournalToday(BaseModel):
     """The browser's local date, so "today" matches the person's day rather than the server's; and the name a new
-    daily note gets, with the browser's local time in it (like "11/4/2026 9:12 AM")."""
+    daily note gets, with the browser's local time in it (like "11/4/2026 9:12 A")."""
 
     date: date
     name: str | None = Field(default=None, max_length=140)

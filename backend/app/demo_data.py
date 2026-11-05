@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from . import models
 from .concept_service import apply_page
 from .database import current_vault
-from .promote_service import journal_name
+from .promote_service import clock_time, journal_name
 
 DEMO_VAULT = "Demo notebook · a year of study"
 
@@ -423,7 +423,7 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
                 promoted_on[name] = (day, link["id"])
         hour, minute = rng.randint(7, 22), rng.randint(0, 59)
         # Named like the app names a new note: the date and the time it was started (unless renamed that day).
-        preset = f"{journal_name(day)} {datetime.combine(day, time(hour, minute)).strftime('%I:%M %p').lstrip('0')}"
+        preset = f"{journal_name(day)} {clock_time(hour, minute)}"
         note = models.Note(name=RENAMED_DAYS.get(back, preset), folder_id=None, sort_order=0, blocks=blocks, journal_date=day,
                            created_at=_at(day, hour, minute), updated_at=_at(day, min(hour + 1, 23), rng.randint(0, 59)))
         db.add(note)
@@ -446,7 +446,7 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
     for back, hour, minute, name in GENERAL_NOTES:
         day = today - timedelta(days=back)
         when = _at(day, hour, minute)
-        title = name or f"{journal_name(day)} {datetime.combine(day, time(hour, minute)).strftime('%I:%M %p').lstrip('0')}"
+        title = name or f"{journal_name(day)} {clock_time(hour, minute)}"
         blocks = [_line(ids, line) for line in rng.sample(FALL_LINES if back < 105 else SPRING_LINES, k=2)]
         for block in blocks:
             block["text"] = block["text"].replace("{c}", f"c:{concepts[rng.choice(fall if back < 105 else spring)].id}")

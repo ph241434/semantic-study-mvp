@@ -1438,6 +1438,16 @@ textarea {
 .workspace-tools { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .flow-topbar-spacer { flex: 1; min-width: 0; }
 .workspace-help { font-size: 13px; line-height: 1.6; color: #cecece; overflow-wrap: anywhere; }
+.command-guide { display: grid; gap: 20px; color: #c9c9c9; font-size: 13px; line-height: 1.5; }
+.command-guide h3 { margin: 0 0 8px; color: #ececec; font-size: 14px; }
+.command-guide p { margin: 0 0 10px; }
+.command-guide-rows { display: grid; gap: 2px; margin: 0 0 10px; }
+.command-guide-rows > div { display: grid; grid-template-columns: 150px 1fr; gap: 12px; padding: 5px 0; border-top: 1px solid #262626; }
+.command-guide-rows dt { color: #ececec; }
+.command-guide-rows dd { margin: 0; color: #a8a8a8; }
+.command-guide kbd, .command-guide code { display: inline-block; margin: 0 2px 2px 0; padding: 0 5px; border: 1px solid #3a3a3a; border-radius: 4px; background: #202020; color: #e0e0e0; font: inherit; font-size: 12px; line-height: 18px; }
+.command-guide-list { display: inline; }
+@media (max-width: 560px) { .command-guide-rows > div { grid-template-columns: 1fr; gap: 2px; } }
 .workspace-help-dialog { color-scheme: dark; scrollbar-color: #636363 #191919; scrollbar-width: thin; }
 .workspace-help-dialog::-webkit-scrollbar { width: 8px; }
 .workspace-help-dialog::-webkit-scrollbar-track { background: #191919; }
@@ -2063,7 +2073,6 @@ textarea {
 .note-text { min-height: 26px; padding: 1px 4px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; outline: none; }
 .note-text:focus-visible { box-shadow: 0 0 0 1px rgba(181, 181, 181, 0.35); }
 .note-text strong { color: #f6f6f6; font-weight: 700; }
-.note-placeholder { color: #7b7b7b; }
 .note-input-wrap { position: relative; }
 .note-input { display: block; width: 100%; min-height: 26px; padding: 1px 4px; border: 0; border-radius: 4px; background: rgba(255, 255, 255, 0.04); color: #f6f6f6; font: inherit; line-height: inherit; resize: none; overflow: hidden; outline: none; box-shadow: 0 0 0 1px rgba(181, 181, 181, 0.35); }
 .note-concept { display: inline; padding: 0 5px; border: 1px solid rgba(180, 180, 180, 0.35); border-radius: 4px; background: rgba(180, 180, 180, 0.1); color: #cbcbcb; font: inherit; cursor: pointer; }
@@ -2094,8 +2103,14 @@ textarea {
 
 /* --- Concept pages and creating concepts by citing them ---------------------------------------------------------- */
 .concept-page { position: absolute; inset: 0; }
-.concept-page-hint { color: #7b7b7b; }
-.concept-page-hint code { padding: 0 4px; border-radius: 3px; background: #232323; color: #b3b3b3; font-size: 11px; }
+/* The "/" menu: a rounded bubble under the line, one row per command with what it does. */
+.slash-menu { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; width: min(360px, 100%); max-height: 290px; overflow-y: auto; margin: 0; padding: 6px; list-style: none; border: 1px solid #3a3a3a; border-radius: 12px; background: #1c1c1c; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); font-size: 13px; line-height: 1.35; }
+.slash-menu-group { padding: 8px 8px 3px; color: #7b7b7b; font-size: 11px; }
+.slash-menu-group:first-child { padding-top: 3px; }
+.slash-menu-item { display: flex; align-items: baseline; gap: 12px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.slash-menu-item[aria-selected='true'] { background: rgba(255, 255, 255, 0.08); }
+.slash-menu-command { flex-shrink: 0; color: #ececec; }
+.slash-menu-hint { min-width: 0; margin-left: auto; overflow: hidden; color: #8f8f8f; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .concept-page-sections { max-width: 760px; margin: 28px auto 0; }
 .concept-page-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 18px; color: #a0a0a0; font-size: 12.5px; }
 .concept-page-meta .note-origin { margin: 0; }

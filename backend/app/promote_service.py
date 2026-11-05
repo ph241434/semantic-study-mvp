@@ -50,6 +50,11 @@ def old_journal_name(day: date) -> str:
     return f"{day:%a} {day.day} {day:%b %Y}"
 
 
+def clock_time(hour: int, minute: int) -> str:
+    """The time in a journal note's preset name: "7:36 P", "9:12 A" (A or P rather than AM / PM)."""
+    return f"{hour % 12 or 12}:{minute:02d} {'A' if hour < 12 else 'P'}"
+
+
 def today_note(db: Session, day: date, name: str | None = None) -> models.Note:
     """The daily note for day, created on first use. One moved to Trash comes back rather than a second one."""
     note = db.query(models.Note).filter(models.Note.journal_date == day).first()

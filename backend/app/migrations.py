@@ -57,6 +57,7 @@ def run_migrations(engine: Engine) -> None:
     rename_first_notebook(engine)
     move_filed_notes_to_journal(engine)
     concept_pages_as_text(engine)
+    short_note_times(engine)
 
 
 def backup_database(engine: Engine, label: str) -> Path | None:
@@ -294,4 +295,28 @@ def concept_pages_as_text(engine: Engine) -> Path | None:
     backup = backup_database(engine, "concept-pages-as-text")
     with engine.begin() as connection:
         connection.execute(text("UPDATE concepts SET blocks = :blocks WHERE id = :id"), updates)
+    return backup
+
+
+def short_note_times(engine: Engine) -> Path | None:
+    """Journal notes still named with their automatic time in AM / PM ("11/4/2026 7:36 PM", as the browser wrote it)
+    take the short form, "11/4/2026 7:36 P". A name changed by hand doesn't match and is kept. Backs up first."""
+    import re
+
+    inspector = inspect(engine)
+    if "notes" not in inspector.get_table_names():
+        return None
+    pattern = re.compile(r"^(\d{1,2}/\d{1,2}/\d{4}) (\d{1,2}:\d{2})\s*([AP])\.?M\.?$", re.I)
+    with engine.connect() as connection:
+        rows = connection.execute(text("SELECT id, name FROM notes")).all()
+    renames = []
+    for note_id, name in rows:
+        match = pattern.match(name or "")
+        if match:
+            renames.append({"id": note_id, "name": f"{match.group(1)} {match.group(2)} {match.group(3).upper()}"})
+    if not renames:
+        return None
+    backup = backup_database(engine, "short-note-times")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE notes SET name = :name WHERE id = :id"), renames)
     return backup

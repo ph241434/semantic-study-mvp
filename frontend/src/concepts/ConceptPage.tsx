@@ -37,7 +37,6 @@ export function ConceptPage({ concept, concepts, relationships, save, createConc
         createConcept={createConcept}
         titleLabel="Concept name"
         freeText
-        placeholder="Its summary first. /uses [[…]] links another concept; /algorithm, /definition and so on say what kind it is."
         onRename={onRename}
         onOpenConcept={onPreviewConcept}
         onError={onError}
@@ -47,7 +46,6 @@ export function ConceptPage({ concept, concepts, relationships, save, createConc
           <p className="concept-page-meta">
             <span>{kindPhrase(concept.concept_type)}</span>
             {onOpenNote && <OriginLine kind="concept" itemId={concept.id} onOpen={onOpenNote} />}
-            <span className="concept-page-hint">The first line is its summary · <code>/uses [[…]]</code> links a concept · <code>/algorithm</code> sets its kind</span>
           </p>
           {incoming.length > 0 && (
             <section className="flow-mentions" aria-label="Related from other concepts">

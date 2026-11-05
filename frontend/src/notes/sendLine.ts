@@ -22,6 +22,7 @@ export const isSendLine = (block: NoteBlock) => block.kind === 'send' || block.k
  */
 export type LineCommand =
   | { command: string; does: 'send'; kind: SendLineKind; hint: string }
+  | { command: string; does: 'link'; hint: string }
   | { command: string; does: 'relation'; hint: string }
   | { command: string; does: 'kind'; hint: string };
 
@@ -29,19 +30,43 @@ export const SEND_COMMANDS: LineCommand[] = [
   { command: 'new', does: 'send', kind: 'send', hint: 'a new concept page' },
   { command: 'add', does: 'send', kind: 'add', hint: 'add to a concept' },
 ];
+/** /link puts a concept link ([[…]]) where you are, at the start of a line or after a space anywhere in it. */
+export const LINK_COMMANDS: LineCommand[] = [{ command: 'link', does: 'link', hint: 'link a concept by name' }];
 export const RELATION_COMMANDS: LineCommand[] = [
   'uses', 'requires', 'is a', 'part of', 'example of', 'contrasts with', 'similar to', 'related to', 'causes', 'implies',
   'solves', 'produces', 'depends on', 'derived from', 'implemented by', 'supports',
 ].map((command) => ({ command, does: 'relation' as const, hint: `${command} another concept` }));
 export const KIND_COMMANDS: LineCommand[] = CONCEPT_TYPES.map((command) => ({ command, does: 'kind' as const, hint: `this is a${/^[aeiou]/.test(command) ? 'n' : ''} ${command}` }));
 
-/** A command still being typed at the start of a line ("/", "/us", "/alg"): the commands it could be. */
-export function lineCommand(text: string, commands: LineCommand[]): { typed: string; options: LineCommand[] } | null {
-  const match = /^\/([a-z][a-z ]*|)$/i.exec(text);
-  if (!match) return null;
-  const typed = match[1].toLowerCase();
-  const options = commands.filter((item) => item.command.startsWith(typed) && item.command !== typed);
-  return options.length ? { typed, options } : null;
+const ANY: LineCommand[] = [{ command: '', does: 'link', hint: '' }];
+/** Where the "/" of a command being typed is, whichever command it turns out to be. */
+export const slashStart = (text: string, caret: number) => slashMatch(text, caret, ANY, ANY)?.start ?? null;
+
+/** A command being typed where the caret is: where its "/" is, what follows it, and the commands it could be. */
+export type SlashMatch = { start: number; typed: string; options: LineCommand[] };
+
+const startsWith = (commands: LineCommand[], typed: string) => commands.filter((item) => item.command.startsWith(typed));
+
+/**
+ * The commands for a "/" just typed. At the start of a line ("/", "/us", "/alg") with nothing after it, any of
+ * lineStart; after a space within a line ("about /li"), only inline ones. A line that already is a whole kind
+ * ("/algorithm") is finished, so it offers nothing.
+ */
+export function slashMatch(text: string, caret: number, lineStart: LineCommand[], inline: LineCommand[]): SlashMatch | null {
+  const before = text.slice(0, caret);
+  const after = text.slice(caret);
+  const head = /^\/([a-z][a-z ]*|)$/i.exec(before);
+  if (head && !after.trim()) {
+    const typed = head[1].toLowerCase();
+    if (lineStart.some((item) => item.does === 'kind' && item.command === typed)) return null;
+    const options = startsWith(lineStart, typed);
+    return options.length ? { start: 0, typed, options } : null;
+  }
+  const mid = /(^|\s)\/([a-z]*)$/i.exec(before);
+  if (!mid || (after && !/^\s/.test(after))) return null;
+  const typed = mid[2].toLowerCase();
+  const options = startsWith(inline, typed);
+  return options.length ? { start: mid.index + mid[1].length, typed, options } : null;
 }
 
 /** A whole command and a space ("/new ", "/add Heap"): the line becomes that kind at once. */

@@ -38,7 +38,7 @@ describe('NoteEditor', () => {
 
   it('starts an empty note with one bullet, then Enter and Tab build a nested outline that saves itself', async () => {
     setup();
-    expect(screen.getByText(/Start typing/)).toBeInTheDocument();
+    expect(screen.getByTestId('note-editor')).not.toHaveTextContent(/Start|Tab indents/); // no instructions on the page
     fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
     type('Graph search');
     fireEvent.keyDown(input(), { key: 'Enter' });
@@ -308,11 +308,14 @@ describe('NoteEditor', () => {
     const hint = () => screen.getByRole('button', { name: /^Accept: / });
     const moveOn = async (index: number) => { await act(async () => { fireEvent.mouseDown(text(index)); }); await flush(); };
 
-    it('/ shows a faded command: Tab makes a ◇ line, ↓ then Tab a + line, and typing it in full works too', () => {
+    it('/ opens the command menu: Tab makes a ◇ line, ↓ then Enter a + line, and typing it in full works too', () => {
       journal([line('a', ''), line('b', ''), line('c', '')]);
       fireEvent.mouseDown(text(0));
       type('/');
-      expect(hint()).toHaveAccessibleName('Accept: /new: a new concept page · ↑↓');
+      const menu = screen.getByRole('listbox', { name: 'Commands' });
+      expect(within(menu).getAllByRole('option').map((option) => option.textContent)).toEqual(expect.arrayContaining(['/newa new concept page', '/addadd to a concept', '/linklink a concept by name', '/usesuses another concept', '/algorithmthis is an algorithm']));
+      expect(within(menu).getByRole('option', { selected: true })).toHaveTextContent('/new');
+      expect(menu).toHaveTextContent('Send to Files'); // grouped
       fireEvent.keyDown(input(), { key: 'Tab' });
       expect(within(bullets()[0]).getByRole('img', { name: 'New concept line' })).toHaveTextContent('◇');
       expect(input()).toHaveValue('');
@@ -321,7 +324,7 @@ describe('NoteEditor', () => {
       fireEvent.mouseDown(text(1));
       type('/');
       fireEvent.keyDown(input(), { key: 'ArrowDown' });
-      expect(hint()).toHaveAccessibleName('Accept: /add: add to a concept · ↑↓');
+      expect(within(screen.getByRole('listbox', { name: 'Commands' })).getByRole('option', { selected: true })).toHaveTextContent('/add');
       fireEvent.keyDown(input(), { key: 'Enter' });
       expect(within(bullets()[1]).getByRole('img', { name: 'Add-to-concept line' })).toHaveTextContent('+');
 
@@ -428,9 +431,11 @@ describe('NoteEditor', () => {
       const save = vi.fn(async (_blocks: NoteBlock[]) => undefined);
       setup([{ ...block('a', ''), style: 'text' }, { ...block('b', ''), style: 'text' }], { freeText: true, save });
       fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+      type('/');
+      expect(screen.getByRole('listbox', { name: 'Commands' })).not.toHaveTextContent('/new'); // only the journal sends
       type('/us');
-      expect(screen.getByRole('button', { name: /^Accept: \/uses: uses another concept/ })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /^Accept: \/new/ })).not.toBeInTheDocument(); // only the journal sends
+      const options = within(screen.getByRole('listbox', { name: 'Commands' })).getAllByRole('option');
+      expect(options.map((option) => option.textContent)).toEqual(['/usesuses another concept']);
       fireEvent.keyDown(input(), { key: 'Tab' });
       expect(input()).toHaveValue('/uses [[');
       type('/uses [[Heap]]');
@@ -445,6 +450,40 @@ describe('NoteEditor', () => {
       expect(bullets()[1].querySelector('.note-text')).toHaveTextContent('kindalgorithm');
       await flush();
       expect(save.mock.calls.at(-1)?.[0].map((item) => item.text)).toEqual(['uses:: [[c:9]]', 'type:: algorithm']);
+    });
+  });
+
+  describe('the / menu', () => {
+    const menu = () => screen.queryByRole('listbox', { name: 'Commands' });
+
+    it('/link puts [[ where you are, also after a space in a line, and opens the concept completion', () => {
+      setup([{ ...block('a', ''), style: 'text' }], { freeText: true });
+      fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+      type('Runs on a /li');
+      expect(within(menu()!).getAllByRole('option').map((option) => option.textContent)).toEqual(['/linklink a concept by name']); // only inline commands mid-line
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      expect(input()).toHaveValue('Runs on a [[');
+      type('Runs on a [[He');
+      expect(screen.getByRole('button', { name: 'Accept suggestion: Heap' })).toBeInTheDocument();
+    });
+
+    it('closes with Esc, is clickable, and stays out of the way of slashes in ordinary text', () => {
+      setup([{ ...block('a', ''), style: 'text' }, { ...block('b', ''), style: 'text' }], { freeText: true });
+      fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+      type('and/or');
+      expect(menu()).toBeNull(); // a slash inside a word
+      type('/');
+      expect(menu()).not.toBeNull();
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      expect(menu()).toBeNull();
+      expect(input()).toHaveValue('/'); // still editing: Esc only closed the menu
+      fireEvent.keyDown(input(), { key: 'Escape' });
+
+      fireEvent.mouseDown(bullets()[1].querySelector('.note-text')!);
+      type('/def');
+      fireEvent.mouseDown(within(menu()!).getByRole('option', { name: /\/definition/ }));
+      expect(input()).toHaveValue('/definition');
+      expect(menu()).toBeNull(); // a whole kind: nothing left to choose
     });
   });
 

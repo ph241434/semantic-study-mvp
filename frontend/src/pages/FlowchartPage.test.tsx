@@ -129,7 +129,7 @@ vi.mock('../api/client', () => ({
 import { api } from '../api/client';
 import { buildFolderTree } from '../flowchart/FlowNavigator';
 import { createViewStateStore } from '../flowchart/viewStateStore';
-import { FlowchartPage, NOTES_PAGE, pickInitialFlowchart } from './FlowchartPage';
+import { FlowchartPage, NOTES_PAGE, pickInitialFlowchart, timedName } from './FlowchartPage';
 import { emitWorkspaceChange, subscribeWorkspaceChanges } from '../workspace/history';
 import { recallSetting } from '../workspace/recallSetting';
 
@@ -211,6 +211,14 @@ const openPage = async (overrides: Partial<Parameters<typeof FlowchartPage>[0]> 
   render(<FlowchartPage entries={entries} {...overrides} />);
   await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
 };
+
+describe('timedName', () => {
+  it('names a note by its date and time with A or P, not AM or PM', () => {
+    expect(timedName(new Date(2026, 10, 4, 19, 36))).toBe('11/4/2026 7:36 P');
+    expect(timedName(new Date(2026, 10, 4, 0, 5))).toBe('11/4/2026 12:05 A');
+    expect(timedName(new Date(2026, 10, 4, 12, 0))).toBe('11/4/2026 12:00 P');
+  });
+});
 
 describe('FlowchartPage: hierarchical flowchart workspace', () => {
   beforeEach(() => {

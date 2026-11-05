@@ -1,6 +1,8 @@
 /** Keyboard shortcuts as they are shown, in the platform's own notation. */
 const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
+/** The modifier for undo, redo, zoom and search: ⌘ on a Mac, Ctrl elsewhere. */
+export const MOD = mac ? '⌘' : 'Ctrl';
 export const SEARCH_SHORTCUT = mac ? '⌘K' : 'Ctrl K';
 /** A new general note in the journal. (Ctrl+N belongs to the browser: it opens a new window.) */
 export const NEW_NOTE_SHORTCUT = mac ? '⌥N' : 'Alt N';

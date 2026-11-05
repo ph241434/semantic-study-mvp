@@ -5,7 +5,8 @@ import type { Concept, KnowledgeEntry, NoteBlock, NoteDetail, PromoteRequest } f
 import { historyStore } from '../workspace/history';
 import { ConceptDraft, type DraftDetails, type NewConcept } from './ConceptDraft';
 import { FadedSuffix, LinkGhost } from './LinkGhost';
-import { ADD_MARKER, completeConcept, completeFolder, guessFolder, isSendLine, KIND_COMMANDS, lineCommand, NEW_MARKER, newLineParts, RELATION_COMMANDS, SEND_COMMANDS, typedCommand } from './sendLine';
+import { ADD_MARKER, completeConcept, completeFolder, guessFolder, isSendLine, KIND_COMMANDS, LINK_COMMANDS, type LineCommand, NEW_MARKER, newLineParts, RELATION_COMMANDS, SEND_COMMANDS, slashMatch, type SlashMatch, slashStart, typedCommand } from './sendLine';
+import { SlashMenu } from './SlashMenu';
 import { MathText } from './MathText';
 import { lineFormat, type Align } from './lineFormat';
 import {
@@ -52,8 +53,6 @@ type Props = {
   /** Shown above the title (e.g. a concept's type) and below the outline (e.g. its backlinks). */
   header?: ReactNode;
   children?: ReactNode;
-  /** What an empty page says, in place of the journal's. */
-  placeholder?: string;
   /** Put the cursor in the title, e.g. right after "New note". */
   focusTitle?: boolean;
   onRename: (name: string) => Promise<void>;
@@ -85,7 +84,7 @@ const payloadOf = (blocks: NoteBlock[]) => (blocks.length === 1 && !blocks[0].te
  * plain textarea with the raw text, so formatting and [[links]] stay simple to type. Changes save on their own a
  * moment after typing stops, and every save until focus leaves the note joins one Undo step.
  */
-export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, titleLabel = 'Note title', header, children, focusTitle, onRename, onOpenConcept, onError, highlight, onPromote, entries = [], items, onOpenItem, freeText = false, placeholder }: Props) {
+export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, titleLabel = 'Note title', header, children, focusTitle, onRename, onOpenConcept, onError, highlight, onPromote, entries = [], items, onOpenItem, freeText = false }: Props) {
   const [blocks, setBlocks] = useState<NoteBlock[]>(() => (note.blocks.length ? note.blocks : [freeText ? withStyle(emptyBlock(), 'text') : emptyBlock()]));
   const [title, setTitle] = useState(note.name);
   const [editing, setEditing] = useState<string | null>(null);
@@ -101,6 +100,8 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   /** Where the caret is in the line being written, and which /command the faded guess shows. */
   const [caretAt, setCaretAt] = useState(0);
   const [commandActive, setCommandActive] = useState(0);
+  /** The "/" whose menu Esc closed ("blockId:start"); it stays closed until that command is gone. */
+  const [slashClosed, setSlashClosed] = useState<string | null>(null);
   const previousEditing = useRef<string | null>(null);
   const pendingSend = useRef<string | null>(null);
   /** While a new concept's faded bullets are open, a special bullet around it waits to ask. */
@@ -246,7 +247,39 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
 
   type LineGhost = { suffix: string; hint: string; accept: () => void; onEnter?: boolean; cycle?: (step: number) => void };
 
-  /** The faded completion for the line being written, if any: a /command, " concept{…}", a folder, a concept name. */
+  /** The "/" menu for the line being written: the commands matching what's typed where the caret is. */
+  function slashFor(index: number, editable: string, caret: number): SlashMatch | null {
+    if (!freeText) return null;
+    const block = blocks[index];
+    const lineStart = block.kind ? [] : [...(onPromote ? SEND_COMMANDS : []), ...LINK_COMMANDS, ...RELATION_COMMANDS, ...KIND_COMMANDS];
+    const match = slashMatch(editable, caret, lineStart, LINK_COMMANDS);
+    return match && slashClosed !== `${block.id}:${match.start}` ? match : null;
+  }
+
+  /** Runs a command from the menu: the "/…" typed is replaced by what the command makes. */
+  function runSlash(index: number, editable: string, match: SlashMatch, option: LineCommand) {
+    const block = latest.current[index];
+    const before = editable.slice(0, match.start);
+    const after = editable.slice(match.start + 1 + match.typed.length);
+    const next = latest.current.slice();
+    setCommandActive(0);
+    if (option.does === 'send') {
+      next[index] = { ...block, kind: option.kind, text: '' };
+      update(next);
+      focusRequest.current = { id: block.id, caret: 0 };
+      return;
+    }
+    const inserted = option.does === 'link' ? '[[' : option.does === 'relation' ? `/${option.command} [[` : `/${option.command}`;
+    const text = `${before}${inserted}${after}`;
+    next[index] = { ...block, text: toStored(text, byName) };
+    update(next);
+    const caret = before.length + inserted.length;
+    focusRequest.current = { id: block.id, caret };
+    setCaretAt(caret);
+    if (inserted.endsWith('[[')) setPicker({ blockId: block.id, start: caret - 2, query: '', caret, active: 0 });
+  }
+
+  /** The faded completion for a ◇ or + line being written, if any: " concept{…}", a folder, a concept name. */
   function lineGhost(index: number, editable: string): LineGhost | null {
     if (!freeText) return null;
     const block = blocks[index];
@@ -256,22 +289,7 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
       update(next);
       focusRequest.current = { id: block.id, caret: 'end' };
     };
-    if (!block.kind) {
-      const command = lineCommand(editable, [...(onPromote ? SEND_COMMANDS : []), ...RELATION_COMMANDS, ...KIND_COMMANDS]);
-      if (!command) return null;
-      const option = command.options[commandActive % command.options.length];
-      return {
-        suffix: option.command.slice(command.typed.length),
-        hint: `/${option.command}: ${option.hint}${command.options.length > 1 ? ' · ↑↓' : ''}`,
-        accept: () => {
-          if (option.does === 'send') replace('', { kind: option.kind });
-          else replace(option.does === 'relation' ? `/${option.command} [[` : `/${option.command}`);
-          setCommandActive(0);
-        },
-        onEnter: true,
-        cycle: command.options.length > 1 ? (step) => setCommandActive((current) => (current + step + command.options.length) % command.options.length) : undefined,
-      };
-    }
+    if (!block.kind) return null;
     if (block.kind === 'send') {
       const parts = newLineParts(editable);
       if (!parts.name || parts.closed) return null;
@@ -413,7 +431,8 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
     const block = blocks[index];
     const next = blocks.slice();
     setCaretAt(caret);
-    setCommandActive((current) => (editable.startsWith('/') ? current : 0));
+    setCommandActive((current) => (editable.includes('/') ? current : 0));
+    if (`${block.id}:${slashStart(editable, caret)}` !== slashClosed) setSlashClosed(null);
     // "/new " or "/add " typed in full makes the line a ◇ (new concept) or + (add to a concept) line at once.
     const command = freeText && onPromote && !block.kind ? typedCommand(editable) : null;
     if (command) {
@@ -534,7 +553,26 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
         return;
       }
     }
-    const ghost = !(options.length && picker) && !value.slice(caret).trim() ? lineGhost(index, value) : null;
+    const slash = !(options.length && picker) ? slashFor(index, value, caret) : null;
+    if (slash) {
+      const count = slash.options.length;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        setCommandActive((current) => (current + (event.key === 'ArrowDown' ? 1 : -1) + count) % count);
+        return;
+      }
+      if ((event.key === 'Tab' && !event.shiftKey) || (event.key === 'Enter' && !event.shiftKey)) {
+        event.preventDefault();
+        runSlash(index, value, slash, slash.options[commandActive % count]);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSlashClosed(`${block.id}:${slash.start}`);
+        return;
+      }
+    }
+    const ghost = !slash && !(options.length && picker) && !value.slice(caret).trim() ? lineGhost(index, value) : null;
     if (ghost) {
       if ((event.key === 'Tab' && !event.shiftKey) || (event.key === 'Enter' && ghost.onEnter && !event.shiftKey)) {
         event.preventDefault();
@@ -713,6 +751,10 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
                   )}
                   {!(options.length > 0 && picker) && (() => {
                     const editable = toEditable(block.text, byId);
+                    const slash = slashFor(index, editable, caretAt);
+                    if (slash) {
+                      return <SlashMenu options={slash.options} active={commandActive % slash.options.length} onActive={setCommandActive} onChoose={(option) => runSlash(index, editable, slash, option)} />;
+                    }
                     const ghost = lineGhost(index, editable);
                     return ghost ? <FadedSuffix value={editable} caret={caretAt} suffix={ghost.suffix} hint={ghost.hint} onAccept={ghost.accept} /> : null;
                   })()}
@@ -739,7 +781,7 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
                       <button key={position} type="button" tabIndex={-1} className="note-concept note-item" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); onOpenItem?.(segment.item, segment.id); }}>{segment.name}</button>
                     ) : segment.kind === 'math' ? <MathText key={position} tex={segment.tex} display={segment.display} />
                         : <span key={position}>{segment.text}</span>,
-                  ) : blocks.length === 1 ? <span className="note-placeholder">{placeholder ?? (freeText ? 'Start writing. "- " makes a bullet, Tab indents, [[ links a concept, $…$ is maths. /new starts a concept page from what you write under it; /add adds to one.' : 'Start typing. Enter adds a bullet, Tab indents, Backspace unindents, [[ links a concept.')}</span> : null}
+                  ) : null}
                 </div>
               )}
             </div>

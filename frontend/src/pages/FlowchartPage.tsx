@@ -50,7 +50,9 @@ function mergeNotes(a: Note[], b: Note[]): Note[] {
 }
 
 /** Every note's preset name: the date and the hour and minute it was started, so two from one day stay apart. */
-export const timedName = (when: Date) => `${dayLabel(when)} ${when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+/** A journal note's preset name: its date and the time it was started, like "11/4/2026 7:36 P" (A or P, not AM/PM). */
+export const timedName = (when: Date) => `${dayLabel(when)} ${clockTime(when.getHours(), when.getMinutes())}`;
+const clockTime = (hour: number, minute: number) => `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'A' : 'P'}`;
 
 /** The flowchart to show first: the requested one, else the oldest top-level (not a "detail") flowchart. */
 export function pickInitialFlowchart(flowcharts: Flowchart[], requestedId: number | null): Flowchart | null {

@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session
 
 from app import models
-from app.migrations import ensure_journal, rename_daily_notes
+from app.migrations import ensure_journal, rename_daily_notes, short_note_times
 
 
 OWNER = {"X-Workspace-Session": "journal-test"}
@@ -230,3 +230,22 @@ def test_the_journal_loads_a_page_at_a_time_and_concepts_without_pages(client: T
     light = client.get("/concepts", params={"pages": "false"}).json()[0]
     assert (light["id"], light["description"], light["blocks"]) == (concept["id"], "A tree", None)
     assert client.get(f"/concepts/{concept['id']}").json()["blocks"]  # the page, when it's opened
+
+
+def test_automatic_note_times_become_a_or_p_once_after_a_backup(tmp_path):
+    database = tmp_path / "semantic_study.db"
+    engine = create_engine(f"sqlite:///{database}")
+    models.Base.metadata.create_all(engine)
+    names = {1: "11/4/2026 7:36\u202fPM", 2: "1/1/2026 9:12 AM", 3: "Lecture 14", 4: "11/4/2026 9:12 A", 5: "11/4/2026"}
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO vaults (id, name, created_at) VALUES (1, 'My notebook', '2026-01-01')"))
+        for note_id, name in names.items():
+            connection.execute(text(
+                "INSERT INTO notes (id, vault_id, name, sort_order, blocks, created_at, updated_at) VALUES (:id, 1, :name, 0, '[]', '2026-01-01', '2026-01-01')"
+            ), {"id": note_id, "name": name})
+
+    assert short_note_times(engine) is not None  # the backup
+    with engine.connect() as connection:
+        renamed = dict(connection.execute(text("SELECT id, name FROM notes")).all())
+    assert renamed == {1: "11/4/2026 7:36 P", 2: "1/1/2026 9:12 A", 3: "Lecture 14", 4: "11/4/2026 9:12 A", 5: "11/4/2026"}
+    assert short_note_times(engine) is None  # nothing left to rename: no second backup

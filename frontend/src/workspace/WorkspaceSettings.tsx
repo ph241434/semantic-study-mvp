@@ -1,11 +1,11 @@
-import { Brain, ChevronRight, CircleHelp, Trash2 } from 'lucide-react';
+import { Brain, ChevronRight, CircleHelp, Keyboard, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { recallSetting, useRecallEnabled } from './recallSetting';
 import { NotebookSettings } from './VaultSwitcher';
 import { WorkspaceDialog } from './WorkspaceTools';
 
-export function WorkspaceSettings({ onClose, onTrash, onHelp }: { onClose: () => void; onTrash?: () => void; onHelp?: () => void }) {
+export function WorkspaceSettings({ onClose, onTrash, onHelp, onCommands }: { onClose: () => void; onTrash?: () => void; onHelp?: () => void; onCommands?: () => void }) {
   const recallEnabled = useRecallEnabled();
   const [storageError, setStorageError] = useState(false);
 
@@ -32,12 +32,22 @@ export function WorkspaceSettings({ onClose, onTrash, onHelp }: { onClose: () =>
           <ChevronRight size={16} className="workspace-setting-go" aria-hidden="true" />
         </button>
       )}
+      {onCommands && (
+        <button type="button" className="workspace-setting" onClick={onCommands} aria-label="Commands and shortcuts">
+          <Keyboard size={18} className="workspace-setting-icon" aria-hidden="true" />
+          <span className="workspace-setting-text">
+            <strong>Commands and shortcuts</strong>
+            <small>Every / command, and the keys for writing, the sidebar and flowcharts.</small>
+          </span>
+          <ChevronRight size={16} className="workspace-setting-go" aria-hidden="true" />
+        </button>
+      )}
       {onHelp && (
         <button type="button" className="workspace-setting" onClick={onHelp} aria-label="Help">
           <CircleHelp size={18} className="workspace-setting-icon" aria-hidden="true" />
           <span className="workspace-setting-text">
             <strong>Help</strong>
-            <small>How the journal, files, concepts and flowcharts fit together, and the keyboard shortcuts.</small>
+            <small>How the journal, files, concepts and flowcharts fit together.</small>
           </span>
           <ChevronRight size={16} className="workspace-setting-go" aria-hidden="true" />
         </button>

@@ -1,0 +1,87 @@
+import type { ReactNode } from 'react';
+
+import { KIND_COMMANDS, LINK_COMMANDS, RELATION_COMMANDS, SEND_COMMANDS } from '../notes/sendLine';
+import { MOD, NEW_NOTE_SHORTCUT, SEARCH_SHORTCUT } from './shortcuts';
+import { WorkspaceDialog } from './WorkspaceTools';
+
+type Row = [keys: ReactNode, does: ReactNode];
+
+function Rows({ rows }: { rows: Row[] }) {
+  return (
+    <dl className="command-guide-rows">
+      {rows.map(([keys, does], index) => <div key={index}><dt>{keys}</dt><dd>{does}</dd></div>)}
+    </dl>
+  );
+}
+
+const keys = (...names: string[]) => <>{names.map((name, index) => <kbd key={index}>{name}</kbd>)}</>;
+const commands = (list: { command: string }[]) => <span className="command-guide-list">{list.map((item) => <code key={item.command}>/{item.command}</code>)}</span>;
+
+/** Every "/" command and keyboard shortcut in one place, opened from Settings. */
+export function CommandGuide({ onClose }: { onClose: () => void }) {
+  return <WorkspaceDialog title="Commands and shortcuts" onClose={onClose} className="workspace-help-dialog">
+    <div className="command-guide">
+      <section aria-labelledby="guide-slash">
+        <h3 id="guide-slash">Slash commands</h3>
+        <p>Type <kbd>/</kbd> at the start of a line and a menu opens: keep typing to narrow it, <kbd>↑</kbd><kbd>↓</kbd> to choose, <kbd>Tab</kbd> or <kbd>Enter</kbd> to run it, <kbd>Esc</kbd> to close it.</p>
+        <Rows rows={[
+          ...SEND_COMMANDS.map((item): Row => [<code>/{item.command}</code>, item.command === 'new'
+            ? <>In the journal: a ◇ line. Write the concept's name, then <kbd>Tab</kbd> adds <code>{'concept{…}'}</code> with the folder it suggests (<kbd>Tab</kbd> takes it; empty braces file it by what it connects to). The lines indented under it become its page.</>
+            : <>In the journal: a + line. Write an existing concept's name (it completes as you type); the lines indented under it are added to its page.</>]),
+          [commands(LINK_COMMANDS), <>Links a concept: puts <code>[[</code> where you are and completes the name as you type. Works after a space anywhere in a line, too.</>],
+          [<code>/uses [[…]]</code>, <>A relationship from this concept to another, on a concept page or under a ◇ line. The others: {commands(RELATION_COMMANDS.filter((item) => item.command !== 'uses'))}</>],
+          [<code>/algorithm</code>, <>Says what kind of concept it is. The kinds: {commands(KIND_COMMANDS)}</>],
+        ]} />
+        <p>A ◇ or + line is sent when you move on from it and the lines under it; a link to what it made stays in the journal, and <kbd>{MOD}</kbd><kbd>Z</kbd> undoes it.</p>
+      </section>
+      <section aria-labelledby="guide-writing">
+        <h3 id="guide-writing">Writing</h3>
+        <Rows rows={[
+          [<code>- </code>, 'At the start of a line: makes it a bullet.'],
+          [keys('Enter'), 'A new line. On an empty bullet, steps back out to plain text.'],
+          [keys('Tab'), 'Indents the line (or accepts a faded suggestion).'],
+          [<>{keys('Shift', 'Tab')}</>, 'Unindents the line.'],
+          [keys('Backspace'), 'At the start of a line: unindents it, then turns a bullet (or a ◇ / + line) back into text.'],
+          [<>{keys('Alt', 'Shift', '↑')} {keys('↓')}</>, 'Moves the line up or down.'],
+          [<>{keys('↑')} {keys('↓')}</>, 'At the first or last row of a line: moves to the line above or below.'],
+          [<code>[[</code>, <>Links a concept: the rest of the closest name appears faded, <kbd>Tab</kbd> accepts it and <kbd>↑</kbd><kbd>↓</kbd> cycle through other matches. A new name offers to create the concept.</>],
+          [<code>$…$</code>, <>Maths in a line, like <code>$O(n \log n)$</code>; <code>$$…$$</code> sets it on a line of its own.</>],
+          [keys('Esc'), 'Stops editing the line (or closes a menu).'],
+          [keys('Enter'), 'On a line you are not editing: starts editing it.'],
+        ]} />
+      </section>
+      <section aria-labelledby="guide-workspace">
+        <h3 id="guide-workspace">Anywhere</h3>
+        <Rows rows={[
+          [<kbd>{SEARCH_SHORTCUT}</kbd>, 'Search everything.'],
+          [<kbd>{NEW_NOTE_SHORTCUT}</kbd>, 'A new general note in the journal.'],
+          [<>{keys(MOD, 'Z')}</>, 'Undo.'],
+          [<>{keys(MOD, 'Y')} or {keys(MOD, 'Shift', 'Z')}</>, 'Redo.'],
+          [keys('Delete'), 'Moves what you are looking at to Trash.'],
+          [keys('Esc'), 'While writing: brings back the top bar and sidebar (so does moving to the top or left edge).'],
+        ]} />
+      </section>
+      <section aria-labelledby="guide-sidebar">
+        <h3 id="guide-sidebar">Sidebar</h3>
+        <Rows rows={[
+          [<>{keys('↑')} {keys('↓')}</>, 'Moves through the list.'],
+          [<>{keys('←')} {keys('→')}</>, 'Closes or opens a folder.'],
+          [<>{keys('Home')} {keys('End')}</>, 'The first or last item.'],
+          [keys('Enter'), 'Opens it.'],
+          [keys('F2'), 'Renames it.'],
+          [<>{keys('Shift', 'F10')}</>, 'Its menu (or right-click).'],
+          ['Letters', 'Jumps to the next item starting with them.'],
+        ]} />
+      </section>
+      <section aria-labelledby="guide-flowcharts">
+        <h3 id="guide-flowcharts">Flowcharts</h3>
+        <Rows rows={[
+          [<>{keys(MOD, '+')} {keys(MOD, '−')}</>, 'Zooms in or out.'],
+          [<>{keys(MOD, '0')}</>, 'Fits the whole flowchart.'],
+          [keys('Enter'), 'Selects the step or arrow you are on.'],
+          [<>{keys('←')} {keys('→')} {keys('↑')} {keys('↓')}</>, <>Moves the selected step; with <kbd>Shift</kbd>, further.</>],
+        ]} />
+      </section>
+    </div>
+  </WorkspaceDialog>;
+}

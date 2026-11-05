@@ -132,6 +132,11 @@ describe('App top-level navigation', () => {
     const settings = screen.getByRole('dialog', { name: 'Settings' });
     expect(within(settings).getByRole('button', { name: 'Open Trash' })).toBeInTheDocument();
     expect(within(settings).getByRole('button', { name: 'Help' })).toBeInTheDocument();
+    // Every / command and shortcut, from Settings.
+    fireEvent.click(within(settings).getByRole('button', { name: 'Commands and shortcuts' }));
+    const guide = screen.getByRole('dialog', { name: 'Commands and shortcuts' });
+    for (const text of ['/new', '/add', '/link', '/uses', '/requires', '/algorithm', '/definition', 'Alt N', 'Ctrl K', 'F2']) expect(guide).toHaveTextContent(text);
+    fireEvent.keyDown(guide, { key: 'Escape' });
     expect(screen.queryByTestId('knowledge-list')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mock-graph-canvas')).not.toBeInTheDocument();
   });

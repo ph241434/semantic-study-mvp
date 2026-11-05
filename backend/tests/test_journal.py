@@ -195,7 +195,7 @@ def test_daily_notes_with_their_first_automatic_name_take_the_numeric_one(tmp_pa
 
 
 def test_filed_notes_move_to_the_journal_once_after_a_backup(tmp_path):
-    from app.migrations import move_filed_notes_to_journal
+    from app.migrations import move_filed_notes_to_journal  # kept for old databases, no longer run at startup
 
     database = tmp_path / "semantic_study.db"
     engine = create_engine(f"sqlite:///{database}")

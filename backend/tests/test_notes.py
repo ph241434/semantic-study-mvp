@@ -30,10 +30,10 @@ def test_create_list_read_and_edit_a_note(client: TestClient):
     assert client.get(f"/notes/{first['id']}").json()["blocks"] == blocks
     assert client.get(f"/notes/{first['id']}").json()["name"] == "Dijkstra's algorithm"
     assert client.get("/notes/9999").status_code == 404
-    # Notes are the Journal's drafts: none go into folders.
+    # A note starts in the Journal; it's filed into a folder afterwards (by its concepts, or by hand).
     folder = client.post("/knowledge", json={"name": "Algorithms"}).json()
     refused = client.post("/notes", json={"name": "Filed", "folder_id": folder["id"]})
-    assert (refused.status_code, refused.json()["detail"]) == (400, "Notes live in the Journal")
+    assert (refused.status_code, refused.json()["detail"]) == (400, "Notes start in the Journal")
 
 
 def test_bullets_cannot_skip_indent_levels_and_ids_must_be_unique(client: TestClient):
@@ -44,11 +44,13 @@ def test_bullets_cannot_skip_indent_levels_and_ids_must_be_unique(client: TestCl
     assert duplicate.status_code == 422
 
 
-def test_notes_cannot_be_moved_into_folders(client: TestClient):
+def test_a_note_moved_by_hand_stays_put(client: TestClient):
     folder = client.post("/knowledge", json={"name": "Folder"}).json()
     a = make_note(client, "A")
-    assert client.post(f"/notes/{a['id']}/move", json={"folder_id": folder["id"], "position": 0}).status_code == 400
-    assert client.get("/notes").json()[0]["folder_id"] is None
+    moved = client.post(f"/notes/{a['id']}/move", json={"folder_id": folder["id"], "position": 0})
+    assert moved.status_code == 200, moved.text
+    assert (moved.json()["folder_id"], moved.json()["filed_by_hand"]) == (folder["id"], True)
+    assert client.post(f"/notes/{a['id']}/place").json()["note"]["folder_id"] == folder["id"]  # not re-sorted
 
 
 def test_notes_use_the_shared_trash(client: TestClient):

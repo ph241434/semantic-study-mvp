@@ -112,6 +112,8 @@ vi.mock('../api/client', () => ({
     renameNote: vi.fn(),
     moveNote: vi.fn(),
     trashNote: vi.fn(),
+    notesInFiles: vi.fn(),
+    placeNote: vi.fn(),
     conceptMentions: vi.fn(),
     vaults: vi.fn(),
     createVault: vi.fn(),
@@ -232,6 +234,8 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
     vi.mocked(api.concepts).mockResolvedValue([aesGcm, nonce]);
     vi.mocked(api.relationships).mockResolvedValue([relationship]);
     vi.mocked(api.notes).mockResolvedValue([]);
+    vi.mocked(api.notesInFiles).mockResolvedValue([]);
+    vi.mocked(api.placeNote).mockImplementation(async (id: number) => ({ note: { id, name: 'Note', folder_id: null, sort_order: 0, created_at: '', updated_at: '' }, folder_name: null, notice: null }));
     vi.mocked(api.vaults).mockResolvedValue([{ id: 1, name: 'My vault', sort_order: 0 }]);
     vi.mocked(api.conceptMentions).mockImplementation(async (id: number) => ({ concept_id: id, notes: [], steps: [] }));
     vi.mocked(api.origin).mockResolvedValue(null);
@@ -1198,12 +1202,30 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(await screen.findByTestId('flow-inspector')).toBeInTheDocument();
     });
 
+    it('files a note by its concepts when you leave it, with a notice, and shows it in its folder', async () => {
+      vi.mocked(api.note).mockImplementation(async (id: number) => ({ id, name: id === 41 ? 'Scratch' : 'Today', folder_id: null, sort_order: 0, created_at: '', updated_at: '', blocks: [] }));
+      vi.mocked(api.placeNote).mockResolvedValue({ note: { id: 41, name: 'Scratch', folder_id: 2, sort_order: 0, created_at: '', updated_at: '' }, folder_name: 'Security', notice: 'Filed “Scratch” in Security · Ctrl+Z to undo' });
+      const changes = vi.fn();
+      const unsubscribe = subscribeWorkspaceChanges(changes);
+      await openPage();
+      fireEvent.click(screen.getByRole('tab', { name: /Journal/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Scratch' }));
+      await screen.findByTestId('note-editor');
+      expect(api.placeNote).not.toHaveBeenCalled(); // still in it
+      fireEvent.click(screen.getByRole('tab', { name: /Files/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Gmail Encryption System/ }));
+      await waitFor(() => expect(api.placeNote).toHaveBeenCalledWith(41));
+      await waitFor(() => expect(changes).toHaveBeenCalledWith(expect.objectContaining({ notice: 'Filed “Scratch” in Security · Ctrl+Z to undo' })));
+      expect(api.notesInFiles).toHaveBeenCalledTimes(2); // loaded, then again once it moved
+      unsubscribe();
+    });
+
     it('renames, moves and trashes notes through the sidebar menu', async () => {
       vi.mocked(api.trashNote).mockResolvedValue(undefined);
       await openPage();
       fireEvent.click(screen.getByRole('tab', { name: /Journal/ }));
       fireEvent.contextMenu(screen.getByRole('button', { name: 'Scratch' }));
-      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Move to Trash']); // notes don't go into folders
+      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Move to…', 'Move to Trash']); // by hand, it stays where it's put
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
       await waitFor(() => expect(api.trashNote).toHaveBeenCalledWith(41));
     });
@@ -1279,9 +1301,11 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       await waitFor(() => expect(title).toHaveFocus());
 
       expect(screen.getByRole('treeitem', { name: 'Scratch' }).querySelector('svg')).toHaveClass('flow-nav-icon-new');
+      expect(screen.getByRole('treeitem', { name: 'Scratch' }).querySelector('.flow-nav-row')).toHaveClass('flow-nav-note-new'); // its row outlined
       fireEvent.click(screen.getByRole('button', { name: /^Scratch/ }));
       await waitFor(() => expect(api.seen).toHaveBeenCalledWith('note', 41));
       expect(screen.getByRole('treeitem', { name: 'Scratch' }).querySelector('svg')).not.toHaveClass('flow-nav-icon-new');
+      expect(screen.getByRole('treeitem', { name: 'Scratch' }).querySelector('.flow-nav-row')).not.toHaveClass('flow-nav-note-new'); // opened: no outline
     });
 
     it('typing in a note hides the top bar and sidebar; the left or top edge brings both back; pulling the top bar up hides it', async () => {

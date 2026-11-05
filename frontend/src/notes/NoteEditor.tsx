@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 
 import { api } from '../api/client';
 import type { Concept, KnowledgeEntry, NoteBlock, NoteDetail, PromoteRequest } from '../types';
@@ -412,6 +412,34 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
     setEditing(id);
   }
 
+  /**
+   * A click on the page's empty space puts the cursor where you'd expect: below the last line, at its end; beside a
+   * line (in the margin, or over its bullet), in that line. Clicks on the title, on text, or on what's shown under the
+   * outline (a concept page's mentions) keep their own behaviour.
+   */
+  function clickEmptySpace(event: MouseEvent<HTMLDivElement>) {
+    if (event.button !== 0 || !root.current) return;
+    const target = event.target as HTMLElement;
+    const outline = root.current.querySelector<HTMLElement>('.note-outline');
+    const row = target.closest<HTMLElement>('[data-block-row]');
+    const empty = target === root.current || target === outline || (row !== null && (target === row || target.matches('.note-toggle-space, .note-bullet, .note-bullet-none')));
+    if (!empty || !outline) return;
+    const rows = [...outline.querySelectorAll<HTMLElement>('[data-block-row]')];
+    if (!rows.length) return;
+    const y = event.clientY;
+    const below = root.current.querySelector<HTMLElement>('[data-note-after]')?.getBoundingClientRect().top ?? Infinity;
+    const last = rows[rows.length - 1];
+    const hit = row ?? rows.find((item) => { const box = item.getBoundingClientRect(); return y >= box.top && y <= box.bottom; })
+      ?? (y > last.getBoundingClientRect().bottom && y < below ? last : null);
+    const id = hit?.dataset.blockRow;
+    if (!hit || !id) return;
+    event.preventDefault();
+    // Level with a line and left of its text: the start of the line. Anywhere else: its end.
+    const text = hit.querySelector<HTMLElement>('.note-text, .note-input-wrap');
+    const level = y <= hit.getBoundingClientRect().bottom;
+    edit(id, level && text !== null && event.clientX < text.getBoundingClientRect().left ? 0 : 'end');
+  }
+
   function leaveEditor(event: FocusEvent<HTMLDivElement>) {
     if (root.current?.contains(event.relatedTarget as Node | null)) return;
     save();
@@ -689,7 +717,7 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   }
 
   return (
-    <div ref={root} className="note-editor" data-testid="note-editor" onBlur={leaveEditor}>
+    <div ref={root} className="note-editor" data-testid="note-editor" onBlur={leaveEditor} onMouseDown={clickEmptySpace}>
       {header}
       <input
         ref={titleInput}
@@ -803,7 +831,7 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
           );
         })}
       </div>
-      {children}
+      {children && <div data-note-after="">{children}</div>}
     </div>
   );
 }

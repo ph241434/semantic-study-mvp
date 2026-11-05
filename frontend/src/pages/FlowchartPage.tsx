@@ -202,6 +202,25 @@ export function FlowchartPage({
     }).catch(() => undefined);
     return () => { active = false; };
   }, []);
+  // Files shows the notes filed in its folders (and unsorted ones that cite a concept) whatever of the Journal is loaded.
+  const [filesNotes, setFilesNotes] = useState<Note[]>([]);
+  const loadFilesNotes = useRef(() => { api.notesInFiles().then(setFilesNotes).catch(() => undefined); });
+  useEffect(() => {
+    loadFilesNotes.current();
+    return subscribeWorkspaceChanges((change) => { if (change.changes.notes || change.changes.entries) loadFilesNotes.current(); });
+  }, []);
+  // Leaving a note files it by the concepts it shares with a folder (it stays in the Journal too).
+  const leftNote = useRef<number | null>(null);
+  useEffect(() => {
+    const left = leftNote.current;
+    leftNote.current = openNoteId;
+    if (left === null || left === openNoteId) return;
+    api.placeNote(left).then((placed) => {
+      if (placed.notice) emitWorkspaceChange({ changes: { entries: true, flowcharts: false, diagram_ids: [], notes: true }, notice: placed.notice });
+      else setFilesNotes((current) => (current.some((item) => item.id === left && item.folder_id !== placed.note.folder_id) ? current.map((item) => (item.id === left ? placed.note : item)) : current));
+    }).catch(() => undefined);
+  }, [openNoteId]);
+
   function loadMoreNotes() {
     if (!notesMore || loadingNotes.current) return;
     loadingNotes.current = true;
@@ -921,6 +940,8 @@ export function FlowchartPage({
           currentFlowchartId={pageOpen ? null : currentId}
           currentFolderId={noteOpen ? noteDetail?.folder_id ?? null : openConceptId !== null ? null : detail?.flowchart.folder_id ?? null}
           notes={notes}
+          filesNotes={filesNotes}
+          onSortNote={(id) => void api.placeNote(id, true).then((placed) => emitWorkspaceChange({ changes: { entries: true, flowcharts: false, diagram_ids: [], notes: true }, notice: placed.notice ?? `“${placed.note.name}” is sorted automatically again` })).catch((err) => setError(err instanceof Error ? err.message : 'Could not sort the note'))}
           currentNoteId={openNoteId}
           onOpenNote={openNote}
           onCreateNote={(folderId) => void createNote(folderId)}
@@ -948,7 +969,7 @@ export function FlowchartPage({
           onTrashConcept={(id) => api.trashConcept(id)}
           onMoveTo={async (item, folderId, entryId) => {
             if (item.kind === 'concept') { await api.moveConcept(item.id, { folder_id: folderId, entry_id: entryId }); return; }
-            if (item.kind === 'note') { await api.moveNote(item.id, { folder_id: folderId, position: null }); return; }
+            if (item.kind === 'note') { await api.moveNote(item.id, { folder_id: folderId, position: null }); return; } // by hand: it stays there
             await moveSidebarItem(item.kind === 'folder' ? { kind: 'folder', id: item.id, parentId: folderId, position: null } : { kind: 'flowchart', id: item.id, folderId, position: null }, true);
           }}
         />

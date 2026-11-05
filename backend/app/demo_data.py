@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from . import models
 from .concept_service import apply_page
+from .note_filing import place_note
 from .database import current_vault
 from .promote_service import clock_time, journal_name
 
@@ -222,6 +223,27 @@ RENAMED_DAYS = {  # days back: a name of the student's own for that day's note
     37: "Midterm", 9: "Project demo",
 }
 STAR_DAYS = (2, 5, 8)  # days back with a ◇ or + line still waiting to be sent
+# Notes written per subject, the way the app is meant to be used: each one about one topic, so the concepts it links
+# share a folder and the note is filed there (it stays in the Journal by its date too). Named by date and time.
+SUBJECT_NOTES = [  # days back, hour, minute, lines
+    (61, 10, 5, ["Shortest paths, three cases:", "- nonnegative weights → [[Dijkstra's Algorithm]] with a [[Priority Queue]]",
+                 "- negative edges → [[Bellman-Ford]]", "- every edge costs 1 → [[Breadth-First Search]]"]),
+    (54, 14, 30, ["MSTs: [[Kruskal's Algorithm]] sorts edges and needs [[Union-Find]] to skip cycles.",
+                  "[[Prim's Algorithm]] grows one tree instead; both give a [[Minimum Spanning Tree]]."]),
+    (40, 19, 12, ["DP pattern: write the recurrence, then [[Memoization]] or a table.",
+                  "[[Longest Common Subsequence]] and [[Edit Distance]] fill the same kind of 2D table.",
+                  "[[Knapsack Problem]]: rows are items, columns are capacities."]),
+    (27, 11, 48, ["DFS order matters: [[Topological Sort]] is just [[Depth-First Search]] finish times reversed."]),
+    (180, 16, 2, ["Crypto review: [[AES]] is symmetric, [[RSA]] is public key.",
+                  "[[Digital Signature]] = hash then sign, so it needs a [[Hash Function]].",
+                  "[[Public Key Infrastructure]] is what makes the public key trustworthy."]),
+    (215, 9, 25, ["[[Eigenvalue]] first, then each [[Eigenvector]] from the null space.",
+                  "[[Diagonalization]] only works with $n$ independent eigenvectors."]),
+    (140, 21, 40, ["Make It Stick, again: [[Retrieval Practice]] plus [[Spaced Repetition]] for the vocab deck.",
+                   "Mix problem types ([[Interleaving]]) on the next practice set."]),
+    # Two subjects at once: not clear where it goes, so it waits, unsorted.
+    (19, 22, 10, ["Interview prep: explain [[Dijkstra's Algorithm]] and why [[RSA]] is slow."]),
+]
 GENERAL_NOTES = [  # days back, hour, minute, name (None: named by date and time)
     (270, 21, 12, None), (230, 14, 5, "Questions for office hours"), (190, 9, 40, None), (120, 22, 15, "Ideas for a side project"),
     (88, 19, 30, None), (52, 13, 2, None), (30, 20, 45, "Things to ask in the interview"), (12, 8, 55, None), (3, 16, 20, None),
@@ -379,7 +401,7 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
     charts["Solving a DP problem"].is_new = True
     db.flush()
 
-    # Longer notes written in the Journal (notes live only there): lecture notes, problem sets, reading.
+    # Longer notes written in the Journal: lecture notes, problem sets, reading (filed by their concepts below).
     for order, (name, _folder, weeks, lines) in enumerate(FILED_NOTES):
         text = [line.replace("[[", "{{").replace("]]", "}}") for line in lines]
         blocks = []
@@ -454,6 +476,26 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
         db.add(models.Note(name=title, folder_id=None, sort_order=general, blocks=blocks, created_at=when, updated_at=when))
         general += 1
     db.flush()
+    for order, (back, hour, minute, lines) in enumerate(SUBJECT_NOTES):
+        day = today - timedelta(days=back)
+        when = _at(day, hour, minute)
+        blocks = []
+        for line in lines:
+            for concept in CONCEPTS:
+                line = line.replace("[[" + concept + "]]", cite(concept))
+            bullet = line.startswith("- ")
+            blocks.append(_line(ids, line[2:] if bullet else line, style=None if bullet else "text"))
+        db.add(models.Note(name=f"{journal_name(day)} {clock_time(hour, minute)}", folder_id=None, sort_order=200 + order, blocks=blocks,
+                           created_at=when, updated_at=when))
+    db.flush()
+    # One note the student filed themselves (it cites no concepts, so filing by concepts wouldn't place it).
+    career = db.query(models.Note).filter(models.Note.name == "Internship applications").one()
+    career.folder_id, career.filed_by_hand = folders["Career"].id, True
+    # Then every note is filed by the concepts it shares, as the app does when you leave a note.
+    for note in db.query(models.Note).filter(models.Note.filed_by_hand.is_(False)).order_by(models.Note.id).all():
+        place_note(db, note)
+    db.flush()
+    filed = db.query(models.Note).filter(models.Note.folder_id.isnot(None)).count()
 
     # A couple of things in Trash.
     scratch = models.Note(name="scratch", folder_id=None, sort_order=99, blocks=[{"id": ids(), "text": "asdf", "depth": 0, "collapsed": False}],
@@ -469,7 +511,8 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
         item.deleted_at, item.trash_batch_id = batch.deleted_at, batch.id
     db.commit()
     return {
-        "daily_notes": daily_count, "general_notes": general, "longer_notes": len(FILED_NOTES), "folders": len(FOLDERS),
+        "daily_notes": daily_count, "general_notes": general, "longer_notes": len(FILED_NOTES), "subject_notes": len(SUBJECT_NOTES),
+        "filed_notes": filed, "folders": len(FOLDERS),
         "concepts": len(CONCEPTS), "flowcharts": len(charts), "relationships": db.query(models.Relationship).filter(
             models.Relationship.source_concept_id.in_([concept.id for concept in concepts.values()])).count(),
         "promotions": db.query(models.Promotion).count(), "waiting_to_send": len(STAR_DAYS), "in_trash": 2,

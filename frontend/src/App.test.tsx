@@ -21,6 +21,8 @@ vi.mock('./flowchart/FlowchartCanvas', () => ({
 vi.mock('./api/client', () => ({
   api: {
     notes: vi.fn(),
+    notesInFiles: vi.fn(),
+    placeNote: vi.fn(),
     knowledge: vi.fn(),
     graph: vi.fn(),
     flowcharts: vi.fn(),
@@ -107,6 +109,7 @@ describe('App top-level navigation', () => {
     vi.mocked(api.concepts).mockResolvedValue([]);
     vi.mocked(api.relationships).mockResolvedValue([]);
     vi.mocked(api.notes).mockResolvedValue([]);
+    vi.mocked(api.notesInFiles).mockResolvedValue([]);
     vi.mocked(api.vaults).mockResolvedValue([{ id: 1, name: 'My vault', sort_order: 0 }]);
     // The app starts on today's note; most tests here are about the canvas, so that request fails quietly.
     vi.mocked(api.journalToday).mockRejectedValue(new Error('offline'));

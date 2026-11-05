@@ -23,7 +23,15 @@ def test_the_demo_vault_is_lived_in_kept_apart_and_rebuildable(client: TestClien
     assert len([item for item in journal if item["journal_date"]]) > 100 and len(months) >= 9  # most of a year
     assert any(item["journal_date"] is None for item in journal)  # general notes too
     assert sum(item["send_count"] for item in journal) == 3  # ◇ and + lines still waiting
-    assert all(item["folder_id"] is None for item in client.get("/notes", headers=headers).json())  # notes live only in the Journal
+    # Notes are filed by the concepts they share: subject notes land in their folders, a mixed one waits unsorted.
+    notes = client.get("/notes", headers=headers).json()
+    folder_names = {entry["id"]: entry["name"] for entry in client.get("/knowledge", headers=headers).json() if entry["entry_type"] == "folder"}
+    filed = {folder_names.get(item["folder_id"]) for item in notes if item["folder_id"] is not None}
+    assert {"Graphs", "Dynamic Programming", "Cryptography", "Linear Algebra", "Reading", "Career"} <= filed
+    assert next(item for item in notes if item["name"] == "Internship applications")["filed_by_hand"] is True
+    unsorted = [item for item in client.get("/notes", params={"files": True}, headers=headers).json() if item["folder_id"] is None]
+    assert unsorted  # not sure where these go
+    assert len(notes) > len(client.get("/notes", params={"files": True}, headers=headers).json())  # notes citing nothing: only the Journal
 
     entries = client.get("/knowledge", headers=headers).json()
     concepts = client.get("/concepts", headers=headers).json()

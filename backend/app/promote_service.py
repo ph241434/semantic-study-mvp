@@ -81,8 +81,8 @@ def today_note(db: Session, day: date, name: str | None = None) -> models.Note:
 
 
 def journal(db: Session) -> list[models.Note]:
-    """Daily notes and general (unfiled) notes, newest first."""
-    notes = db.query(models.Note).filter((models.Note.journal_date.isnot(None)) | (models.Note.folder_id.is_(None))).all()
+    """Every note, newest first: the Journal lists them all by date, filed into a folder or not."""
+    notes = db.query(models.Note).all()
     return sorted(notes, key=lambda note: (note.journal_date or note.created_at.date(), note.created_at), reverse=True)
 
 

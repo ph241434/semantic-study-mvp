@@ -453,6 +453,32 @@ describe('NoteEditor', () => {
     });
   });
 
+  describe('clicking the empty page', () => {
+    it('below the last line puts the cursor at its end; over a bullet, in that line; on the title or text, nothing extra', () => {
+      setup([block('a', 'First'), block('b', 'Last line')]);
+      fireEvent.mouseDown(screen.getByTestId('note-editor'), { button: 0, clientX: 300, clientY: 500 });
+      expect(input()).toHaveValue('Last line');
+      expect(input()).toHaveFocus();
+      expect(input().selectionStart).toBe('Last line'.length);
+
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      fireEvent.mouseDown(bullets()[0].querySelector('.note-bullet')!, { button: 0, clientX: 300, clientY: 0 });
+      expect(input()).toHaveValue('First');
+
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      fireEvent.mouseDown(screen.getByRole('textbox', { name: 'Note title' }), { button: 0, clientY: 0 });
+      expect(screen.queryByRole('textbox', { name: 'Bullet text' })).not.toBeInTheDocument(); // the title keeps the click
+      fireEvent.mouseDown(screen.getByTestId('note-editor'), { button: 2, clientY: 500 });
+      expect(screen.queryByRole('textbox', { name: 'Bullet text' })).not.toBeInTheDocument(); // a right-click doesn't edit
+    });
+
+    it('leaves what is shown under the outline alone', () => {
+      setup([block('a', 'Only line')], { children: <section data-testid="under">Mentioned in</section> });
+      fireEvent.mouseDown(screen.getByTestId('under'), { button: 0, clientY: 500 });
+      expect(screen.queryByRole('textbox', { name: 'Bullet text' })).not.toBeInTheDocument();
+    });
+  });
+
   describe('the / menu', () => {
     const menu = () => screen.queryByRole('listbox', { name: 'Commands' });
 

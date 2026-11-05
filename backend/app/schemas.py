@@ -658,6 +658,15 @@ class NoteRead(BaseModel):
     journal_date: date | None = None
     send_count: int = 0
     is_new: bool = False
+    filed_by_hand: bool = False
+
+
+class NotePlaced(BaseModel):
+    """A note after automatic filing: where it is now, and a notice when it moved into a folder."""
+
+    note: NoteRead
+    folder_name: str | None = None
+    notice: str | None = None
 
 
 class NoteDetail(NoteRead):

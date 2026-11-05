@@ -309,9 +309,13 @@ export type Note = {
   /** Special bullets still waiting to be sent. */
   send_count?: number;
   is_new?: boolean;
+  /** Put in its folder (or left unsorted) by hand: automatic filing leaves it there. */
+  filed_by_hand?: boolean;
 };
 
 export type NoteDetail = Note & { blocks: NoteBlock[] };
+/** A note after automatic filing: where it is now, and a notice when it moved into a folder. */
+export type NotePlaced = { note: Note; folder_name: string | null; notice: string | null };
 
 export type PromoteKind = 'concept' | 'note' | 'concept_addition' | 'flowchart';
 /** Without a folder, auto files it by its connections (the default); auto false means the Inbox. */

@@ -1,227 +1,67 @@
 # Semantic Study
 
-Semantic Study is a local-first learning application for organizing knowledge into a simple filesystem and opening individual concepts as semantic graphs.
+Semantic Study is a local-first study app. You write notes the way you normally would, the concepts in them become linked pages of their own, and the app files everything into a simple folder structure by what it shares. From there, the same notes and concepts can be seen in different visual forms and practised with different learning modes.
 
-The current prototype separates **organization** from **meaning**:
+## Project Statement
 
-- the filesystem organizes broad subjects into folders and concept files;
-- the semantic graph shows how concepts relate to one another;
-- Study mode turns graph structure into lightweight retrieval practice.
+**The goal is a bare-bones, simple structure** — a journal, folders, and concept pages, with as few popups and controls as possible — that carries:
 
-The goal is to keep large knowledge domains easy to browse while using graphs only where relationships between concepts are useful for learning.
+1. **Different visual representations of notes.** The same material can be read as a written note, a concept page, or a flowchart of steps, and more views can be added on the same data.
+2. **An interaction system between notes and the concepts in them.** Writing `[[Heap]]` or `/link` in a note links a concept; `/new` and `/add` send lines into concept pages; `/uses [[…]]` and `/algorithm` give a concept its relationships and kind. Concepts show every note and step that mentions them, and notes are filed by the concepts they share.
+3. **Learning devices for systems and processes.** Once notes, concepts and their relationships are in place, the app turns them into ways of learning a system or process intuitively, through separate learning-method modes (recall of flowchart steps is the first).
 
-## Current Scope
+Everything else is kept out of the way: plain indicators, no glow or motion, and nothing on screen that doesn't do something.
 
-The current frontend is centered on two views.
+## Current Path
 
-### 1. Knowledge filesystem
+Where the project is now, in the order things were built:
 
-Knowledge is organized with folders and concept files.
+- **Journal first.** The app opens on today's note. Notes are plain lines (`- ` makes a bullet), named by the date and time they were started (`11/5/2026 9:12 A`), and listed by date.
+- **Notes per subject, filed by their concepts.** A note is meant to be about one subject rather than a whole day. When you leave a note it is filed into the Files folder that holds most of the concepts it links (the most specific one), and stays in the Journal by its date too. Concepts only in the Inbox get a folder of their own, named after the most connected one. When it isn't clear, the note waits under Inbox, unsorted. A note moved by hand stays where it's put.
+- **Concepts made inline.** `/new` turns a line into a ◇ line that becomes a concept page (with a faded `concept{folder}` guess); `/add` makes a + line that adds to an existing concept. They're sent when you move on, with a notice and Ctrl+Z, no popup.
+- **Concept pages** read like journal notes: the name, its summary as the first line, then plain lines. `/uses [[…]]` (and the other relationship commands) link it to other concepts, `/algorithm`, `/definition` and the other kinds say what it is. Below: where it came from, what other concepts say about it, and every note, page and step that mentions it.
+- **One `/` menu** for every command, and **Settings › Commands and shortcuts** lists them all with the keyboard shortcuts.
+- **Flowcharts** in Files show processes as steps and arrows; a step can open a more detailed flowchart and link to concepts.
+- **Memory recall** (optional, in Settings) is the first learning mode: it hides the flowchart steps you've gone longest without seeing and asks you to recall them.
+- **Notebooks** keep separate sets of notes and files; a demo notebook ("a year of study") shows the app as someone would use it over months.
 
-```text
-Knowledge
-├── Algorithms/
-├── Cybersecurity/
-├── Operating Systems/
-└── Databases/
-```
+## Next
 
-Folders are organizational only. A concept file points to an existing semantic `Concept` record rather than duplicating it.
+- More visual representations built from the same notes and concepts.
+- Richer interaction between a note and the concepts in it.
+- Learning-method modes beyond recall, each aimed at understanding how a system or process works rather than memorising facts.
 
-For example:
-
-```text
-Cybersecurity/
-└── Cryptography/
-    ├── Asymmetric Encryption
-    ├── Symmetric Encryption
-    ├── Hashing
-    ├── Digital Signatures
-    ├── Certificates
-    └── PKI
-```
-
-Opening a concept file transitions into its semantic graph.
-
-### 2. Semantic concept graph
-
-A concept graph shows the selected concept and its directly relevant semantic neighborhood.
-
-Example:
+## How It's Organized
 
 ```text
-          Asymmetric Encryption
-             USES       USES
-              /           \
-       Public Key      Private Key
-              \           /
-            ENCRYPTS   DECRYPTS
-                  \     /
-                 Ciphertext
+Journal   = every note, by date (your rough drafts, one per subject)
+Files     = folders holding concept pages, flowcharts, and the notes filed by their concepts
+Concepts  = shared pages linked from notes, pages and flowchart steps, with typed relationships
+Modes     = ways of learning from all of the above (recall today; more to come)
 ```
 
-The graph is intentionally focused rather than recursively expanding the entire knowledge base.
-
-Graph nodes can behave in three ways:
-
-- **Linked concept** — opens another concept graph.
-- **Description node** — opens a short explanation without navigating away.
-- **Leaf concept** — displays the concept description when there are no relationships to visualize.
-
-Breadcrumbs preserve the navigation path between the filesystem and concept graphs.
-
-## Study Mode
-
-Concept graphs support two modes:
-
-- **Explore** — displays the graph normally.
-- **Study** — hides information and asks the learner to retrieve it.
-
-Study prompts currently cover:
-
-- **Node retrieval** — identify the missing concept.
-- **Relationship retrieval** — identify the relationship between two concepts.
-- **Structural retrieval** — recall another concept involved in the graph.
-
-The interface provides reveal and next-step controls for moving through retrieval prompts.
-
-## Graph Layout
-
-Semantic graphs use a **Fruchterman–Reingold-style force-directed layout implemented with `d3-force`**.
-
-The layout combines:
-
-- repulsion between nodes;
-- attraction between connected nodes;
-- collision handling to reduce overlap;
-- centering forces;
-- stronger anchoring for the root concept.
-
-Initial node positions are seeded deterministically from concept IDs, and the simulation runs for a bounded number of ticks. This keeps graph layouts stable across repeated visits while still allowing the force system to organize the graph.
-
-React Flow is used to render the graph UI.
-
-## Data Model
-
-The application keeps filesystem organization separate from semantic graph data.
-
-### `KnowledgeEntry`
-
-Represents an item in the filesystem.
-
-```text
-KnowledgeEntry
-├── id
-├── parent_id
-├── name
-├── entry_type     # folder | concept
-├── concept_id     # null for folders
-└── sort_order
-```
-
-A concept entry references an existing `Concept` through `concept_id`.
-
-### `Concept`
-
-Represents one semantic concept.
-
-Examples:
-
-```text
-Asymmetric Encryption
-Public Key
-Private Key
-Ciphertext
-Digital Signature
-Certificate
-```
-
-### `Relationship`
-
-Connects two concepts with a labeled semantic relationship.
-
-Examples:
-
-```text
-Asymmetric Encryption --USES--> Public Key
-Public Key --ENCRYPTS--> Ciphertext
-Private Key --DECRYPTS--> Ciphertext
-```
-
-Because organization and semantics are separate, the same concept can participate in many semantic contexts without being duplicated.
-
-## Architecture
-
-```text
-Browser
-  |
-  v
-React frontend
-  |
-  +-- KnowledgePage.tsx
-  |     filesystem browsing
-  |
-  +-- GraphPage.tsx
-  |     concept navigation
-  |     Explore / Study modes
-  |
-  +-- GraphCanvas.tsx
-  |     graph rendering
-  |
-  +-- graph/layout.ts
-        d3-force layout
-          |
-          v
-      API client
-          |
-          v
-FastAPI backend
-  |
-  +-- /knowledge
-  +-- /graph/{concept_id}
-  +-- concept / relationship APIs
-          |
-          v
-      SQLAlchemy
-          |
-          v
-        SQLite
-```
+`KnowledgeEntry` rows make up the folder tree; a concept file points at a `Concept` rather than copying it, so one concept can appear in many places. `Note` rows hold the journal (with `folder_id` for where a note is filed); `Flowchart`, `FlowNode` and `FlowEdge` hold processes; `Relationship` rows connect concepts and are kept in step with the `/uses [[…]]` lines on concept pages.
 
 ## Project Structure
 
 ```text
 semantic-study-mvp/
-├── backend/
+├── backend/            FastAPI + SQLAlchemy + SQLite
 │   ├── app/
-│   │   ├── routers/
-│   │   │   ├── knowledge.py
-│   │   │   ├── graph.py
-│   │   │   ├── concepts.py
-│   │   │   └── relationships.py
-│   │   ├── crud.py
-│   │   ├── database.py
-│   │   ├── graph_service.py
-│   │   ├── main.py
-│   │   ├── models.py
-│   │   ├── schemas.py
-│   │   └── seed.py
-│   ├── tests/
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── api/
-│   │   │   └── client.ts
-│   │   ├── components/
-│   │   │   └── GraphCanvas.tsx
-│   │   ├── graph/
-│   │   │   └── layout.ts
-│   │   ├── pages/
-│   │   │   ├── KnowledgePage.tsx
-│   │   │   └── GraphPage.tsx
-│   │   ├── App.tsx
-│   │   └── types/
-│   └── package.json
+│   │   ├── routers/            notes, journal, concepts, knowledge, flowcharts, vaults, workspace, …
+│   │   ├── note_filing.py      filing notes by the concepts they share
+│   │   ├── promote_service.py  sending ◇ / + lines into concepts, filing concepts
+│   │   ├── concept_service.py  concept pages, relationships, kinds
+│   │   ├── migrations.py       small additive upgrades, each backing the database up first
+│   │   └── demo_data.py        the demo notebook (python -m app.demo_data)
+│   └── tests/
+├── frontend/           React + TypeScript + Vite
+│   └── src/
+│       ├── pages/FlowchartPage.tsx   the workspace: sidebar, notes, concept pages, flowcharts
+│       ├── notes/                    the note editor, / menu, concept links, maths
+│       ├── flowchart/                sidebar (Journal / Files) and flowchart canvas
+│       ├── concepts/                 concept pages
+│       └── workspace/                settings, help, search, trash, undo
 └── README.md
 ```
 
@@ -269,7 +109,7 @@ Start the API:
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-The backend creates the SQLite database automatically and loads seed data when the database is empty.
+The backend creates the SQLite database automatically. Upgrades to an existing database are additive and back it up first.
 
 ## Frontend Setup
 
@@ -338,35 +178,14 @@ PATCH  /relationships/{id}
 DELETE /relationships/{id}
 ```
 
-The backend also contains earlier study, question, dashboard, and search APIs. The current frontend prototype is primarily focused on the filesystem, semantic graph, and graph-based retrieval workflow.
+The backend also has notes (`/notes`, `/journal/today`, `/notes/{id}/promote`, `/notes/{id}/place`), flowcharts, notebooks (`/vaults`), search, trash and undo (`/workspace/…`) APIs. Earlier study, question and graph APIs remain from the first prototype.
 
-## Seed Data
+## Demo Notebook
 
-The current seed data is designed to demonstrate the filesystem/semantic-graph split.
-
-It includes broad organizational areas such as:
-
-- Algorithms
-- Cybersecurity
-- Operating Systems
-- Databases
-
-The cybersecurity content includes graph-ready concepts such as asymmetric encryption, public/private keys, ciphertext, digital signatures, certificates, and PKI.
-
-The seed also includes relationships between visible concepts so process-oriented graphs can express connections such as:
-
-```text
-Public Key --ENCRYPTS--> Ciphertext
-Private Key --DECRYPTS--> Ciphertext
-```
-
-To rebuild the local seed database, stop the backend, delete the SQLite database, and restart the API.
-
-From `backend`:
+A second notebook, "Demo notebook · a year of study", shows the app as someone would use it: about a year of journal notes, subject notes filed into their folders, concept pages, flowcharts and recall history. Rebuild it (it only ever touches the demo notebook) from `backend`:
 
 ```powershell
-Remove-Item .\semantic_study.db
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m app.demo_data
 ```
 
 ## Testing
@@ -391,17 +210,3 @@ Production frontend build:
 cd .\frontend
 pnpm build
 ```
-
-## Current Design Direction
-
-The project is currently a learning and visualization prototype.
-
-The central design principle is:
-
-```text
-filesystem = where knowledge is organized
-semantic graph = how knowledge is related
-study mode = how relationships are retrieved from memory
-```
-
-The force-directed layout is intentionally experimental and may be replaced or refined as the graph interaction model develops.

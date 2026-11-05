@@ -55,7 +55,7 @@ def run_migrations(engine: Engine) -> None:
     rename_daily_notes(engine)
     ensure_new_flags(engine)
     rename_first_notebook(engine)
-    move_filed_notes_to_journal(engine)
+    ensure_note_filing(engine)
     concept_pages_as_text(engine)
     short_note_times(engine)
 
@@ -258,8 +258,8 @@ def rename_first_notebook(engine: Engine) -> None:
 
 
 def move_filed_notes_to_journal(engine: Engine) -> Path | None:
-    """Notes live only in the Journal now: any note still filed in a folder becomes a general note there, keeping its
-    name and dates. Backs the database up first; does nothing once none are left."""
+    """(No longer run: notes are filed into folders by their concepts again, see note_filing.) Once moved every note
+    filed in a folder back to the Journal. Backs the database up first; does nothing once none are left."""
     inspector = inspect(engine)
     if "notes" not in inspector.get_table_names() or "folder_id" not in {column["name"] for column in inspector.get_columns("notes")}:
         return None
@@ -319,4 +319,15 @@ def short_note_times(engine: Engine) -> Path | None:
     backup = backup_database(engine, "short-note-times")
     with engine.begin() as connection:
         connection.execute(text("UPDATE notes SET name = :name WHERE id = :id"), renames)
+    return backup
+
+
+def ensure_note_filing(engine: Engine) -> Path | None:
+    """``filed_by_hand`` on notes: a note put in a folder by hand stays there. Additive; backs up first."""
+    inspector = inspect(engine)
+    if "notes" not in inspector.get_table_names() or "filed_by_hand" in {column["name"] for column in inspector.get_columns("notes")}:
+        return None
+    backup = backup_database(engine, "note-filing-column")
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE notes ADD COLUMN filed_by_hand BOOLEAN NOT NULL DEFAULT 0"))
     return backup

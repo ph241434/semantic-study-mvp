@@ -109,6 +109,7 @@ describe('FlowNavigator: Journal and Files', () => {
 
   it('counts flowcharts / concepts on folders, with a plain green number for what is new, green new names, and orders by Recent', () => {
     renderNav(journalProps({
+      notes: journalNotes.filter((note) => note.folder_id === null), // stamped with today's time: they'd decide the Recent order
       entries: [
         { ...folder(7, 'Algorithms', null), created_at: '2026-01-01T00:00:00' },
         { ...folder(8, 'Graphs', 7), created_at: '2026-01-02T00:00:00' },
@@ -183,8 +184,33 @@ describe('FlowNavigator: Journal and Files', () => {
     expect(order().slice(0, 2)).toEqual(['INBOX', '—']);
   });
 
+  it('files notes into their folders in Files, unsorted ones under the Inbox, and keeps every note in the Journal', () => {
+    const filed = { id: 31, name: 'Shortest paths lecture', folder_id: 7, sort_order: 0, created_at: created, updated_at: '', journal_date: null };
+    const mine = { ...filed, id: 32, name: 'My picks', filed_by_hand: true };
+    const unsure = { ...filed, id: 33, name: 'Mixed day', folder_id: null };
+    const onSortNote = vi.fn();
+    renderNav(journalProps({ notes: [...journalNotes, filed, mine, unsure], filesNotes: [filed, mine, unsure], onSortNote }));
+    const journal = screen.getByRole('tree', { name: 'Journal' });
+    for (const name of ['Shortest paths lecture', 'My picks', 'Mixed day']) expect(within(journal).getByRole('treeitem', { name })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Files/ }));
+    const files = screen.getByRole('tree', { name: 'Folders, flowcharts, and concepts' });
+    const algorithms = within(files).getByRole('treeitem', { name: 'Algorithms' });
+    expect(within(algorithms).getByRole('treeitem', { name: 'Shortest paths lecture' })).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Inbox' })).getByRole('treeitem', { name: 'Mixed day' })).toBeInTheDocument();
+    expect(within(files).queryByRole('treeitem', { name: 'Old day' })).not.toBeInTheDocument(); // cites nothing: only in the Journal
+
+    fireEvent.contextMenu(within(algorithms).getByRole('button', { name: 'Shortest paths lecture' }));
+    expect(screen.queryByRole('menuitem', { name: 'Sort automatically' })).not.toBeInTheDocument(); // filed automatically
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.contextMenu(within(algorithms).getByRole('button', { name: 'My picks' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sort automatically' }));
+    expect(onSortNote).toHaveBeenCalledWith(32);
+  });
+
   it('has no switch and no journal without the journal actions', () => {
-    renderNav({ notes: [{ id: 1, name: 'Loose', folder_id: null, sort_order: 0, created_at: '', updated_at: '' }] });
+    const loose = { id: 1, name: 'Loose', folder_id: null, sort_order: 0, created_at: '', updated_at: '' };
+    renderNav({ notes: [loose], filesNotes: [loose] });
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     expect(screen.getByRole('treeitem', { name: 'Loose' })).toBeInTheDocument();
   });

@@ -354,6 +354,8 @@ class Note(VaultScoped, Trashable, Base):
     is_new = Column(Boolean, nullable=False, default=False, server_default="0")
     # Set for a daily note: the journal day it belongs to.
     journal_date = Column(Date, nullable=True, index=True)
+    # Put in a folder (or left unsorted) by hand: automatic filing leaves it there until asked to sort it again.
+    filed_by_hand = Column(Boolean, nullable=False, default=False, server_default="0")
 
     @property
     def send_count(self) -> int:

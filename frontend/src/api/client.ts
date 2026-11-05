@@ -1,41 +1,4 @@
-import type {
-  Concept,
-  ConceptMentions,
-  ConceptType,
-  Dashboard,
-  FlowEdge,
-  FlowEdgeType,
-  FlowNode,
-  FlowNodeType,
-  Flowchart,
-  FlowchartDetail,
-  GraphResponse,
-  GraphView,
-  GraphViewDetail,
-  GraphViewEdge,
-  GraphViewNode,
-  GraphViewNodeType,
-  KnowledgeEntry,
-  FlowNodeMemory,
-  Note,
-  NoteBlock,
-  NoteDetail,
-  PromoteRequest,
-  PromoteResult,
-  PromoteSuggestion,
-  PromotionOrigin,
-  Question,
-  Rating,
-  RecallPlan,
-  RecallRecommendation,
-  RecallReviewItem,
-  ReconstructionResponse,
-  Relationship,
-  ReviewResponse,
-  TrashItem,
-  Vault,
-  WorkspaceSearchResult,
-} from '../types';
+import type { Concept, ConceptMentions, ConceptType, Dashboard, Flowchart, FlowchartDetail, FlowEdge, FlowEdgeType, FlowNode, FlowNodeMemory, FlowNodeType, GraphResponse, GraphView, GraphViewDetail, GraphViewEdge, GraphViewNode, GraphViewNodeType, KnowledgeEntry, Note, NoteBlock, NoteDetail, NotePlaced, PromoteRequest, PromoteResult, PromoteSuggestion, PromotionOrigin, Question, Rating, RecallPlan, RecallRecommendation, RecallReviewItem, ReconstructionResponse, Relationship, ReviewResponse, TrashItem, Vault, WorkspaceSearchResult } from '../types';
 import { currentVaultId } from '../workspace/vaultSetting';
 import { beginWorkspaceEdit, captureHistoryContext, emitWorkspaceChange, historyStore, recordHistory, workspaceSession, type WorkspaceChanges } from '../workspace/history';
 
@@ -243,6 +206,10 @@ export const api = {
   moveNote: (id: number, payload: { folder_id: number | null; position: number | null }) =>
     request<Note>(`/notes/${id}/move`, { method: 'POST', body: JSON.stringify(payload) }, true),
   trashNote: (id: number) => request<void>(`/notes/${id}`, { method: 'DELETE' }, true),
+  /** The notes Files shows: filed in a folder, or unsorted but citing a concept. */
+  notesInFiles: () => request<Note[]>('/notes?files=true'),
+  /** Files a note by the concepts it shares with a folder (when you leave it); again: stop keeping it where it was put by hand. */
+  placeNote: (id: number, again = false) => request<NotePlaced>(`/notes/${id}/place${again ? '?again=true' : ''}`, { method: 'POST' }),
   /** Today's daily note (the browser's local date), created on first use. */
   journalToday: (day: string, name?: string) => request<NoteDetail>('/journal/today', { method: 'POST', body: JSON.stringify({ date: day, ...(name ? { name } : {}) }) }),
   promoteSuggestion: (noteId: number, blockId: string) => request<PromoteSuggestion>(`/notes/${noteId}/blocks/${encodeURIComponent(blockId)}/suggestion`),

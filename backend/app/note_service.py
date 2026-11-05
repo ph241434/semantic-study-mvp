@@ -51,8 +51,10 @@ def update_note(db: Session, note: models.Note, note_in: schemas.NoteUpdate) -> 
 
 
 def move_note(db: Session, note: models.Note, move_in: schemas.NoteMove) -> models.Note:
-    """Move a note into a folder (or to the top level), at position among that folder's notes (None appends)."""
+    """Move a note into a folder (or out of one, unsorted), at position among that folder's notes (None appends).
+    Moved by hand, it stays there: automatic filing leaves it alone until asked to sort it again."""
     _require_folder(db, move_in.folder_id)
+    note.filed_by_hand = True
     siblings = [item for item in _folder_notes(db, move_in.folder_id) if item.id != note.id]
     position = len(siblings) if move_in.position is None else min(move_in.position, len(siblings))
     siblings.insert(position, note)

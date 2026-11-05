@@ -11,6 +11,8 @@
 ::-webkit-scrollbar-button { display: none; }
 
 :root {
+  /* Slash commands and code: a coding font. */
+  --code-font: ui-monospace, "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace;
   color: #22221f;
   background: #f8f7f2;
   font-family: Inter, ui-sans-serif, system-ui, "Segoe UI", sans-serif;
@@ -1446,7 +1448,9 @@ textarea {
 .command-guide-rows dt { color: #ececec; }
 .command-guide-rows dd { margin: 0; color: #a8a8a8; }
 .command-guide kbd, .command-guide code { display: inline-block; margin: 0 2px 2px 0; padding: 0 5px; border: 1px solid #3a3a3a; border-radius: 4px; background: #202020; color: #e0e0e0; font: inherit; font-size: 12px; line-height: 18px; }
+.command-guide code { font-family: var(--code-font); }
 .command-guide-list { display: inline; }
+.command-guide-example { margin: 0 0 12px; padding: 10px 12px; border: 1px solid #2c2c2c; border-radius: 8px; background: #161616; color: #d6d6d6; font-family: var(--code-font); font-size: 12px; line-height: 1.6; white-space: pre; overflow-x: auto; }
 @media (max-width: 560px) { .command-guide-rows > div { grid-template-columns: 1fr; gap: 2px; } }
 .workspace-help-dialog { color-scheme: dark; scrollbar-color: #636363 #191919; scrollbar-width: thin; }
 .workspace-help-dialog::-webkit-scrollbar { width: 8px; }
@@ -1658,8 +1662,8 @@ textarea {
   opacity: 0.4;
 }
 
-/* A note you haven't opened yet: its row is outlined in green until you do. */
-.flow-nav-row.flow-nav-note-new {
+/* A note or concept you haven't opened yet: its row is outlined in green until you do. */
+.flow-nav-row.flow-nav-row-new {
   box-shadow: inset 0 0 0 1px rgba(111, 207, 143, 0.75);
 }
 
@@ -2066,7 +2070,7 @@ textarea {
 .note-editor { position: absolute; inset: 0; overflow-y: auto; padding: 28px clamp(16px, 6vw, 72px) 96px; color: #e9e9e9; font-size: 15px; line-height: 1.6; }
 .note-title { display: block; width: 100%; max-width: 760px; margin: 0 auto 18px; padding: 4px 0; border: 0; border-bottom: 1px solid transparent; background: transparent; color: #f6f6f6; font: inherit; font-size: 26px; font-weight: 700; line-height: 1.3; outline: none; }
 .note-title:focus { border-bottom-color: #505050; }
-.note-outline { max-width: 760px; margin: 0 auto; }
+.note-outline { max-width: 760px; margin: 0 auto; font-family: "Times New Roman", Times, serif; font-size: 1.07em; }
 .note-block { position: relative; display: flex; align-items: flex-start; min-height: 28px; }
 .note-toggle, .note-toggle-space { flex-shrink: 0; width: 6px; height: 26px; }
 .note-toggle { display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 4px; background: none; color: #7b7b7b; cursor: pointer; opacity: 0.6; }
@@ -2100,7 +2104,9 @@ textarea {
 .flow-mentions button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); }
 .flow-mentions button svg { flex-shrink: 0; margin-top: 3px; color: #b4b4b4; }
 .flow-mentions strong { display: block; font-size: 13px; color: #f1f1f1; }
-.flow-mentions small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; color: #b3b3b3; }
+/* A mention shows in full: its whole line and the lines written under it. */
+.flow-mentions small { display: block; font-size: 12.5px; line-height: 1.5; color: #c4c4c4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.flow-mentions small.flow-mention-under { color: #a6a6a6; }
 .flow-mentions-empty { margin: 0; font-size: 12px; color: #989898; }
 .note-block-flash { animation: note-flash 1.8s ease-out; border-radius: 6px; }
 @keyframes note-flash { 0%, 40% { background: rgba(181, 181, 181, 0.18); } 100% { background: transparent; } }
@@ -2114,7 +2120,7 @@ textarea {
 .slash-menu-group:first-child { padding-top: 3px; }
 .slash-menu-item { display: flex; align-items: baseline; gap: 12px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
 .slash-menu-item[aria-selected='true'] { background: rgba(255, 255, 255, 0.08); }
-.slash-menu-command { flex-shrink: 0; color: #ececec; }
+.slash-menu-command { flex-shrink: 0; color: #ececec; font-family: var(--code-font); font-size: 12.5px; }
 .slash-menu-hint { min-width: 0; margin-left: auto; overflow: hidden; color: #8f8f8f; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .concept-page-sections { max-width: 760px; margin: 28px auto 0; }
 .concept-page-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 18px; color: #a0a0a0; font-size: 12.5px; }
@@ -2334,3 +2340,22 @@ button.note-bullet-send { animation: none; text-shadow: 0 0 6px rgba(245, 207, 9
 /* The end of a Journal that has more to load: a quiet text button (scrolling to it loads more by itself). */
 .flow-nav-more { display: block; width: 100%; margin: 6px 0 10px; padding: 4px 12px; border: 0; background: none; color: rgba(248, 247, 242, 0.42); font: inherit; font-size: 11.5px; text-align: left; cursor: pointer; }
 .flow-nav-more:focus-visible { outline: 2px solid #b5b5b5; outline-offset: -2px; }
+
+/* A flowchart written on a concept page, drawn in a box under its /flowchart line. */
+.flow-box { position: relative; margin: 4px 0 10px 28px; border: 1px solid #333; border-radius: 10px; background: #111; overflow: hidden; }
+.flow-box .react-flow { background: transparent; }
+.flow-box-empty { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border: 0; background: none; color: #8a8a8a; font: inherit; font-size: 13px; cursor: text; }
+.flow-box-open { position: absolute; top: 8px; right: 8px; z-index: 5; padding: 3px 10px; border: 1px solid #3a3a3a; border-radius: 6px; background: #1c1c1c; color: #d6d6d6; font: inherit; font-size: 12px; cursor: pointer; }
+.flow-box-open:hover { color: #fff; border-color: #505050; }
+/* A command being typed at the start of a line, and a step's kind (/io, /end…), are in the coding font. */
+.note-input.note-input-command, .note-ghost.note-ghost-command { font-family: var(--code-font); font-size: 0.93em; }
+/* While a command is being written, the line is drawn over the textarea so the unfinished part can stand out. */
+.note-input.note-input-overlaid { color: transparent; caret-color: #f6f6f6; }
+.note-ghost.note-pending-line { color: #f6f6f6; }
+.note-pending { color: #dcb46e; background: rgba(220, 180, 110, 0.12); border-radius: 3px; }
+.note-slash { font-family: var(--code-font); font-size: 0.9em; color: #9a9a9a; margin-right: 0.4em; }
+
+/* A flowchart that mentions the concept: the /flowchart lines that build it, then its drawing. */
+.flow-mention-flowchart { margin-bottom: 10px; }
+.flow-mention-formula { margin: 2px 6px 6px 6px; padding: 8px 10px; border: 1px solid #2c2c2c; border-radius: 8px; background: #151515; color: #cfcfcf; font-family: var(--code-font); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.flow-mention-flowchart .flow-box { margin: 0 6px; }

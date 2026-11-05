@@ -20,6 +20,7 @@ import { OriginLine } from '../notes/OriginLine';
 import { NoteEditor } from '../notes/NoteEditor';
 import type { NewConcept } from '../notes/ConceptDraft';
 import { ConceptPage } from '../concepts/ConceptPage';
+import { FlowchartBox } from '../concepts/FlowchartBox';
 
 type Props = {
   entries: KnowledgeEntry[];
@@ -83,6 +84,8 @@ export function FlowchartPage({
   const viewStates = externalViewStates ?? ownViewStates.current;
 
   const [flowcharts, setFlowcharts] = useState<Flowchart[]>([]);
+  // Bumped each time the open note saves, so a flowchart drawn in it follows the text.
+  const [noteSaves, setNoteSaves] = useState(0);
   const [concepts, setConcepts] = useState<Concept[]>([]);
   const [relationships, setRelationships] = useState<Relationship[]>([]);
   const [listLoaded, setListLoaded] = useState(false);
@@ -202,25 +205,6 @@ export function FlowchartPage({
     }).catch(() => undefined);
     return () => { active = false; };
   }, []);
-  // Files shows the notes filed in its folders (and unsorted ones that cite a concept) whatever of the Journal is loaded.
-  const [filesNotes, setFilesNotes] = useState<Note[]>([]);
-  const loadFilesNotes = useRef(() => { api.notesInFiles().then(setFilesNotes).catch(() => undefined); });
-  useEffect(() => {
-    loadFilesNotes.current();
-    return subscribeWorkspaceChanges((change) => { if (change.changes.notes || change.changes.entries) loadFilesNotes.current(); });
-  }, []);
-  // Leaving a note files it by the concepts it shares with a folder (it stays in the Journal too).
-  const leftNote = useRef<number | null>(null);
-  useEffect(() => {
-    const left = leftNote.current;
-    leftNote.current = openNoteId;
-    if (left === null || left === openNoteId) return;
-    api.placeNote(left).then((placed) => {
-      if (placed.notice) emitWorkspaceChange({ changes: { entries: true, flowcharts: false, diagram_ids: [], notes: true }, notice: placed.notice });
-      else setFilesNotes((current) => (current.some((item) => item.id === left && item.folder_id !== placed.note.folder_id) ? current.map((item) => (item.id === left ? placed.note : item)) : current));
-    }).catch(() => undefined);
-  }, [openNoteId]);
-
   function loadMoreNotes() {
     if (!notesMore || loadingNotes.current) return;
     loadingNotes.current = true;
@@ -358,6 +342,8 @@ export function FlowchartPage({
     setConcepts((current) => current.map((item) => (item.id === saved.id ? saved : item)));
     setConceptPages((pages) => new Map(pages).set(saved.id, saved.blocks ?? blocks));
     api.relationships().then(setRelationships).catch(() => undefined);
+    // A /flowchart block builds its flowchart as the page saves: pick up new ones (and their ids) for the drawings.
+    api.flowcharts().then(setFlowcharts).catch(() => undefined);
     return saved;
   }
 
@@ -592,6 +578,11 @@ export function FlowchartPage({
     setPath(nextPath);
   };
   const openFlowchart = (flowchartId: number) => navigateTo([flowchartId]);
+  // A flowchart written on a concept page or in a note: drawn from its lines there, so it's only changed there.
+  const writtenOn: { name: string; open: () => void } | null = !detail ? null
+    : detail.flowchart.concept_id != null ? { name: concepts.find((item) => item.id === detail.flowchart.concept_id)?.name ?? 'its concept', open: () => openConcept(detail.flowchart.concept_id!, detail.flowchart.source_block_id ?? undefined) }
+      : detail.flowchart.note_id != null ? { name: notes.find((item) => item.id === detail.flowchart.note_id)?.name ?? 'its note', open: () => { openNote(detail.flowchart.note_id!); if (detail.flowchart.source_block_id) setNoteHighlight({ blockId: detail.flowchart.source_block_id, requestId: Date.now() }); } }
+        : null;
   const enterChild = (flowchartId: number) => navigateTo([...path, flowchartId]);
   const goBack = () => {
     if (path.length > 1) navigateTo(path.slice(0, -1));
@@ -921,10 +912,17 @@ export function FlowchartPage({
               )}
             </div>
           )}
-          {!pageOpen && <>
-            <button type="button" className="flow-tool-btn" onClick={() => detail && void addStep(detail.flowchart.id)} disabled={!detail || Boolean(recall)}>
-              <Plus size={15} /> Add step
+          {!pageOpen && writtenOn && (
+            <button type="button" className="flow-tool-btn" onClick={writtenOn.open} title="This flowchart is written as text: edit its lines there">
+              Edit in {writtenOn.name}
             </button>
+          )}
+          {!pageOpen && <>
+            {!writtenOn && (
+              <button type="button" className="flow-tool-btn" onClick={() => detail && void addStep(detail.flowchart.id)} disabled={!detail || Boolean(recall)}>
+                <Plus size={15} /> Add step
+              </button>
+            )}
             <button type="button" className="flow-tool-btn" onClick={() => void reorganize()} disabled={!detail || Boolean(recall)} title="Run the automatic layout again">
               <RefreshCw size={15} /> Reorganize
             </button>
@@ -935,13 +933,11 @@ export function FlowchartPage({
       <div className="flow-body">
         <FlowNavigator
           entries={entries}
-          flowcharts={flowcharts}
+          flowcharts={flowcharts.filter((chart) => chart.concept_id == null && chart.note_id == null)}
           concepts={concepts}
           currentFlowchartId={pageOpen ? null : currentId}
           currentFolderId={noteOpen ? noteDetail?.folder_id ?? null : openConceptId !== null ? null : detail?.flowchart.folder_id ?? null}
           notes={notes}
-          filesNotes={filesNotes}
-          onSortNote={(id) => void api.placeNote(id, true).then((placed) => emitWorkspaceChange({ changes: { entries: true, flowcharts: false, diagram_ids: [], notes: true }, notice: placed.notice ?? `“${placed.note.name}” is sorted automatically again` })).catch((err) => setError(err instanceof Error ? err.message : 'Could not sort the note'))}
           currentNoteId={openNoteId}
           onOpenNote={openNote}
           onCreateNote={(folderId) => void createNote(folderId)}
@@ -969,7 +965,7 @@ export function FlowchartPage({
           onTrashConcept={(id) => api.trashConcept(id)}
           onMoveTo={async (item, folderId, entryId) => {
             if (item.kind === 'concept') { await api.moveConcept(item.id, { folder_id: folderId, entry_id: entryId }); return; }
-            if (item.kind === 'note') { await api.moveNote(item.id, { folder_id: folderId, position: null }); return; } // by hand: it stays there
+            if (item.kind === 'note') { await api.moveNote(item.id, { folder_id: folderId, position: null }); return; }
             await moveSidebarItem(item.kind === 'folder' ? { kind: 'folder', id: item.id, parentId: folderId, position: null } : { kind: 'flowchart', id: item.id, folderId, position: null }, true);
           }}
         />
@@ -988,7 +984,17 @@ export function FlowchartPage({
               onError={setError}
               header={<OriginLine kind="note" itemId={noteDetail.id} onOpen={(noteId, blockId) => { openNote(noteId); setNoteHighlight({ blockId, requestId: Date.now() }); }} />}
               onPromote={(blockId, request) => promoteBullet(noteDetail.id, blockId, request)}
-              freeText={noteDetail.folder_id === null}
+              renderFlowchart={(lineId, editLine) => (
+                <FlowchartBox
+                  flowchartId={flowcharts.find((chart) => chart.note_id === noteDetail.id && chart.source_block_id === lineId)?.id ?? null}
+                  lineId={lineId}
+                  revision={`${noteSaves}-${flowcharts.length}`}
+                  onEditLine={editLine}
+                  onOpen={openFlowchart}
+                />
+              )}
+              onSaved={() => { setNoteSaves((count) => count + 1); api.flowcharts().then(setFlowcharts).catch(() => undefined); }}
+              freeText
               entries={entries}
               items={itemNames}
               onOpenItem={(item, id) => { if (item === 'note') openNote(id); else openFlowchart(id); }}
@@ -1009,6 +1015,8 @@ export function FlowchartPage({
               onOpenNote={(noteId, blockId) => { openNote(noteId); setNoteHighlight({ blockId, requestId: Date.now() }); }}
               onOpenStep={(flowchartId, nodeId) => { openFlowchart(flowchartId); setSelection({ kind: 'node', id: nodeId }); setStepFocus({ nodeId, requestId: Date.now() }); }}
               onOpenConceptPage={(id, blockId) => openConcept(id, blockId)}
+              flowcharts={flowcharts.filter((chart) => chart.concept_id === conceptPage.id)}
+              onOpenFlowchart={openFlowchart}
             />
           ) : <p className="flow-status">Loading…</p>)}
           {detail && !pageOpen && (
@@ -1026,12 +1034,14 @@ export function FlowchartPage({
               ].filter((item) => item !== undefined).sort((a, b) => b.requestId - a.requestId)[0]}
               onSelectNode={(id) => {
                 if (recall) { clickRecallNode(id); return; }
+                logView(id);
+                // Written on a concept page, a step is changed there: selecting one shows the concept it links.
+                if (writtenOn) { setSelection(null); setConceptId(nodesById.get(id)?.concept_id ?? null); return; }
                 setConceptId(null);
                 setSelection({ kind: 'node', id });
-                logView(id);
               }}
               onSelectEdge={(id) => {
-                if (recall) return;
+                if (recall || writtenOn) return;
                 setConceptId(null);
                 setSelection({ kind: 'edge', id });
               }}
@@ -1048,6 +1058,7 @@ export function FlowchartPage({
               onConnect={(source, target) => void connect(source, target)}
               onRenameNode={(nodeId, label) => void renameNode(nodeId, label)}
               onCancelEditNode={cancelEditNode}
+              readOnly={Boolean(writtenOn)}
               recall={recall?.states}
               onRecallAnswer={answerRecall}
             />

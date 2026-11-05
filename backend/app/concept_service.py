@@ -17,6 +17,12 @@ from .note_service import CONCEPT_LINK, blocks_plain_text
 RELATION = re.compile(r"^\s*([A-Za-z][A-Za-z0-9 _-]{0,58}?)\s*::(.*)$", re.S)
 # A line that says what sort of concept this is: "type:: algorithm" (written "/algorithm" in the app).
 KIND = re.compile(r"^\s*type::\s*([a-z]+)\s*$", re.I)
+
+
+def flowchart_name(text: str) -> str | None:
+    from .flowchart_text import flowchart_name as name
+
+    return name(text)
 BOLD = re.compile(r"\*\*(.+?)\*\*")
 ITALIC = re.compile(r"\*(.+?)\*")
 
@@ -49,7 +55,7 @@ def relation_text(relationship_type: str, target_id: int, description: str = "")
 def parse_relation(text: str) -> tuple[str, list[int], str] | None:
     """(RELATIONSHIP_TYPE, target ids, explanation) for a relation bullet, or None for an ordinary bullet."""
     match = RELATION.match(text)
-    if not match:
+    if not match or match.group(1).strip().lower() in ("flowchart", "type"):
         return None
     rest = match.group(2)
     targets = [int(value) for value in CONCEPT_LINK.findall(rest)]
@@ -63,7 +69,7 @@ def parse_relation(text: str) -> tuple[str, list[int], str] | None:
 def derived_description(db: Session, blocks: list[dict]) -> str:
     """The first top-level line that isn't a relationship or the concept's type, as plain text."""
     for item in blocks:
-        if item.get("depth", 0) == 0 and item.get("text", "").strip() and parse_relation(item["text"]) is None and kind_of(item["text"]) is None:
+        if item.get("depth", 0) == 0 and item.get("text", "").strip() and parse_relation(item["text"]) is None and kind_of(item["text"]) is None and flowchart_name(item["text"]) is None:
             return ITALIC.sub(r"\1", BOLD.sub(r"\1", blocks_plain_text(db, [item]))).strip()
     return ""
 
@@ -107,6 +113,11 @@ def apply_page(db: Session, concept: models.Concept, blocks: list[dict]) -> None
     if kinds:
         concept.concept_type = kinds[-1]
     sync_relationships(db, concept)
+    # A /flowchart block on the page builds its flowchart.
+    from .flowchart_text import sync_flowcharts
+
+    db.flush()
+    sync_flowcharts(db, concept)
     db.flush()
 
 

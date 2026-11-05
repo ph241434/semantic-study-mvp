@@ -196,6 +196,11 @@ export type Flowchart = {
   edge_count: number;
   /** How many nodes open this flowchart as their detailed flowchart (0 = top-level). */
   used_by_count: number;
+  /** Written on this concept's page, on the line source_block_id; reached through that concept. */
+  concept_id?: number | null;
+  /** Or written in this note. */
+  note_id?: number | null;
+  source_block_id?: string | null;
   created_at: string;
   updated_at: string;
   is_new?: boolean;
@@ -213,6 +218,8 @@ export type FlowNode = {
   child_flowchart_id: number | null;
   child_flowchart_name: string | null;
   child_flowchart_deleted?: boolean;
+  /** Written on a concept page: the line this step is written on. */
+  source_block_id?: string | null;
   /** Manual position override (top-left in flow coordinates). null = automatic layout. */
   x: number | null;
   y: number | null;
@@ -309,13 +316,9 @@ export type Note = {
   /** Special bullets still waiting to be sent. */
   send_count?: number;
   is_new?: boolean;
-  /** Put in its folder (or left unsorted) by hand: automatic filing leaves it there. */
-  filed_by_hand?: boolean;
 };
 
 export type NoteDetail = Note & { blocks: NoteBlock[] };
-/** A note after automatic filing: where it is now, and a notice when it moved into a folder. */
-export type NotePlaced = { note: Note; folder_name: string | null; notice: string | null };
 
 export type PromoteKind = 'concept' | 'note' | 'concept_addition' | 'flowchart';
 /** Without a folder, auto files it by its connections (the default); auto false means the Inbox. */
@@ -328,10 +331,13 @@ export type PromotionOrigin = { kind: PromoteKind; source_note_id: number; sourc
 /** Backlinks of a concept: the note bullets that link it and the flowchart steps that use it. */
 export type ConceptMentions = {
   concept_id: number;
-  notes: { note_id: number; note_name: string; block_id: string; text: string }[];
+  /** under: the lines written under the mentioning line, as [depth below it, text]. */
+  notes: { note_id: number; note_name: string; block_id: string; text: string; under?: [number, string][] }[];
   steps: { node_id: number; flowchart_id: number; flowchart_name: string; label: string }[];
   /** Bullets on other concepts' pages that cite it (relationship bullets show as relationships instead). */
-  pages?: { concept_id: number; concept_name: string; block_id: string; text: string }[];
+  pages?: { concept_id: number; concept_name: string; block_id: string; text: string; under?: [number, string][] }[];
+  /** Flowcharts written in a note or on a page that cite it, each once: its drawing and the lines that build it. */
+  flowcharts?: { flowchart_id: number | null; name: string; owner: 'note' | 'concept'; owner_id: number; owner_name: string; block_id: string; lines: [number, string][] }[];
 };
 
 /** A separate notebook of folders, flowcharts, notes and concepts. One is shown at a time. */

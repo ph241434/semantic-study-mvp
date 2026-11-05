@@ -2,6 +2,7 @@ import { BookOpen, ChevronDown, ChevronRight, Layers, NotebookText, Save, Trash2
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { api } from '../api/client';
+import { FlowchartBox } from '../concepts/FlowchartBox';
 import { MathText } from '../notes/MathText';
 import { segments } from '../notes/outline';
 import type { Concept, ConceptMentions, FlowEdge, FlowEdgeType, FlowNode, FlowNodeType, Relationship } from '../types';
@@ -246,6 +247,25 @@ function MentionText({ text }: { text: string }) {
   return <>{segments(text, NO_CONCEPTS).map((segment, position) => (segment.kind === 'math' ? <MathText key={position} tex={segment.tex} display={false} /> : <span key={position}>{'text' in segment ? segment.text : segment.name}</span>))}</>;
 }
 
+/** A flowchart that cites the concept: where it's written, the /flowchart lines that build it, and its drawing. */
+function FlowchartMention({ item, onOpen }: { item: NonNullable<ConceptMentions['flowcharts']>[number]; onOpen?: () => void }) {
+  return (
+    <li className="flow-mention-flowchart">
+      <button type="button" onClick={onOpen} disabled={!onOpen}>
+        <span><strong>{item.owner_name}</strong></span>
+      </button>
+      <pre className="flow-mention-formula">{item.lines.map(([depth, text]) => `${'    '.repeat(depth)}${text}`).join('\n')}</pre>
+      <FlowchartBox flowchartId={item.flowchart_id} lineId={item.block_id} revision="mention" onEditLine={() => onOpen?.()} />
+    </li>
+  );
+}
+
+/** The lines written under a mentioning line, indented as they are in the note, so the mention reads in full. */
+function MentionUnder({ lines }: { lines?: [number, string][] }) {
+  if (!lines?.length) return null;
+  return <>{lines.map(([depth, text], index) => <small key={index} className="flow-mention-under" style={{ paddingLeft: depth * 14 }}><MentionText text={text} /></small>)}</>;
+}
+
 export function ConceptMentionsList({ conceptId, onOpenNote, onOpenStep, onOpenConceptPage }: { conceptId: number } & MentionHandlers) {
   const [mentions, setMentions] = useState<ConceptMentions | null>(null);
   useEffect(() => {
@@ -256,17 +276,29 @@ export function ConceptMentionsList({ conceptId, onOpenNote, onOpenStep, onOpenC
   }, [conceptId]);
   if (!mentions) return null;
   const pages = mentions.pages ?? [];
+  const flowcharts = mentions.flowcharts ?? [];
   return (
     <section className="flow-mentions" aria-label="Mentioned in">
       <h3>Mentioned in</h3>
-      {!mentions.notes.length && !mentions.steps.length && !pages.length && <p className="flow-mentions-empty">Not linked from any note or step yet. Type [[ in a note to link it.</p>}
+      {!mentions.notes.length && !mentions.steps.length && !pages.length && !flowcharts.length && <p className="flow-mentions-empty">Not linked from any note or step yet. Type [[ in a note to link it.</p>}
+      {flowcharts.length > 0 && (
+        <ul>
+          {flowcharts.map((item) => (
+            <FlowchartMention
+              key={`${item.owner}-${item.owner_id}-${item.block_id}`}
+              item={item}
+              onOpen={item.owner === 'note' ? (onOpenNote ? () => onOpenNote(item.owner_id, item.block_id) : undefined) : (onOpenConceptPage ? () => onOpenConceptPage(item.owner_id, item.block_id) : undefined)}
+            />
+          ))}
+        </ul>
+      )}
       {mentions.notes.length > 0 && (
         <ul>
           {mentions.notes.map((item) => (
             <li key={`${item.note_id}-${item.block_id}`}>
               <button type="button" onClick={() => onOpenNote?.(item.note_id, item.block_id)} disabled={!onOpenNote}>
                 <NotebookText size={13} aria-hidden="true" />
-                <span><strong>{item.note_name}</strong><small><MentionText text={item.text} /></small></span>
+                <span><strong>{item.note_name}</strong><small><MentionText text={item.text} /></small><MentionUnder lines={item.under} /></span>
               </button>
             </li>
           ))}
@@ -278,7 +310,7 @@ export function ConceptMentionsList({ conceptId, onOpenNote, onOpenStep, onOpenC
             <li key={`${item.concept_id}-${item.block_id}`}>
               <button type="button" onClick={() => onOpenConceptPage?.(item.concept_id, item.block_id)} disabled={!onOpenConceptPage}>
                 <BookOpen size={13} aria-hidden="true" />
-                <span><strong>{item.concept_name}</strong><small><MentionText text={item.text} /></small></span>
+                <span><strong>{item.concept_name}</strong><small><MentionText text={item.text} /></small><MentionUnder lines={item.under} /></span>
               </button>
             </li>
           ))}

@@ -55,7 +55,8 @@ def run_migrations(engine: Engine) -> None:
     rename_daily_notes(engine)
     ensure_new_flags(engine)
     rename_first_notebook(engine)
-    ensure_note_filing(engine)
+    move_filed_notes_to_journal(engine)
+    ensure_concept_flowcharts(engine)
     concept_pages_as_text(engine)
     short_note_times(engine)
 
@@ -258,8 +259,8 @@ def rename_first_notebook(engine: Engine) -> None:
 
 
 def move_filed_notes_to_journal(engine: Engine) -> Path | None:
-    """(No longer run: notes are filed into folders by their concepts again, see note_filing.) Once moved every note
-    filed in a folder back to the Journal. Backs the database up first; does nothing once none are left."""
+    """Notes live only in the Journal: any note still filed in a folder becomes a note there again, keeping its name
+    and dates. Backs the database up first; does nothing once none are left."""
     inspector = inspect(engine)
     if "notes" not in inspector.get_table_names() or "folder_id" not in {column["name"] for column in inspector.get_columns("notes")}:
         return None
@@ -322,12 +323,19 @@ def short_note_times(engine: Engine) -> Path | None:
     return backup
 
 
-def ensure_note_filing(engine: Engine) -> Path | None:
-    """``filed_by_hand`` on notes: a note put in a folder by hand stays there. Additive; backs up first."""
+def ensure_concept_flowcharts(engine: Engine) -> Path | None:
+    """Flowcharts written on concept pages: ``concept_id`` and ``source_block_id`` on flowcharts, ``source_block_id``
+    on their steps. Additive; backs up first."""
     inspector = inspect(engine)
-    if "notes" not in inspector.get_table_names() or "filed_by_hand" in {column["name"] for column in inspector.get_columns("notes")}:
+    wanted = {"flowcharts": ("concept_id INTEGER", "note_id INTEGER", "source_block_id VARCHAR(40)"), "flow_nodes": ("source_block_id VARCHAR(40)",)}
+    missing = [
+        (table, column) for table, columns in wanted.items() if table in inspector.get_table_names()
+        for column in columns if column.split()[0] not in {item["name"] for item in inspector.get_columns(table)}
+    ]
+    if not missing:
         return None
-    backup = backup_database(engine, "note-filing-column")
+    backup = backup_database(engine, "concept-flowcharts")
     with engine.begin() as connection:
-        connection.execute(text("ALTER TABLE notes ADD COLUMN filed_by_hand BOOLEAN NOT NULL DEFAULT 0"))
+        for table, column in missing:
+            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column}"))
     return backup

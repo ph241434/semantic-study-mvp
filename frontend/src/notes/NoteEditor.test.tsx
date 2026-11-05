@@ -84,7 +84,7 @@ describe('NoteEditor', () => {
     const { container } = setup([block('a', '')]);
     fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
     type('[[e');
-    expect(container.querySelector('.note-ghost')).not.toBeInTheDocument(); // neither name starts with "e"
+    expect(container.querySelector('.note-ghost-text')).not.toBeInTheDocument(); // neither name starts with "e"
     expect(screen.getByRole('button', { name: 'Accept suggestion: Priority queue' })).toHaveTextContent('→ Priority queue1 of 2 · ↑↓Tab');
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
     expect(screen.getByRole('status')).toHaveTextContent('Suggestion: Heap, 2 of 2');
@@ -481,6 +481,57 @@ describe('NoteEditor', () => {
 
   describe('the / menu', () => {
     const menu = () => screen.queryByRole('listbox', { name: 'Commands' });
+
+    it('offers /flowchart on a page, and inside a flowchart the kinds of step, in the coding font', () => {
+      setup([{ ...block('f', 'flowchart:: Steps'), style: 'text' }, { ...block('a', '', 1), style: 'text' }, { ...block('z', ''), style: 'text' }], { freeText: true, renderFlowchart: (_lineId, editLine) => <button type="button" data-testid="drawing" onClick={() => editLine('a')} /> });
+      expect(bullets()).toHaveLength(2); // the step line is drawn, not listed
+      fireEvent.mouseDown(bullets()[1].querySelector('.note-text')!);
+      type('/fl');
+      expect(within(menu()!).getAllByRole('option').map((option) => option.textContent)).toEqual(['/flowcharta flowchart from the steps under it']);
+      expect(input()).toHaveClass('note-input-command');
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      fireEvent.keyDown(input(), { key: 'Escape' });
+
+      fireEvent.click(screen.getByTestId('drawing')); // opens the step line: the flowchart's lines are shown
+      expect(input()).toHaveValue('');
+      type('/');
+      const options = within(menu()!).getAllByRole('option').map((option) => option.querySelector('.slash-menu-command')?.textContent);
+      expect(options).toEqual(expect.arrayContaining(['/start', '/decision', '/io', '/stop', '/link']));
+      expect(menu()).not.toHaveTextContent('/uses'); // no relationships inside a flowchart
+      type('/de');
+      fireEvent.keyDown(input(), { key: 'Tab' });
+      expect(input()).toHaveValue('/decision ');
+    });
+
+    it('shows a command or [[ link being written in another colour until it is done', () => {
+      setup([{ ...block('a', ''), style: 'text' }], { freeText: true });
+      fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+      const pending = () => document.querySelector('.note-pending')?.textContent ?? null;
+      type('/us');
+      expect(pending()).toBe('/us');
+      expect(input()).toHaveClass('note-input-overlaid', 'note-input-command'); // at the start of a line: the coding font too
+      expect(document.querySelector('.note-pending-line')).toHaveClass('note-ghost-command');
+      fireEvent.keyDown(input(), { key: 'Tab' }); // /uses [[
+      expect(pending()).toBe('[[');
+      type('/uses [[He');
+      expect(pending()).toBe('[[He');
+      expect(input()).not.toHaveClass('note-input-command'); // mid-line: colour only, so the caret stays where the text is
+      type('/uses [[Heap]] for the frontier');
+      expect(pending()).toBeNull(); // done: back to ordinary text
+      expect(input()).not.toHaveClass('note-input-overlaid');
+      type('Runs on a /li');
+      expect(pending()).toBe('/li');
+    });
+
+    it('draws a flowchart in place of its step lines while none of them is edited', () => {
+      setup([{ ...block('f', 'flowchart:: Steps'), style: 'text' }, { ...block('a', 'First', 1), style: 'text' }, { ...block('b', 'Second', 1), style: 'text' }],
+        { freeText: true, renderFlowchart: (lineId, editLine) => <button type="button" data-testid="drawing" onClick={() => editLine('b')}>{lineId}</button> });
+      expect(bullets().map((row) => row.textContent)).toEqual(['flowchartSteps']);
+      fireEvent.click(screen.getByTestId('drawing'));
+      expect(bullets()).toHaveLength(3);
+      expect(input()).toHaveValue('Second');
+      expect(bullets()[2].nextElementSibling).toBe(screen.getByTestId('drawing')); // below the lines while editing
+    });
 
     it('/link puts [[ where you are, also after a space in a line, and opens the concept completion', () => {
       setup([{ ...block('a', ''), style: 'text' }], { freeText: true });

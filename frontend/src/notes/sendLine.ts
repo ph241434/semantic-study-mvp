@@ -23,6 +23,8 @@ export const isSendLine = (block: NoteBlock) => block.kind === 'send' || block.k
 export type LineCommand =
   | { command: string; does: 'send'; kind: SendLineKind; hint: string }
   | { command: string; does: 'link'; hint: string }
+  | { command: string; does: 'flowchart'; hint: string }
+  | { command: string; does: 'step'; hint: string }
   | { command: string; does: 'relation'; hint: string }
   | { command: string; does: 'kind'; hint: string };
 
@@ -32,6 +34,14 @@ export const SEND_COMMANDS: LineCommand[] = [
 ];
 /** /link puts a concept link ([[…]]) where you are, at the start of a line or after a space anywhere in it. */
 export const LINK_COMMANDS: LineCommand[] = [{ command: 'link', does: 'link', hint: 'link a concept by name' }];
+/** /flowchart Name: the lines indented under it are its steps, drawn as a flowchart below it. */
+export const FLOWCHART_COMMANDS: LineCommand[] = [{ command: 'flowchart', does: 'flowchart', hint: 'a flowchart from the steps under it' }];
+/** Inside a flowchart: what kind of step a line is, or /stop for no arrow out of the step above. */
+export const STEP_COMMANDS: LineCommand[] = ([
+  ['start', 'where it begins'], ['end', 'where it finishes'], ['process', 'an ordinary step'], ['decision', 'a question with branches'],
+  ['io', 'input or output'], ['data', 'data or an artifact'], ['external', 'an outside system'], ['sub', 'a subprocess'],
+  ['stop', 'no arrow out of the step above'],
+] as const).map(([command, hint]) => ({ command, does: 'step' as const, hint }));
 export const RELATION_COMMANDS: LineCommand[] = [
   'uses', 'requires', 'is a', 'part of', 'example of', 'contrasts with', 'similar to', 'related to', 'causes', 'implies',
   'solves', 'produces', 'depends on', 'derived from', 'implemented by', 'supports',

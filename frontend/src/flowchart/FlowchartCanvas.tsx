@@ -58,6 +58,9 @@ type Props = {
   /** Present while a memory recall test runs: the steps taking part, by node id. Editing gestures are switched off. */
   recall?: ReadonlyMap<number, RecallNodeState>;
   onRecallAnswer?: (nodeId: number, knew: boolean) => void;
+  /** Built from text (a flowchart on a concept page): drawn only — no dragging, connecting or moving steps, and the
+   * mouse wheel scrolls the page rather than zooming. */
+  readOnly?: boolean;
 };
 
 /**
@@ -171,6 +174,7 @@ function FlowchartCanvasInner({
   restoreRequest,
   recall,
   onRecallAnswer,
+  readOnly = false,
 }: Props) {
   const flowchartId = detail.flowchart.id;
   const rf = useReactFlow();
@@ -394,7 +398,7 @@ function FlowchartCanvasInner({
           event.preventDefault(); event.stopPropagation();
           if (element.classList.contains('react-flow__node') && nodeId !== null) callbacks.current.onSelectNode(nodeId);
           else if (edgeId !== null) callbacks.current.onSelectEdge(edgeId);
-        } else if (!recall && element.classList.contains('react-flow__node') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+        } else if (!recall && !readOnly && element.classList.contains('react-flow__node') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
           event.preventDefault(); event.stopPropagation();
           const node = nodesRef.current.find((item) => item.id === element.dataset.id);
           if (!node) return;
@@ -440,8 +444,10 @@ function FlowchartCanvasInner({
           if (id !== null) callbacks.current.onNodeMoved(id, { ...node.position });
         }}
         onConnect={onConnectNodes}
-        nodesDraggable={!recall}
-        nodesConnectable={!recall}
+        nodesDraggable={!recall && !readOnly}
+        nodesConnectable={!recall && !readOnly}
+        zoomOnScroll={!readOnly}
+        preventScrolling={!readOnly}
         onMoveEnd={onMoveEnd}
         onInit={() => {
           if (!initial) viewportRef.current = rf.getViewport();

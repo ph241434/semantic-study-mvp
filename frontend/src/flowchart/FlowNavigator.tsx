@@ -1,4 +1,4 @@
-import { BookOpen, CalendarDays, ChevronDown, ChevronRight, CornerLeftUp, Folder, NotebookText, PanelLeftClose, PanelLeftOpen, Plus, Workflow } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronRight, CornerLeftUp, Folder, NotebookText, PanelLeftClose, PanelLeftOpen, Plus, Workflow } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode, type FocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
@@ -45,10 +45,6 @@ type Props = {
   onToggleRecall?: (flowchartId: number, add: boolean) => void;
   /** The Journal's notes (as much of it as is loaded). Without onCreateNote there is no "New note". */
   notes?: Note[];
-  /** The notes Files shows: each in the folder it was filed in, and unsorted ones under the Inbox. */
-  filesNotes?: Note[];
-  /** Sorts a note that was put somewhere by hand automatically again. */
-  onSortNote?: (noteId: number) => void;
   currentNoteId?: number | null;
   onOpenNote?: (noteId: number) => void;
   onCreateNote?: (folderId: number | null) => void;
@@ -221,8 +217,6 @@ export function FlowNavigator({
   recallLevels,
   onToggleRecall,
   notes = [],
-  filesNotes = [],
-  onSortNote,
   currentNoteId = null,
   onOpenNote,
   onCreateNote,
@@ -264,13 +258,7 @@ export function FlowNavigator({
     setFilesSort(next);
     try { localStorage.setItem(FILES_SORT_KEY, next); } catch { /* not remembered */ }
   }
-  const tree = useMemo(() => buildFolderTree(entries, flowcharts, filesNotes, filesSort), [entries, flowcharts, filesNotes, filesSort]);
-  // Notes Files couldn't sort into a folder yet: listed under the Inbox.
-  const unsortedNotes = useMemo(() => {
-    const folders = new Set(entries.filter((entry) => entry.entry_type === 'folder').map((entry) => entry.id));
-    return filesNotes.filter((note) => note.folder_id === null || !folders.has(note.folder_id))
-      .sort((a, b) => time(b.created_at) - time(a.created_at) || a.id - b.id);
-  }, [entries, filesNotes]);
+  const tree = useMemo(() => buildFolderTree(entries, flowcharts, [], filesSort), [entries, flowcharts, filesSort]);
   const notesByFolder = useMemo(() => {
     const folders = new Set(entries.filter((entry) => entry.entry_type === 'folder').map((entry) => entry.id));
     const grouped = new Map<number | null, Note[]>();
@@ -310,16 +298,13 @@ export function FlowNavigator({
     if (!journalMode) return;
     const last = shownItem.current;
     if (currentNoteId !== null && currentNoteId !== last.note) {
-      const note = notes.find((item) => item.id === currentNoteId) ?? filesNotes.find((item) => item.id === currentNoteId);
-      if (!note) return; // not listed yet: try again once it is
-      // A note is in the Journal and maybe in Files too: opened from Files, Files stays; otherwise the Journal shows.
-      const inFiles = filesNotes.some((item) => item.id === currentNoteId);
-      setView((current) => (current === 'files' && inFiles ? 'files' : 'journal'));
+      if (!notes.some((item) => item.id === currentNoteId)) return; // not listed yet: try again once it is
+      setView('journal'); // notes live in the Journal
     } else if (currentNoteId === null && currentFlowchartId !== null && currentFlowchartId !== last.flowchart) {
       setView('files');
     }
     shownItem.current = { note: currentNoteId, flowchart: currentFlowchartId };
-  }, [journalMode, currentNoteId, currentFlowchartId, notes, filesNotes]);
+  }, [journalMode, currentNoteId, currentFlowchartId, notes]);
   const toggle = (key: string) =>
     setClosed((current) => {
       const next = new Set(current);
@@ -409,7 +394,7 @@ export function FlowNavigator({
 
   const inboxFolder = tree.folders.find((node) => node.entry.name === 'Inbox') ?? null;
   const otherFolders = tree.folders.filter((node) => node !== inboxFolder);
-  const looseCount = tree.unfiled.length + tree.unfiledConcepts.length + unsortedNotes.length;
+  const looseCount = tree.unfiled.length + tree.unfiledConcepts.length;
   const inboxEmpty = !looseCount && (!inboxFolder || (!inboxFolder.flowcharts.length && !inboxFolder.concepts.length && !inboxFolder.children.length));
   const hasInbox = Boolean(inboxFolder) || looseCount > 0;
   // The first row shown: the top of the Inbox list, else the first folder.
@@ -456,9 +441,8 @@ export function FlowNavigator({
   function menuItems(target: MenuTarget, fromPlus = false): ContextMenuItem[] {
     const actions = target.kind === 'root' ? [] : [
       ...(onRenameItem ? [{ label: 'Rename', onSelect: () => setDialog({ mode: 'rename', item: target }) }] : []),
-      // A note moved by hand stays where it's put, until "Sort automatically" hands it back to filing by its concepts.
-      ...(onMoveTo ? [{ label: 'Move to…', onSelect: () => setDialog({ mode: 'move', item: target }) }] : []),
-      ...(target.kind === 'note' && onSortNote && filesNotes.some((note) => note.id === target.id && note.filed_by_hand) ? [{ label: 'Sort automatically', onSelect: () => onSortNote(target.id) }] : []),
+      // Notes live in the Journal: they don't move into folders.
+      ...(onMoveTo && target.kind !== 'note' ? [{ label: 'Move to…', onSelect: () => setDialog({ mode: 'move', item: target }) }] : []),
       ...((target.kind === 'concept' ? onTrashConcept : onTrashItem) ? [{ label: 'Move to Trash', onSelect: () => void trashItem(target) }] : []),
     ];
     if (target.kind === 'concept' || target.kind === 'note') return actions;
@@ -470,7 +454,7 @@ export function FlowNavigator({
     const parentId = target.kind === 'folder' ? target.id : null;
     return [
       { label: 'New folder', onSelect: () => onRequestCreation({ kind: 'folder', parentId }) },
-      { label: 'New flowchart', onSelect: () => onRequestCreation({ kind: 'flowchart', parentId }) },
+      // Flowcharts are written on a concept's page (/flowchart), not made here.
       // A note is a general note of the journal (Alt+N, from anywhere); folders hold concepts and flowcharts.
       ...(onCreateNote && (parentId === null || fromPlus) ? [{ label: 'New note', onSelect: () => onCreateNote(null), ...(journalMode ? { shortcut: NEW_NOTE_SHORTCUT } : {}) }] : []),
       ...actions,
@@ -617,7 +601,7 @@ export function FlowNavigator({
         <button
           type="button"
           tabIndex={-1}
-          className={`flow-nav-row flow-nav-file flow-nav-note${note.id === currentNoteId ? ' flow-nav-active' : ''}${note.is_new ? ' flow-nav-note-new' : ''}`}
+          className={`flow-nav-row flow-nav-file flow-nav-note${note.id === currentNoteId ? ' flow-nav-active' : ''}${note.is_new ? ' flow-nav-row-new' : ''}`}
           style={{ paddingLeft: 12 + depth * 14 }}
           onClick={() => onOpenNote?.(note.id)}
           onContextMenu={(event) => openMenu(event, { kind: 'note', id: note.id, name: note.name })}
@@ -634,10 +618,10 @@ export function FlowNavigator({
   const conceptRow = (entry: KnowledgeEntry, depth: number) => (
     <div key={entry.id} {...itemProps('concept', entry.id, entry.name, depth)} data-concept-id={entry.concept_id ?? undefined} onDragOver={(event) => event.stopPropagation()} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
       <div className="flow-nav-entry">
-        <button type="button" tabIndex={-1} className="flow-nav-row flow-nav-file flow-nav-concept" style={{ paddingLeft: 12 + depth * 14 }} onClick={() => entry.concept_id !== null && onSelectConcept(entry.concept_id)} onContextMenu={(event) => {
+        <button type="button" tabIndex={-1} className={`flow-nav-row flow-nav-file flow-nav-concept${entry.is_new ? ' flow-nav-row-new' : ''}`} style={{ paddingLeft: 12 + depth * 14 }} onClick={() => entry.concept_id !== null && onSelectConcept(entry.concept_id)} onContextMenu={(event) => {
           event.preventDefault(); event.stopPropagation();
           if (entry.concept_id !== null) openMenu(event, { kind: 'concept', id: entry.concept_id, entryId: entry.id, name: entry.name });
-        }}><BookOpen size={14} className={entry.is_new ? 'flow-nav-icon-new' : undefined} /><span id={`flow-name-concept-${entry.id}`} className="flow-nav-name">{entry.name}</span>{entry.is_new && <span className="sr-only"> (new)</span>}</button>
+        }}><span id={`flow-name-concept-${entry.id}`} className="flow-nav-name">{entry.name}</span>{entry.is_new && <span className="sr-only"> (new)</span>}</button>
       </div>
     </div>
   );
@@ -672,7 +656,7 @@ export function FlowNavigator({
           <Folder size={14} />
           <span className="flow-nav-name" id={`flow-name-folder-${node.entry.id}`}>{node.entry.name}</span>
           <span className="flow-nav-counts" aria-hidden="true" title={`${node.flowchartCount} flowcharts / ${node.conceptCount} concepts, including subfolders${node.newFlowcharts + node.newConcepts ? ` (${node.newFlowcharts + node.newConcepts} new)` : ''}`}>
-            {node.flowchartCount}/{node.conceptCount}
+            {node.flowchartCount ? `${node.flowchartCount}/` : ''}{node.conceptCount}
             {node.newFlowcharts + node.newConcepts > 0 && <span className="flow-nav-new-count">{node.newFlowcharts + node.newConcepts}</span>}
           </span>
         </button>
@@ -712,7 +696,6 @@ export function FlowNavigator({
             {node.flowcharts.map((flowchart) => flowchartRow(flowchart, depth + 1))}
             {node.children.map((child) => folderRow(child, depth + 1))}
             {node.concepts.map((entry) => conceptRow(entry, depth + 1))}
-            {node.notes.map((note) => noteRow(note, depth + 1))}
           </div>
         )}
       </div>
@@ -802,7 +785,6 @@ export function FlowNavigator({
             {inboxFolder?.children.map((child) => folderRow(child, 0))}
             {inboxFolder?.concepts.map((entry) => conceptRow(entry, 0))}
             {tree.unfiled.map((flowchart) => flowchartRow(flowchart, 0))}
-            {unsortedNotes.map((note) => noteRow(note, 0))}
             {tree.unfiledConcepts.map((entry) => conceptRow(entry, 0))}
             {inboxEmpty && <p className="flow-nav-empty">Nothing to sort.</p>}
           </div>
@@ -819,7 +801,7 @@ export function FlowNavigator({
           </div>
         )}
       </div>
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.creationOnly ? menuItems(menu.target, true).slice(0, onCreateNote ? 3 : 2) : menuItems(menu.target)} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.creationOnly ? menuItems(menu.target, true).slice(0, onCreateNote ? 2 : 1) : menuItems(menu.target)} onClose={() => setMenu(null)} />}
       {trashError && <p role="alert" className="flow-error">{trashError}</p>}
       {dialog && <ItemDialog {...dialog} entries={entries} onClose={() => setDialog(null)} onRename={(name) => onRenameItem!(dialog.item, name)} onMove={(folderId, entryId) => dialog.item.kind === 'concept' ? onMoveTo!(dialog.item, folderId, entryId) : onMoveTo!(dialog.item, folderId)} />}
       {viewportWidth >= 500 && <div className="flow-nav-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin={180} aria-valuemax={maxWidth} aria-valuenow={width} tabIndex={0} onKeyDown={(event) => {

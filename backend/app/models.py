@@ -256,6 +256,12 @@ class Flowchart(VaultScoped, Trashable, Base):
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
     # Arrived without being opened yet (sent from the journal or filed automatically); cleared when opened.
     is_new = Column(Boolean, nullable=False, default=False, server_default="0")
+    # Written on a concept page: the concept, and the line it's built from (the /flowchart line, or for a detailed
+    # flowchart the step it's written under). The text is the only source; see flowchart_text.
+    concept_id = Column(Integer, ForeignKey("concepts.id"), nullable=True, index=True)
+    # Or written in a note (a /flowchart block in it), drawn there.
+    note_id = Column(Integer, ForeignKey("notes.id"), nullable=True, index=True)
+    source_block_id = Column(String(40), nullable=True)
 
     folder = orm_relationship("KnowledgeEntry")
     nodes = orm_relationship(
@@ -290,6 +296,8 @@ class FlowNode(Trashable, Base):
     node_type = Column(String(20), nullable=False, default="process")
     # Deliberately not unique: several nodes may open the same reusable detail flowchart.
     child_flowchart_id = Column(Integer, ForeignKey("flowcharts.id"), nullable=True, index=True)
+    # The line on the concept page this step is written on (so it keeps its recall history across edits).
+    source_block_id = Column(String(40), nullable=True)
     # Manual position override only. NULL means "use the automatic layout".
     x = Column(Float, nullable=True)
     y = Column(Float, nullable=True)
@@ -354,8 +362,6 @@ class Note(VaultScoped, Trashable, Base):
     is_new = Column(Boolean, nullable=False, default=False, server_default="0")
     # Set for a daily note: the journal day it belongs to.
     journal_date = Column(Date, nullable=True, index=True)
-    # Put in a folder (or left unsorted) by hand: automatic filing leaves it there until asked to sort it again.
-    filed_by_hand = Column(Boolean, nullable=False, default=False, server_default="0")
 
     @property
     def send_count(self) -> int:

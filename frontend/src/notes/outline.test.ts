@@ -5,6 +5,9 @@ import {
   completionSuffix,
   indent,
   kindLine,
+  flowchartEnd,
+  flowchartLine,
+  flowchartOwner,
   linkOptions,
   linkQuery,
   matchConcepts,
@@ -130,6 +133,13 @@ describe('concept pages', () => {
     expect(toStored('/banana', byName)).toBe('/banana'); // not a kind: left as written
     expect(toStored('/uses nothing linked', byName)).toBe('/uses nothing linked');
     expect(kindLine('type:: algorithm')).toBe('algorithm');
+    expect(toStored('/flowchart How it runs', byName)).toBe('flowchart:: How it runs');
+    expect(toEditable('flowchart:: How it runs', byId)).toBe('/flowchart How it runs');
+    expect(flowchartLine('flowchart:: How it runs')).toBe('How it runs');
+    expect(relationPrefix(`flowchart:: Heap [[c:9]] use`)).toBeNull(); // a flowchart line is not a relationship
+    const page = [b('s', 0), { ...b('f', 0), text: 'flowchart:: Steps' }, b('a', 1), b('y', 2), b('n', 0)];
+    expect([flowchartOwner(page, 2), flowchartOwner(page, 3), flowchartOwner(page, 4)]).toEqual([1, 1, null]);
+    expect(flowchartEnd(page, 1)).toBe(4);
     expect(kindLine('type:: banana')).toBeNull();
   });
 

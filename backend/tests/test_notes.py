@@ -30,10 +30,10 @@ def test_create_list_read_and_edit_a_note(client: TestClient):
     assert client.get(f"/notes/{first['id']}").json()["blocks"] == blocks
     assert client.get(f"/notes/{first['id']}").json()["name"] == "Dijkstra's algorithm"
     assert client.get("/notes/9999").status_code == 404
-    # A note starts in the Journal; it's filed into a folder afterwards (by its concepts, or by hand).
+    # Notes are the Journal's drafts: none go into folders.
     folder = client.post("/knowledge", json={"name": "Algorithms"}).json()
     refused = client.post("/notes", json={"name": "Filed", "folder_id": folder["id"]})
-    assert (refused.status_code, refused.json()["detail"]) == (400, "Notes start in the Journal")
+    assert (refused.status_code, refused.json()["detail"]) == (400, "Notes live in the Journal")
 
 
 def test_bullets_cannot_skip_indent_levels_and_ids_must_be_unique(client: TestClient):
@@ -44,13 +44,11 @@ def test_bullets_cannot_skip_indent_levels_and_ids_must_be_unique(client: TestCl
     assert duplicate.status_code == 422
 
 
-def test_a_note_moved_by_hand_stays_put(client: TestClient):
+def test_notes_cannot_be_moved_into_folders(client: TestClient):
     folder = client.post("/knowledge", json={"name": "Folder"}).json()
     a = make_note(client, "A")
-    moved = client.post(f"/notes/{a['id']}/move", json={"folder_id": folder["id"], "position": 0})
-    assert moved.status_code == 200, moved.text
-    assert (moved.json()["folder_id"], moved.json()["filed_by_hand"]) == (folder["id"], True)
-    assert client.post(f"/notes/{a['id']}/place").json()["note"]["folder_id"] == folder["id"]  # not re-sorted
+    assert client.post(f"/notes/{a['id']}/move", json={"folder_id": folder["id"], "position": 0}).status_code == 400
+    assert client.get("/notes").json()[0]["folder_id"] is None
 
 
 def test_notes_use_the_shared_trash(client: TestClient):
@@ -121,13 +119,23 @@ def test_concept_mentions_list_linking_bullets_and_steps(client: TestClient):
 
     body = client.get(f"/concepts/{queue['id']}/mentions").json()
     assert body["notes"] == [
-        {"note_id": lecture["id"], "note_name": "Lecture", "block_id": "a", "text": "Pop the Priority queue each round"},
-        {"note_id": lecture["id"], "note_name": "Lecture", "block_id": "c", "text": "A Heap backs the Priority queue"},
+        {"note_id": lecture["id"], "note_name": "Lecture", "block_id": "a", "text": "Pop the Priority queue each round", "under": []},
+        {"note_id": lecture["id"], "note_name": "Lecture", "block_id": "c", "text": "A Heap backs the Priority queue", "under": []},
     ]
     assert body["steps"] == [{"node_id": step["id"], "flowchart_id": chart["id"], "flowchart_name": "Dijkstra", "label": "Pick closest"}]
 
     # Trashed notes and steps stop counting as mentions.
     client.delete(f"/notes/{lecture['id']}")
     client.delete(f"/flow-nodes/{step['id']}")
-    assert client.get(f"/concepts/{queue['id']}/mentions").json() | {"concept_id": 0} == {"concept_id": 0, "notes": [], "steps": [], "pages": []}
+    assert client.get(f"/concepts/{queue['id']}/mentions").json() | {"concept_id": 0} == {"concept_id": 0, "notes": [], "steps": [], "pages": [], "flowcharts": []}
     assert client.get("/concepts/9999/mentions").status_code == 404
+
+
+
+def test_a_mention_brings_the_lines_written_under_it(client: TestClient):
+    heap = client.post("/workspace/concepts", json={"name": "Heap"}, headers=OWNER).json()
+    note = make_note(client, "Lecture")
+    blocks = [block("a", f"About [[c:{heap['id']}]]"), block("b", "Sift down is O(log n)", 1), block("c", "Array layout", 2), block("d", "Next topic")]
+    client.patch(f"/notes/{note['id']}", json={"blocks": blocks})
+    [mention] = client.get(f"/concepts/{heap['id']}/mentions").json()["notes"]
+    assert (mention["text"], mention["under"]) == ("About Heap", [[1, "Sift down is O(log n)"], [2, "Array layout"]])

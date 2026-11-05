@@ -159,6 +159,32 @@ const TYPED_LINK = /\[\[([^[\]\n]+?)\]\]/g;
 const STORED_RELATION = /^(\s*)([A-Za-z][A-Za-z0-9 _-]{0,58}?)\s*::\s*(?=\[\[)/;
 const TYPED_RELATION = /^(\s*)\/([A-Za-z][A-Za-z0-9 _-]{0,58}?) (?=\[\[)/;
 const STORED_KIND = /^(\s*)type::\s*([a-z]+)\s*$/i;
+const STORED_FLOWCHART = /^(\s*)flowchart::\s?/i;
+const TYPED_FLOWCHART = /^(\s*)\/flowchart(?: |$)/i;
+
+/** A line that starts a flowchart: "flowchart:: Name" as stored ("/flowchart Name" as written). Its name, or null. */
+export function flowchartLine(text: string): string | null {
+  return STORED_FLOWCHART.test(text) ? text.replace(STORED_FLOWCHART, '').trim() : null;
+}
+
+/** The index of the flowchart line a line is written under (its steps, arrows, details), or null. */
+export function flowchartOwner(blocks: readonly NoteBlock[], index: number): number | null {
+  let depth = blocks[index]?.depth ?? 0;
+  for (let at = index - 1; at >= 0 && depth > 0; at -= 1) {
+    if (blocks[at].depth < depth) {
+      if (flowchartLine(blocks[at].text) !== null) return at;
+      depth = blocks[at].depth;
+    }
+  }
+  return null;
+}
+
+/** Where a flowchart's block ends: the index after its last line. */
+export function flowchartEnd(blocks: readonly NoteBlock[], index: number): number {
+  let end = index + 1;
+  while (end < blocks.length && blocks[end].depth > blocks[index].depth) end += 1;
+  return end;
+}
 const TYPED_KIND = /^(\s*)\/([a-z]+)$/i;  // the word alone: "/example " may be on its way to "/example of [[…]]"
 
 /** A line that sets a concept's kind: "type:: algorithm" as stored ("/algorithm" as written). */
@@ -177,6 +203,7 @@ export function toEditable(text: string, byId: ReadonlyMap<number, Concept>): st
     return concept ? `[[${concept.name}]]` : match;
   });
   if (kindLine(linked)) return linked.replace(STORED_KIND, (_match, space: string, word: string) => `${space}/${word.toLowerCase()}`);
+  if (STORED_FLOWCHART.test(linked)) return linked.replace(STORED_FLOWCHART, (_match, space: string) => `${space}/flowchart `);
   return linked.replace(STORED_RELATION, (_match, space: string, name: string) => `${space}/${name.trim()} `);
 }
 
@@ -190,6 +217,7 @@ export function toStored(text: string, byName: ReadonlyMap<string, Concept>): st
     const concept = byName.get(name.trim().toLowerCase());
     return concept ? `[[c:${concept.id}]]` : match;
   });
+  if (TYPED_FLOWCHART.test(linked)) return linked.replace(TYPED_FLOWCHART, (_match, space: string) => `${space}flowchart:: `);
   const kind = TYPED_KIND.exec(linked);
   if (kind && CONCEPT_TYPES.includes(kind[2].toLowerCase() as Concept['concept_type'])) return `${kind[1]}type:: ${kind[2].toLowerCase()}`;
   return linked.replace(TYPED_RELATION, (_match, space: string, name: string) => `${space}${name.trim()}:: `);
@@ -295,7 +323,7 @@ const RELATION_PREFIX = /^\s*([A-Za-z][A-Za-z0-9 _-]{0,58}?)\s*::\s*/;
  */
 export function relationPrefix(text: string): { label: string; rest: string } | null {
   const match = RELATION_PREFIX.exec(text);
-  if (!match) return null;
+  if (!match || /^(flowchart|type)$/i.test(match[1].trim())) return null;
   const rest = text.slice(match[0].length);
   if (!/\[\[[^[\]\n]+\]\]/.test(rest)) return null;
   return { label: match[1].trim().replace(/[_-]+/g, ' ').toLowerCase(), rest };

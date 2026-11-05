@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 
 from . import models
 from .concept_service import apply_page
-from .note_filing import place_note
 from .database import current_vault
 from .promote_service import clock_time, journal_name
 
@@ -223,8 +222,7 @@ RENAMED_DAYS = {  # days back: a name of the student's own for that day's note
     37: "Midterm", 9: "Project demo",
 }
 STAR_DAYS = (2, 5, 8)  # days back with a ◇ or + line still waiting to be sent
-# Notes written per subject, the way the app is meant to be used: each one about one topic, so the concepts it links
-# share a folder and the note is filed there (it stays in the Journal by its date too). Named by date and time.
+# Notes written per subject, the way the app is meant to be used: each one about one topic. Named by date and time.
 SUBJECT_NOTES = [  # days back, hour, minute, lines
     (61, 10, 5, ["Shortest paths, three cases:", "- nonnegative weights → [[Dijkstra's Algorithm]] with a [[Priority Queue]]",
                  "- negative edges → [[Bellman-Ford]]", "- every edge costs 1 → [[Breadth-First Search]]"]),
@@ -241,7 +239,7 @@ SUBJECT_NOTES = [  # days back, hour, minute, lines
                   "[[Diagonalization]] only works with $n$ independent eigenvectors."]),
     (140, 21, 40, ["Make It Stick, again: [[Retrieval Practice]] plus [[Spaced Repetition]] for the vocab deck.",
                    "Mix problem types ([[Interleaving]]) on the next practice set."]),
-    # Two subjects at once: not clear where it goes, so it waits, unsorted.
+    # Two subjects at once.
     (19, 22, 10, ["Interview prep: explain [[Dijkstra's Algorithm]] and why [[RSA]] is slow."]),
 ]
 GENERAL_NOTES = [  # days back, hour, minute, name (None: named by date and time)
@@ -401,7 +399,7 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
     charts["Solving a DP problem"].is_new = True
     db.flush()
 
-    # Longer notes written in the Journal: lecture notes, problem sets, reading (filed by their concepts below).
+    # Longer notes written in the Journal: lecture notes, problem sets, reading.
     for order, (name, _folder, weeks, lines) in enumerate(FILED_NOTES):
         text = [line.replace("[[", "{{").replace("]]", "}}") for line in lines]
         blocks = []
@@ -488,14 +486,64 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
         db.add(models.Note(name=f"{journal_name(day)} {clock_time(hour, minute)}", folder_id=None, sort_order=200 + order, blocks=blocks,
                            created_at=when, updated_at=when))
     db.flush()
-    # One note the student filed themselves (it cites no concepts, so filing by concepts wouldn't place it).
-    career = db.query(models.Note).filter(models.Note.name == "Internship applications").one()
-    career.folder_id, career.filed_by_hand = folders["Career"].id, True
-    # Then every note is filed by the concepts it shares, as the app does when you leave a note.
-    for note in db.query(models.Note).filter(models.Note.filed_by_hand.is_(False)).order_by(models.Note.id).all():
-        place_note(db, note)
+    # A note with a flowchart written in it: built from its lines and drawn right there in the note.
+    from .flowchart_text import sync_note_flowcharts
+
+    day = today - timedelta(days=3)
+    lines = [
+        ("Practising [[Topological Sort]] by hand for the exam.", 0),
+        ("flowchart:: Kahn's algorithm", 0),
+        ("Count each vertex's incoming edges", 1),
+        ("Queue every vertex with none", 1),
+        ("Queue empty?", 1),
+        ("no: Pop a vertex and output it", 2),
+        ("yes: Output has every vertex?", 2),
+        ("Pop a vertex and output it", 1),
+        ("Remove its edges; queue any that reach zero", 1),
+        ("(retry): Queue empty?", 2),
+        ("Output has every vertex?", 1),
+        ("yes: It's a valid order", 2),
+        ("no: There's a cycle", 2),
+        ("Same idea as [[Depth-First Search]] finish times, but no recursion.", 0),
+    ]
+    blocks = []
+    for text, depth in lines:
+        for concept in CONCEPTS:
+            text = text.replace("[[" + concept + "]]", cite(concept))
+        blocks.append(_line(ids, text, depth))
+    kahn = models.Note(name=f"{journal_name(day)} {clock_time(16, 45)}", folder_id=None, sort_order=300, blocks=blocks,
+                       created_at=_at(day, 16, 45), updated_at=_at(day, 17, 20))
+    db.add(kahn)
     db.flush()
-    filed = db.query(models.Note).filter(models.Note.folder_id.isnot(None)).count()
+    sync_note_flowcharts(db, kahn)
+
+
+    # Flowcharts live on their concept's page: the ones above are written there as /flowchart blocks (as the app does
+    # once for flowcharts made before), and one is written fresh, the way a student would type it.
+    from .database import current_vault
+    from .flowchart_text import flowcharts_into_concepts
+
+    flowcharts_into_concepts(db, vault_ids=[current_vault.get()])
+    knapsack = concepts["Knapsack Problem"]
+    table = [
+        ("flowchart:: Filling the table", 0),
+        ("For each item i", 1),
+        ("For each capacity w", 1),
+        ("Item fits (its weight ≤ w)?", 1),
+        ("yes: Take the better of skipping it or taking it", 2),
+        ("no: Copy the value from the row above", 2),
+        ("Take the better of skipping it or taking it — max(V[i−1][w], v_i + V[i−1][w − w_i])", 1),
+        ("→ More capacities?", 2),
+        ("Copy the value from the row above — V[i][w] = V[i−1][w]", 1),
+        ("More capacities?", 1),
+        ("yes: For each capacity w", 2),
+        ("no: More items?", 2),
+        ("More items?", 1),
+        ("yes: For each item i", 2),
+        ("no: The answer is V[n][W]", 2),
+    ]
+    apply_page(db, knapsack, list(knapsack.blocks or []) + [_line(ids, text, depth) for text, depth in table])
+    db.flush()
 
     # A couple of things in Trash.
     scratch = models.Note(name="scratch", folder_id=None, sort_order=99, blocks=[{"id": ids(), "text": "asdf", "depth": 0, "collapsed": False}],
@@ -512,7 +560,7 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
     db.commit()
     return {
         "daily_notes": daily_count, "general_notes": general, "longer_notes": len(FILED_NOTES), "subject_notes": len(SUBJECT_NOTES),
-        "filed_notes": filed, "folders": len(FOLDERS),
+        "folders": len(FOLDERS),
         "concepts": len(CONCEPTS), "flowcharts": len(charts), "relationships": db.query(models.Relationship).filter(
             models.Relationship.source_concept_id.in_([concept.id for concept in concepts.values()])).count(),
         "promotions": db.query(models.Promotion).count(), "waiting_to_send": len(STAR_DAYS), "in_trash": 2,

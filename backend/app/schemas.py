@@ -526,6 +526,10 @@ class FlowchartRead(FlowchartBase):
     edge_count: int = 0
     # How many nodes open this flowchart as their detailed flowchart. 0 means it is a top-level flowchart.
     used_by_count: int = 0
+    # Written on this concept's page, or in this note (on the line source_block_id); reached through it.
+    concept_id: int | None = None
+    note_id: int | None = None
+    source_block_id: str | None = None
     created_at: datetime
     updated_at: datetime
     is_new: bool = False
@@ -578,6 +582,8 @@ class FlowNodeRead(BaseModel):
     child_flowchart_deleted: bool = False
     x: float | None
     y: float | None
+    # Written on a concept page: the line this step is written on.
+    source_block_id: str | None = None
 
 
 class FlowEdgeCreate(BaseModel):
@@ -658,15 +664,6 @@ class NoteRead(BaseModel):
     journal_date: date | None = None
     send_count: int = 0
     is_new: bool = False
-    filed_by_hand: bool = False
-
-
-class NotePlaced(BaseModel):
-    """A note after automatic filing: where it is now, and a notice when it moved into a folder."""
-
-    note: NoteRead
-    folder_name: str | None = None
-    notice: str | None = None
 
 
 class NoteDetail(NoteRead):
@@ -743,6 +740,8 @@ class NoteMention(BaseModel):
     block_id: str
     # The bullet's text with concept links shown by name.
     text: str
+    # The lines written under it, as (depth below it, text), so the mention reads in full.
+    under: list[tuple[int, str]] = []
 
 
 class StepMention(BaseModel):
@@ -757,6 +756,22 @@ class ConceptPageMention(BaseModel):
     concept_name: str
     block_id: str
     text: str
+    under: list[tuple[int, str]] = []
+
+
+class FlowchartMention(BaseModel):
+    """A flowchart written in a note or on a concept page that cites the concept: shown as its drawing and the
+    /flowchart lines that build it."""
+
+    flowchart_id: int | None
+    name: str
+    owner: Literal["note", "concept"]
+    owner_id: int
+    owner_name: str
+    # The /flowchart line.
+    block_id: str
+    # Its lines as written ("/flowchart Name", then the steps), as (depth below the /flowchart line, text).
+    lines: list[tuple[int, str]]
 
 
 class ConceptMentions(BaseModel):
@@ -765,6 +780,8 @@ class ConceptMentions(BaseModel):
     steps: list[StepMention]
     # Bullets on other concepts' pages that cite it (relationship bullets excluded).
     pages: list[ConceptPageMention] = []
+    # Flowcharts written in notes or on pages that cite it, each once (instead of a line for each step that does).
+    flowcharts: list[FlowchartMention] = []
 
 
 class RecallViews(BaseModel):

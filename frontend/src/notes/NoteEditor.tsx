@@ -5,7 +5,7 @@ import type { Concept, KnowledgeEntry, NoteBlock, NoteDetail, PromoteRequest } f
 import { historyStore } from '../workspace/history';
 import { ConceptDraft, type DraftDetails, type NewConcept } from './ConceptDraft';
 import { FadedSuffix, LinkGhost } from './LinkGhost';
-import { ADD_MARKER, completeConcept, completeFolder, guessFolder, isSendLine, KIND_COMMANDS, LINK_COMMANDS, type LineCommand, NEW_MARKER, newLineParts, RELATION_COMMANDS, SEND_COMMANDS, slashMatch, type SlashMatch, slashStart, typedCommand } from './sendLine';
+import { ADD_MARKER, completeConcept, completeFolder, guessFolder, isSendLine, KIND_COMMANDS, LINK_COMMANDS, type LineCommand, NEW_MARKER, newLineParts, RELATION_COMMANDS, SEND_COMMANDS, slashMatch, type SlashMatch, slashStart, STEP_COMMANDS, FLOWCHART_COMMANDS, typedCommand } from './sendLine';
 import { SlashMenu } from './SlashMenu';
 import { MathText } from './MathText';
 import { lineFormat, type Align } from './lineFormat';
@@ -24,6 +24,9 @@ import {
   relationParts,
   relationPrefix,
   kindLine,
+  flowchartEnd,
+  flowchartLine,
+  flowchartOwner,
   lineShortcut,
   withStyle,
   isBullet,
@@ -69,6 +72,13 @@ type Props = {
   /** A journal note: lines are plain text unless made a bullet with "- ". */
   freeText?: boolean;
   onOpenItem?: (item: 'note' | 'flowchart', id: number) => void;
+  /**
+   * Draws the flowchart a /flowchart line builds (on a concept page). Given it, a flowchart's step lines are shown as
+   * that drawing while none of them is being edited; editLine opens one of its lines for editing.
+   */
+  renderFlowchart?: (lineId: string, editLine: (blockId: string) => void) => ReactNode;
+  /** After each save lands (a /flowchart block's drawing follows the saved text). */
+  onSaved?: () => void;
 };
 
 type Picker = { blockId: string; start: number; query: string; caret: number; active: number };
@@ -84,7 +94,7 @@ const payloadOf = (blocks: NoteBlock[]) => (blocks.length === 1 && !blocks[0].te
  * plain textarea with the raw text, so formatting and [[links]] stay simple to type. Changes save on their own a
  * moment after typing stops, and every save until focus leaves the note joins one Undo step.
  */
-export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, titleLabel = 'Note title', header, children, focusTitle, onRename, onOpenConcept, onError, highlight, onPromote, entries = [], items, onOpenItem, freeText = false }: Props) {
+export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, titleLabel = 'Note title', header, children, focusTitle, onRename, onOpenConcept, onError, highlight, onPromote, entries = [], items, onOpenItem, freeText = false, renderFlowchart, onSaved }: Props) {
   const [blocks, setBlocks] = useState<NoteBlock[]>(() => (note.blocks.length ? note.blocks : [freeText ? withStyle(emptyBlock(), 'text') : emptyBlock()]));
   const [title, setTitle] = useState(note.name);
   const [editing, setEditing] = useState<string | null>(null);
@@ -118,8 +128,8 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   const timer = useRef<number | undefined>(undefined);
   const group = useRef<number | undefined>(undefined);
   const session = useRef(0);
-  const callbacks = useRef({ onError, saveBlocks });
-  callbacks.current = { onError, saveBlocks };
+  const callbacks = useRef({ onError, saveBlocks, onSaved });
+  callbacks.current = { onError, saveBlocks, onSaved };
 
   const byId = useMemo(() => new Map(concepts.map((concept) => [concept.id, concept])), [concepts]);
   const byName = useMemo(() => new Map(concepts.map((concept) => [concept.name.toLowerCase(), concept])), [concepts]);
@@ -139,6 +149,7 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
       .then(() => {
         if (session.current === started) group.current ??= historyStore.getSnapshot().undo.at(-1)?.id;
         callbacks.current.onError(null);
+        callbacks.current.onSaved?.();
       })
       .catch((err) => {
         saved.current = '';
@@ -251,9 +262,22 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   function slashFor(index: number, editable: string, caret: number): SlashMatch | null {
     if (!freeText) return null;
     const block = blocks[index];
-    const lineStart = block.kind ? [] : [...(onPromote ? SEND_COMMANDS : []), ...LINK_COMMANDS, ...RELATION_COMMANDS, ...KIND_COMMANDS];
+    // Inside a flowchart, the commands say what kind of step a line is; elsewhere they send, link, relate or classify.
+    const lineStart = flowchartOwner(blocks, index) !== null ? [...STEP_COMMANDS, ...LINK_COMMANDS]
+      : block.kind ? [] : [...(onPromote ? SEND_COMMANDS : []), ...LINK_COMMANDS, ...FLOWCHART_COMMANDS, ...RELATION_COMMANDS, ...KIND_COMMANDS];
     const match = slashMatch(editable, caret, lineStart, LINK_COMMANDS);
     return match && slashClosed !== `${block.id}:${match.start}` ? match : null;
+  }
+
+  /**
+   * The part of a line that is a command still being written: a "/…" the menu is open for, or a "[[…" link not yet
+   * closed. It shows in another colour (and, at the start of a line, the coding font) until it's done.
+   */
+  function pendingRange(index: number, editable: string, caret: number): [number, number] | null {
+    const slash = slashFor(index, editable, caret);
+    if (slash) return [slash.start, slash.start + 1 + slash.typed.length];
+    const link = linkQuery(editable, caret);
+    return link ? [link.start, caret] : null;
   }
 
   /** Runs a command from the menu: the "/…" typed is replaced by what the command makes. */
@@ -269,7 +293,10 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
       focusRequest.current = { id: block.id, caret: 0 };
       return;
     }
-    const inserted = option.does === 'link' ? '[[' : option.does === 'relation' ? `/${option.command} [[` : `/${option.command}`;
+    const inserted = option.does === 'link' ? '[['
+      : option.does === 'relation' ? `/${option.command} [[`
+        : option.does === 'flowchart' || (option.does === 'step' && option.command !== 'stop') ? `/${option.command} `
+          : `/${option.command}`;
     const text = `${before}${inserted}${after}`;
     next[index] = { ...block, text: toStored(text, byName) };
     update(next);
@@ -716,6 +743,18 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
     }
   }
 
+  // Each flowchart's block (its /flowchart line and the lines under it), by every line in it, and whether one of
+  // its lines is being edited (then they show as text, with the drawing after them).
+  const flowRegions = new Map<number, { start: number; end: number; open: boolean }>();
+  if (renderFlowchart) {
+    for (let index = 0; index < blocks.length; index += 1) {
+      if (flowchartLine(blocks[index].text) === null || flowRegions.has(index)) continue;
+      const end = flowchartEnd(blocks, index);
+      const open = blocks.slice(index, end).some((item) => item.id === editing);
+      for (let at = index; at < end; at += 1) flowRegions.set(at, { start: index, end, open });
+    }
+  }
+
   return (
     <div ref={root} className="note-editor" data-testid="note-editor" onBlur={leaveEditor} onMouseDown={clickEmptySpace}>
       {header}
@@ -737,8 +776,19 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
           const block = blocks[index];
           const isEditing = editing === block.id;
           const options = isEditing && picker?.blockId === block.id ? pickerOptions(picker.query) : [];
+          const editableText = isEditing ? toEditable(block.text, byId) : '';
+          const pending = isEditing ? pendingRange(index, editableText, caretAt) : null;
+          const commandLine = pending !== null && pending[0] === 0 && editableText.startsWith('/');
           const kind = kindLine(block.text);
-          const relation = kind ? { label: 'kind', rest: kind } : relationPrefix(block.text);
+          const flowName = flowchartLine(block.text);
+          const relation = kind ? { label: 'kind', rest: kind } : flowName !== null ? { label: 'flowchart', rest: flowName } : relationPrefix(block.text);
+          // A flowchart's lines are drawn as the flowchart while none of them is being edited.
+          const region = renderFlowchart ? flowRegions.get(index) : undefined;
+          if (region && region.start !== index && !region.open) return null;
+          // Inside a flowchart, a step written with its kind ("/io Read the order"): the kind shows as a command.
+          const stepKind = !relation && region ? /^\/(start|end|process|decision|io|data|external|sub|stop)\b\s*/i.exec(block.text) : null;
+          const drawing = region && renderFlowchart && (region.open ? index === region.end - 1 : index === region.start)
+            ? <Fragment key={`flowchart-${blocks[region.start].id}`}>{renderFlowchart(blocks[region.start].id, (id) => edit(id, 'end'))}</Fragment> : null;
           return (
             <Fragment key={block.id}>
             <div className={`note-block${flash === block.id ? ' note-block-flash' : ''}${freeText && !isBullet(block) ? ' note-block-text' : ''}${isSendLine(block) ? ' note-block-send' : ''}`} role="listitem" aria-level={block.depth + 1} style={{ paddingLeft: block.depth * 22 }} data-testid="note-block" data-block-row={block.id}>
@@ -752,8 +802,16 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
               ) : <span className="note-bullet" aria-hidden="true" />}
               {isEditing ? (
                 <div className="note-input-wrap">
+                  {pending && (
+                    // The line drawn over its textarea (whose own text is hidden), so the unfinished command can differ.
+                    <div className={`note-ghost note-pending-line${commandLine ? ' note-ghost-command' : ''}`} style={block.align ? { textAlign: block.align } : undefined} aria-hidden="true">
+                      {editableText.slice(0, pending[0])}
+                      <span className="note-pending">{editableText.slice(pending[0], pending[1])}</span>
+                      {editableText.slice(pending[1])}
+                    </div>
+                  )}
                   <textarea
-                    className="note-input"
+                    className={`note-input${commandLine ? ' note-input-command' : ''}${pending ? ' note-input-overlaid' : ''}`}
                     style={block.align ? { textAlign: block.align } : undefined}
                     data-block-id={block.id}
                     aria-label="Bullet text"
@@ -798,7 +856,8 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
                   onMouseDown={(event) => { if (!(event.target as HTMLElement).closest('.note-concept')) { event.preventDefault(); edit(block.id); } }}
                 >
                   {relation && <span className="note-relation">{relation.label}</span>}
-                  {block.text ? segments(relation ? relation.rest : block.text, byId, items).map((segment, position) =>
+                  {stepKind && <span className="note-slash">/{stepKind[1]}</span>}
+                  {block.text ? segments(relation ? relation.rest : stepKind ? block.text.slice(stepKind[0].length) : block.text, byId, items).map((segment, position) =>
                     segment.kind === 'concept' ? (
                       <button key={position} type="button" tabIndex={-1} className="note-concept" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); onOpenConcept(segment.id); }}>{segment.name}</button>
                     ) : segment.kind === 'unlinked' ? (
@@ -827,6 +886,7 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
                 onPick={(concept) => linkDraft(draft, concept)}
               />
             )}
+            {drawing}
             </Fragment>
           );
         })}

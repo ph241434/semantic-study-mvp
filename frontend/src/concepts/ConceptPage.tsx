@@ -3,8 +3,9 @@ import { BookOpen } from 'lucide-react';
 import { ConceptMentionsList, type MentionHandlers } from '../flowchart/FlowInspector';
 import type { NewConcept } from '../notes/ConceptDraft';
 import { NoteEditor } from '../notes/NoteEditor';
+import { FlowchartBox } from './FlowchartBox';
 import { OriginLine } from '../notes/OriginLine';
-import type { Concept, NoteBlock, Relationship } from '../types';
+import type { Concept, Flowchart, NoteBlock, Relationship } from '../types';
 
 type Props = {
   concept: Concept;
@@ -17,6 +18,9 @@ type Props = {
   onPreviewConcept: (conceptId: number) => void;
   onError: (message: string | null) => void;
   highlight?: { blockId: string; requestId: number };
+  /** The flowcharts written on this page (by their /flowchart line), and opening one full size. */
+  flowcharts?: Flowchart[];
+  onOpenFlowchart?: (flowchartId: number) => void;
 } & MentionHandlers;
 
 /**
@@ -24,7 +28,7 @@ type Props = {
  * "/uses [[Priority queue]]" is a relationship and "/algorithm" says what kind of concept it is. Below what's written:
  * its kind and where it came from, what other concepts say about it, and every note, page and step that mentions it.
  */
-export function ConceptPage({ concept, concepts, relationships, save, createConcept, onRename, onPreviewConcept, onError, highlight, onOpenNote, onOpenStep, onOpenConceptPage }: Props) {
+export function ConceptPage({ concept, concepts, relationships, save, createConcept, onRename, onPreviewConcept, onError, highlight, onOpenNote, onOpenStep, onOpenConceptPage, flowcharts = [], onOpenFlowchart }: Props) {
   const nameOf = (id: number) => concepts.find((item) => item.id === id)?.name ?? `#${id}`;
   const incoming = relationships.filter((item) => item.target_concept_id === concept.id && item.source_concept_id !== concept.id);
 
@@ -41,6 +45,15 @@ export function ConceptPage({ concept, concepts, relationships, save, createConc
         onOpenConcept={onPreviewConcept}
         onError={onError}
         highlight={highlight}
+        renderFlowchart={(lineId, editLine) => (
+          <FlowchartBox
+            flowchartId={flowcharts.find((chart) => chart.source_block_id === lineId)?.id ?? null}
+            lineId={lineId}
+            revision={`${concept.updated_at}-${flowcharts.length}`}
+            onEditLine={editLine}
+            onOpen={onOpenFlowchart}
+          />
+        )}
       >
         <div className="concept-page-sections">
           <p className="concept-page-meta">

@@ -17,11 +17,11 @@ Everything else is kept out of the way: plain indicators, no glow or motion, and
 Where the project is now, in the order things were built:
 
 - **Journal first.** The app opens on today's note. Notes are plain lines (`- ` makes a bullet), named by the date and time they were started (`11/5/2026 9:12 A`), and listed by date.
-- **Notes per subject, filed by their concepts.** A note is meant to be about one subject rather than a whole day. When you leave a note it is filed into the Files folder that holds most of the concepts it links (the most specific one), and stays in the Journal by its date too. Concepts only in the Inbox get a folder of their own, named after the most connected one. When it isn't clear, the note waits under Inbox, unsorted. A note moved by hand stays where it's put.
+- **Notes per subject.** A note is meant to be about one subject rather than a whole day. Notes stay in the Journal; Files holds only the concepts pulled out of them, filed by what they connect to.
 - **Concepts made inline.** `/new` turns a line into a ◇ line that becomes a concept page (with a faded `concept{folder}` guess); `/add` makes a + line that adds to an existing concept. They're sent when you move on, with a notice and Ctrl+Z, no popup.
 - **Concept pages** read like journal notes: the name, its summary as the first line, then plain lines. `/uses [[…]]` (and the other relationship commands) link it to other concepts, `/algorithm`, `/definition` and the other kinds say what it is. Below: where it came from, what other concepts say about it, and every note, page and step that mentions it.
 - **One `/` menu** for every command, and **Settings › Commands and shortcuts** lists them all with the keyboard shortcuts.
-- **Flowcharts** in Files show processes as steps and arrows; a step can open a more detailed flowchart and link to concepts.
+- **Flowcharts written as text.** `/flowchart Name` in a note or on a concept page, with its steps on the lines under it, builds a flowchart and draws it right there; a step can open a more detailed flowchart (the lines under it) and link to concepts. The text is the only way to edit one, and a concept its steps link lists it under Mentioned in as its text and its drawing.
 - **Memory recall** (optional, in Settings) is the first learning mode: it hides the flowchart steps you've gone longest without seeing and asks you to recall them.
 - **Notebooks** keep separate sets of notes and files; a demo notebook ("a year of study") shows the app as someone would use it over months.
 
@@ -35,7 +35,7 @@ Where the project is now, in the order things were built:
 
 ```text
 Journal   = every note, by date (your rough drafts, one per subject)
-Files     = folders holding concept pages, flowcharts, and the notes filed by their concepts
+Files     = folders of concept pages, and nothing else
 Concepts  = shared pages linked from notes, pages and flowchart steps, with typed relationships
 Modes     = ways of learning from all of the above (recall today; more to come)
 ```
@@ -49,7 +49,7 @@ semantic-study-mvp/
 ├── backend/            FastAPI + SQLAlchemy + SQLite
 │   ├── app/
 │   │   ├── routers/            notes, journal, concepts, knowledge, flowcharts, vaults, workspace, …
-│   │   ├── note_filing.py      filing notes by the concepts they share
+│   │   ├── flowchart_text.py   flowcharts built from /flowchart lines in notes and on concept pages
 │   │   ├── promote_service.py  sending ◇ / + lines into concepts, filing concepts
 │   │   ├── concept_service.py  concept pages, relationships, kinds
 │   │   ├── migrations.py       small additive upgrades, each backing the database up first
@@ -182,7 +182,7 @@ The backend also has notes (`/notes`, `/journal/today`, `/notes/{id}/promote`, `
 
 ## Demo Notebook
 
-A second notebook, "Demo notebook · a year of study", shows the app as someone would use it: about a year of journal notes, subject notes filed into their folders, concept pages, flowcharts and recall history. Rebuild it (it only ever touches the demo notebook) from `backend`:
+A second notebook, "Demo notebook · a year of study", shows the app as someone would use it: about a year of journal notes, subject notes, concept pages, flowcharts written as text and recall history. Rebuild it (it only ever touches the demo notebook) from `backend`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.demo_data

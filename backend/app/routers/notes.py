@@ -10,8 +10,8 @@ from ..workspace_service import WorkspaceRoute, trash
 router = APIRouter(tags=["notes"], route_class=WorkspaceRoute)
 
 
-# Notes start in the Journal; they are filed into Files by the concepts they share (and stay in the Journal too).
-JOURNAL_ONLY = "Notes start in the Journal"
+# Notes are the Journal's drafts: Files holds the concepts pulled out of them, not the notes.
+JOURNAL_ONLY = "Notes live in the Journal"
 
 
 def _note_or_404(db: Session, note_id: int):
@@ -25,15 +25,9 @@ def _note_or_404(db: Session, note_id: int):
 def get_notes(
     offset: int = Query(default=0, ge=0),
     limit: int | None = Query(default=None, ge=1, le=500),
-    files: bool = Query(default=False),
     db: Session = Depends(get_db),
 ):
-    """Every note, or (with limit) one page of the Journal, newest first, for loading it as you scroll; with files,
-    the notes Files shows (filed in a folder, or unsorted but citing a concept)."""
-    if files:
-        from ..note_filing import in_files
-
-        return in_files(db)
+    """Every note, or (with limit) one page of the Journal, newest first, for loading it as you scroll."""
     if limit is None:
         return service.list_notes(db)
     from ..promote_service import journal
@@ -61,23 +55,10 @@ def patch_note(note_id: int, note_in: schemas.NoteUpdate, db: Session = Depends(
     return service.update_note(db, _note_or_404(db, note_id), note_in)
 
 
-@router.post("/notes/{note_id}/place", response_model=schemas.NotePlaced)
-def place_note(note_id: int, again: bool = Query(default=False), db: Session = Depends(get_db)):
-    """Files a note by the concepts it shares with a folder (when you leave it). again: sort a note that was put
-    somewhere by hand automatically from now on."""
-    from ..note_filing import place_note as place
-
-    note = _note_or_404(db, note_id)
-    if again:
-        note.filed_by_hand = False
-    notice = place(db, note)
-    db.commit()
-    db.refresh(note)
-    return schemas.NotePlaced(note=note, folder_name=note.folder.name if note.folder is not None else None, notice=notice)
-
-
 @router.post("/notes/{note_id}/move", response_model=schemas.NoteRead)
 def move_note(note_id: int, move_in: schemas.NoteMove, db: Session = Depends(get_db)):
+    if move_in.folder_id is not None:
+        raise HTTPException(status_code=400, detail=JOURNAL_ONLY)
     try:
         return service.move_note(db, _note_or_404(db, note_id), move_in)
     except ValueError as exc:

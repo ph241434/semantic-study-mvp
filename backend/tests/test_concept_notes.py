@@ -177,7 +177,7 @@ def test_mentions_include_citing_concept_pages_but_not_relationship_bullets(clie
     graph, source = concept(client, "Graph"), concept(client, "Dijkstra")
     save_page(client, source["id"], [f"Works on any [[c:{graph['id']}]]", f"requires:: [[c:{graph['id']}]]"])
     body = client.get(f"/concepts/{graph['id']}/mentions").json()
-    assert body["pages"] == [{"concept_id": source["id"], "concept_name": "Dijkstra", "block_id": "b0", "text": "Works on any Graph"}]
+    assert body["pages"] == [{"concept_id": source["id"], "concept_name": "Dijkstra", "block_id": "b0", "text": "Works on any Graph", "under": []}]
 
 
 def test_a_type_line_sets_the_kind_and_is_not_the_summary(client: TestClient):

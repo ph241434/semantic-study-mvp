@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { KIND_COMMANDS, LINK_COMMANDS, RELATION_COMMANDS, SEND_COMMANDS } from '../notes/sendLine';
+import { KIND_COMMANDS, LINK_COMMANDS, RELATION_COMMANDS, SEND_COMMANDS, STEP_COMMANDS } from '../notes/sendLine';
 import { MOD, NEW_NOTE_SHORTCUT, SEARCH_SHORTCUT } from './shortcuts';
 import { WorkspaceDialog } from './WorkspaceTools';
 
@@ -33,6 +33,27 @@ export function CommandGuide({ onClose }: { onClose: () => void }) {
           [<code>/algorithm</code>, <>Says what kind of concept it is. The kinds: {commands(KIND_COMMANDS)}</>],
         ]} />
         <p>A ◇ or + line is sent when you move on from it and the lines under it; a link to what it made stays in the journal, and <kbd>{MOD}</kbd><kbd>Z</kbd> undoes it.</p>
+      </section>
+      <section aria-labelledby="guide-flowcharts-text">
+        <h3 id="guide-flowcharts-text">Flowcharts, written as text</h3>
+        <p>A flowchart is written in a note or on a concept page, and lives there. Write <code>/flowchart Name</code>, then its steps on the lines indented under it, top to bottom; it's drawn in a box under the line, and a concept it links lists it under Mentioned in. Click a step in the drawing to edit its line; Open shows it full size (and recall works there).</p>
+        <pre className="command-guide-example">{`/flowchart Dijkstra's algorithm
+    Set every distance to infinity, the source to 0
+    Pop the closest vertex from the [[Priority Queue]]
+    Relax each edge out of it — dist[v] = min(dist[v], dist[u] + w)
+    Any vertex left?
+        yes: Pop the closest vertex
+        no: Done`}</pre>
+        <Rows rows={[
+          ['Each step', 'Points to the next one. The first is where it starts; a step nothing leaves is an end.'],
+          [<code>Step?</code>, 'Ending in a question mark: a decision.'],
+          [<><code>yes: Step</code> <code>→ Step</code></>, 'Under a step: its arrows instead of the arrow to the next step. They point at the step with that text (a loop back), or make a new step at the end.'],
+          [<code>PASS (success): Step</code>, <>An arrow with a label and a kind; <code>(retry): Step</code> gives only the kind. The kinds: yes, no, success, failure, retry.</>],
+          [commands(STEP_COMMANDS.filter((item) => item.command !== 'stop')), 'At the start of a step: its kind (input/output, data, an outside system…).'],
+          [<code>/stop</code>, 'Under a step: no arrow out of it.'],
+          ['Lines under a step', 'Other indented lines are a more detailed flowchart, opened from that step, written the same way.'],
+          [<><code>Step — why</code> <code>[[Concept]]</code></>, <>A step's explanation, and a concept it links (<code>Step · [[Concept]]</code> links it without the name in the step).</>],
+        ]} />
       </section>
       <section aria-labelledby="guide-writing">
         <h3 id="guide-writing">Writing</h3>

@@ -23,7 +23,7 @@ export type Concept = {
   next_review_at: string | null;
   review_interval_days: number;
   /** The concept's own page; description is derived from its first bullet. */
-  blocks?: NoteBlock[];
+  blocks?: NoteBlock[] | null;
 };
 
 export type Relationship = {
@@ -125,6 +125,9 @@ export type KnowledgeEntry = {
   entry_type: KnowledgeEntryType;
   concept_id: number | null;
   sort_order: number;
+  created_at?: string | null;
+  /** Arrived without being opened yet (sent from the journal or filed automatically). */
+  is_new?: boolean;
 };
 
 export type TrailEntry = { id: number; name: string };
@@ -195,6 +198,7 @@ export type Flowchart = {
   used_by_count: number;
   created_at: string;
   updated_at: string;
+  is_new?: boolean;
 };
 
 export type FlowNode = {
@@ -239,6 +243,9 @@ export type WorkspaceSearchResult = {
   node_id?: number;
   concept_id?: number;
   note_id?: number;
+  /** A note outside folders: a daily or general note of the journal. */
+  journal?: boolean;
+  journal_date?: string | null;
 };
 
 export type TrashItem = {
@@ -285,9 +292,10 @@ export type RecallReviewItem = {
 };
 
 /** One bullet of an outline note. Concept links in text are stored as [[c:<concept id>]]. */
-/** One bullet of an outline note. Links in text: [[c:id]] concepts, [[n:id]] notes, [[f:id]] flowcharts.
- * kind "send" marks a special bullet to be promoted into the file system. */
-export type NoteBlock = { id: string; text: string; depth: number; collapsed: boolean; kind?: 'send' };
+/** One line of a note. Links in text: [[c:id]] concepts, [[n:id]] notes, [[f:id]] flowcharts.
+ * kind "send" marks a special line (★) to be promoted into the file system. style: a journal note's line can be plain
+ * text or a heading; without a style it is a bullet. */
+export type NoteBlock = { id: string; text: string; depth: number; collapsed: boolean; kind?: 'send' | 'add'; style?: 'text' | 'heading'; align?: 'center' | 'right' };
 
 export type Note = {
   id: number;
@@ -300,14 +308,17 @@ export type Note = {
   journal_date?: string | null;
   /** Special bullets still waiting to be sent. */
   send_count?: number;
+  is_new?: boolean;
 };
 
 export type NoteDetail = Note & { blocks: NoteBlock[] };
 
 export type PromoteKind = 'concept' | 'note' | 'concept_addition' | 'flowchart';
-export type PromoteRequest = { block_id: string; kind: PromoteKind; name?: string; folder_id?: number | null; concept_id?: number | null };
-export type PromoteResult = { note: NoteDetail; kind: PromoteKind; item_id: number; item_name: string; folder_id: number | null };
-export type PromoteSuggestion = { folder_id: number | null; folder_name: string; inbox: boolean };
+/** Without a folder, auto files it by its connections (the default); auto false means the Inbox. */
+export type PromoteRequest = { block_id: string; kind: PromoteKind; name?: string; folder_id?: number | null; concept_id?: number | null; auto?: boolean; folder_name?: string };
+export type PromoteResult = { note: NoteDetail; kind: PromoteKind; item_id: number; item_name: string; folder_id: number | null; notice?: string | null };
+/** concept_place: what filing a new concept automatically would do (a folder, a new folder, or the Inbox). */
+export type PromoteSuggestion = { folder_id: number | null; folder_name: string; inbox: boolean; concept_place?: string };
 export type PromotionOrigin = { kind: PromoteKind; source_note_id: number; source_note_name: string; source_block_id: string; journal_date: string | null; created_at: string };
 
 /** Backlinks of a concept: the note bullets that link it and the flowchart steps that use it. */

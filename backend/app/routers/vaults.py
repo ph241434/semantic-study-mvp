@@ -29,10 +29,10 @@ class VaultRead(BaseModel):
 
 
 def vaults(db: Session) -> list[models.Vault]:
-    """Every vault, creating the first one ("My vault") when there are none yet."""
+    """Every vault (shown as a notebook), creating the first one ("My notebook") when there are none yet."""
     rows = db.query(models.Vault).order_by(models.Vault.sort_order, models.Vault.id).all()
     if not rows:
-        db.add(models.Vault(id=1, name="My vault", sort_order=0))
+        db.add(models.Vault(id=1, name="My notebook", sort_order=0))
         db.commit()
         rows = db.query(models.Vault).all()
     return rows
@@ -41,7 +41,7 @@ def vaults(db: Session) -> list[models.Vault]:
 def _vault_or_404(db: Session, vault_id: int) -> models.Vault:
     vault = db.get(models.Vault, vault_id)
     if vault is None:
-        raise HTTPException(404, "Vault not found")
+        raise HTTPException(404, "Notebook not found")
     return vault
 
 
@@ -75,10 +75,10 @@ def delete_vault(vault_id: int, db: Session = Depends(get_db)):
     vault = _vault_or_404(db, vault_id)
     if vault_id == 1 or len(vaults(db)) <= 1:
         # Vault 1 is where requests without a vault land, so it always exists.
-        raise HTTPException(409, "The first vault cannot be deleted")
+        raise HTTPException(409, "The first notebook cannot be deleted")
     for model in CONTENT:
         if db.query(model).execution_options(include_deleted=True, all_vaults=True).filter(model.vault_id == vault_id).first() is not None:
-            raise HTTPException(409, "Only an empty vault can be deleted. Move or delete what is in it first.")
+            raise HTTPException(409, "Only an empty notebook can be deleted. Move or delete what is in it first.")
     db.delete(vault)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

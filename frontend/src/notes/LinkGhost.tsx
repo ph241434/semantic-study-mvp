@@ -46,3 +46,26 @@ export function LinkGhost({ value, caret, query, options, active, onAccept }: Pr
     </>
   );
 }
+
+/**
+ * Any faded completion right after the caret (a /command, " concept{…}", a folder, a concept name), with a short hint
+ * under the line. Tab (or a click on the hint) accepts it. Shown only when nothing follows the caret.
+ */
+export function FadedSuffix({ value, caret, suffix, hint, onAccept }: { value: string; caret: number; suffix: string; hint: string; onAccept: () => void }) {
+  if (value.slice(caret).trim()) return null;
+  return (
+    <>
+      {suffix && (
+        <div className="note-ghost" aria-hidden="true">
+          <span className="note-ghost-typed">{value.slice(0, caret)}</span>
+          <span className="note-ghost-text">{suffix}</span>
+        </div>
+      )}
+      <button type="button" tabIndex={-1} className="note-ghost-hint" aria-label={`Accept: ${hint}`} onMouseDown={(event) => { event.preventDefault(); onAccept(); }}>
+        <span className="note-ghost-name">{hint}</span>
+        <kbd>Tab</kbd>
+      </button>
+      <span className="sr-only" role="status">{`${suffix ? `${value}${suffix}. ` : ''}${hint}. Tab accepts.`}</span>
+    </>
+  );
+}

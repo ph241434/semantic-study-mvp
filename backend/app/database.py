@@ -88,6 +88,14 @@ def init_db() -> None:
 
     Base.metadata.create_all(bind=engine)
     run_migrations(engine)
+    # Every concept has a concept file in a folder: ones made before that rule are filed once, by their connections.
+    from .promote_service import file_unfiled_concepts
+
+    session = SessionLocal()
+    try:
+        file_unfiled_concepts(session, engine)
+    finally:
+        session.close()
 
 
 def get_db() -> Generator[Session, None, None]:

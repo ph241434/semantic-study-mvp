@@ -135,7 +135,7 @@ function App() {
     if (screen.mode !== 'flowchart') navigate({ mode: 'flowchart' });
   }
 
-  const workspaceTools = <WorkspaceToolbar onSearch={() => setDialog('search')} onTrash={() => setDialog('trash')} onHelp={() => setDialog('help')} onSettings={() => setDialog('settings')} />;
+  const workspaceTools = <WorkspaceToolbar onSearch={() => setDialog('search')} onSettings={() => setDialog('settings')} />;
   const content = screen.mode === 'flowchart' ? (
       <FlowchartPage
         entries={entries}
@@ -173,7 +173,7 @@ function App() {
     {dialog === 'search' && <WorkspaceSearch onClose={() => setDialog(null)} onSelect={selectSearchResult} />}
     {dialog === 'trash' && <WorkspaceTrash onClose={() => setDialog(null)} />}
     {dialog === 'help' && <WorkspaceHelp onClose={() => setDialog(null)} />}
-    {dialog === 'settings' && <WorkspaceSettings onClose={() => setDialog(null)} />}
+    {dialog === 'settings' && <WorkspaceSettings onClose={() => setDialog(null)} onTrash={() => setDialog('trash')} onHelp={() => setDialog('help')} />}
   </>;
 }
 

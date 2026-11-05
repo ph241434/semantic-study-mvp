@@ -1,22 +1,47 @@
+import { Brain, ChevronRight, CircleHelp, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { recallSetting, useRecallEnabled } from './recallSetting';
+import { NotebookSettings } from './VaultSwitcher';
 import { WorkspaceDialog } from './WorkspaceTools';
 
-export function WorkspaceSettings({ onClose }: { onClose: () => void }) {
+export function WorkspaceSettings({ onClose, onTrash, onHelp }: { onClose: () => void; onTrash?: () => void; onHelp?: () => void }) {
   const recallEnabled = useRecallEnabled();
   const [storageError, setStorageError] = useState(false);
 
+  // Every option is one row: icon, name and what it does, and its control on the right.
   return <WorkspaceDialog title="Settings" onClose={onClose} className="workspace-settings-dialog">
     <div className="workspace-settings">
       <label className="workspace-setting">
-        <input type="checkbox" role="switch" checked={recallEnabled} onChange={(event) => setStorageError(!recallSetting.set(event.target.checked))} />
-        <span>
+        <Brain size={18} className="workspace-setting-icon" aria-hidden="true" />
+        <span className="workspace-setting-text">
           <strong>Memory recall</strong>
           <small>Hide steps to test yourself, and get reminders for flowcharts you haven't looked at in a while. While this is on, the steps you open are logged on this computer.</small>
         </span>
+        <input type="checkbox" role="switch" checked={recallEnabled} onChange={(event) => setStorageError(!recallSetting.set(event.target.checked))} />
       </label>
       {storageError && <p role="status">This browser could not save the setting. It will reset on your next visit.</p>}
+      <NotebookSettings />
+      {onTrash && (
+        <button type="button" className="workspace-setting" onClick={onTrash} aria-label="Open Trash">
+          <Trash2 size={18} className="workspace-setting-icon" aria-hidden="true" />
+          <span className="workspace-setting-text">
+            <strong>Trash</strong>
+            <small>Everything you deleted, ready to restore.</small>
+          </span>
+          <ChevronRight size={16} className="workspace-setting-go" aria-hidden="true" />
+        </button>
+      )}
+      {onHelp && (
+        <button type="button" className="workspace-setting" onClick={onHelp} aria-label="Help">
+          <CircleHelp size={18} className="workspace-setting-icon" aria-hidden="true" />
+          <span className="workspace-setting-text">
+            <strong>Help</strong>
+            <small>How the journal, files, concepts and flowcharts fit together, and the keyboard shortcuts.</small>
+          </span>
+          <ChevronRight size={16} className="workspace-setting-go" aria-hidden="true" />
+        </button>
+      )}
     </div>
   </WorkspaceDialog>;
 }

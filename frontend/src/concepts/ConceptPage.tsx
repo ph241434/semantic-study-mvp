@@ -4,8 +4,7 @@ import { ConceptMentionsList, type MentionHandlers } from '../flowchart/FlowInsp
 import type { NewConcept } from '../notes/ConceptDraft';
 import { NoteEditor } from '../notes/NoteEditor';
 import { OriginLine } from '../notes/OriginLine';
-import { CONCEPT_TYPES } from '../notes/outline';
-import type { Concept, ConceptType, NoteBlock, Relationship } from '../types';
+import type { Concept, NoteBlock, Relationship } from '../types';
 
 type Props = {
   concept: Concept;
@@ -14,7 +13,6 @@ type Props = {
   save: (blocks: NoteBlock[], group?: number) => Promise<unknown>;
   createConcept: (concept: NewConcept) => Promise<Concept>;
   onRename: (name: string) => Promise<void>;
-  onChangeType: (conceptType: ConceptType) => Promise<void>;
   /** A chip inside the page: previews that concept. */
   onPreviewConcept: (conceptId: number) => void;
   onError: (message: string | null) => void;
@@ -22,29 +20,13 @@ type Props = {
 } & MentionHandlers;
 
 /**
- * A concept's own page. It is written like any note: its first bullet is its description, and bullets such as
- * "uses:: [[Priority queue]]" are its relationships. Below the outline: what other concepts say about it, and every
- * note, page and step that mentions it.
+ * A concept's own page, written like a journal note: its name, then its first line, which is its summary. A line
+ * "/uses [[Priority queue]]" is a relationship and "/algorithm" says what kind of concept it is. Below what's written:
+ * its kind and where it came from, what other concepts say about it, and every note, page and step that mentions it.
  */
-export function ConceptPage({ concept, concepts, relationships, save, createConcept, onRename, onChangeType, onPreviewConcept, onError, highlight, onOpenNote, onOpenStep, onOpenConceptPage }: Props) {
+export function ConceptPage({ concept, concepts, relationships, save, createConcept, onRename, onPreviewConcept, onError, highlight, onOpenNote, onOpenStep, onOpenConceptPage }: Props) {
   const nameOf = (id: number) => concepts.find((item) => item.id === id)?.name ?? `#${id}`;
   const incoming = relationships.filter((item) => item.target_concept_id === concept.id && item.source_concept_id !== concept.id);
-
-  const header = (
-    <div className="concept-page-header">
-      <BookOpen size={15} aria-hidden="true" />
-      <span>Concept</span>
-      <select
-        aria-label="Concept type"
-        value={concept.concept_type}
-        onChange={(event) => void onChangeType(event.target.value as ConceptType).catch((err) => onError(err instanceof Error ? err.message : 'Could not change the type'))}
-      >
-        {CONCEPT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
-      </select>
-      <span className="concept-page-hint">First bullet is the summary · write <code>uses:: [[…]]</code> for a relationship</span>
-      {onOpenNote && <OriginLine kind="concept" itemId={concept.id} onOpen={onOpenNote} />}
-    </div>
-  );
 
   return (
     <div className="concept-page" data-testid="concept-page">
@@ -54,13 +36,19 @@ export function ConceptPage({ concept, concepts, relationships, save, createConc
         save={save}
         createConcept={createConcept}
         titleLabel="Concept name"
-        header={header}
+        freeText
+        placeholder="Its summary first. /uses [[…]] links another concept; /algorithm, /definition and so on say what kind it is."
         onRename={onRename}
         onOpenConcept={onPreviewConcept}
         onError={onError}
         highlight={highlight}
       >
         <div className="concept-page-sections">
+          <p className="concept-page-meta">
+            <span>{kindPhrase(concept.concept_type)}</span>
+            {onOpenNote && <OriginLine kind="concept" itemId={concept.id} onOpen={onOpenNote} />}
+            <span className="concept-page-hint">The first line is its summary · <code>/uses [[…]]</code> links a concept · <code>/algorithm</code> sets its kind</span>
+          </p>
           {incoming.length > 0 && (
             <section className="flow-mentions" aria-label="Related from other concepts">
               <h3>Related from other concepts</h3>
@@ -81,4 +69,9 @@ export function ConceptPage({ concept, concepts, relationships, save, createConc
       </NoteEditor>
     </div>
   );
+}
+
+/** "An algorithm", "A definition": the kind, as it reads under the page. */
+function kindPhrase(kind: string) {
+  return `${/^[aeiou]/.test(kind) ? 'An' : 'A'} ${kind}`;
 }

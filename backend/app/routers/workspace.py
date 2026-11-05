@@ -29,11 +29,19 @@ def _label(text: str) -> None:
 def create_concept(payload: schemas.WorkspaceConceptCreate, db: Session = Depends(get_db)):
     _label("Create concept")
     try:
-        return concept_service.create_concept(db, payload)
+        concept = concept_service.create_concept(db, payload)
     except concept_service.ConceptConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    # A concept cited by a new name is filed by its connections: its relationship and what's cited near it.
+    from .. import promote_service
+
+    placement = promote_service.place_concept(db, concept, set(payload.near))
+    request = service.current_request.get()
+    if placement.notice and request is not None:
+        request.state.workspace_notice = placement.notice
+    return concept
 
 
 @router.patch("/concepts/{concept_id}", response_model=schemas.ConceptRead)

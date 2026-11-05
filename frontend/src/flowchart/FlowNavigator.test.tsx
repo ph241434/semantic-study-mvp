@@ -13,7 +13,7 @@ vi.mock('../api/client', () => ({
   },
 }));
 
-import { buildFolderTree, FlowNavigator, journalTree, SIDEBAR_VIEW_KEY, type CreationRequest } from './FlowNavigator';
+import { buildFolderTree, FILES_SORT_KEY, FlowNavigator, journalDays, SIDEBAR_VIEW_KEY, type CreationRequest } from './FlowNavigator';
 import { api } from '../api/client';
 
 function folder(id: number, name: string, parentId: number | null, sortOrder = 0): KnowledgeEntry {
@@ -48,21 +48,19 @@ function renderNav(overrides: Partial<ComponentProps<typeof FlowNavigator>> = {}
   return render(<FlowNavigator {...navProps(overrides)} />);
 }
 
-describe('journalTree', () => {
-  const note = (id: number, journal: string | null, created: string) => ({ id, name: `n${id}`, folder_id: null, sort_order: 0, created_at: created, updated_at: '', journal_date: journal });
+describe('journalDays', () => {
+  const note = (id: number, name: string, journal: string | null, created: string) => ({ id, name, folder_id: null, sort_order: 0, created_at: created, updated_at: '', journal_date: journal });
 
-  it('files journal notes by year, then month, newest first', () => {
-    const years = journalTree([
-      note(1, '2025-12-30', '2025-12-30T09:00:00'),
-      note(2, '2026-11-04', '2026-11-04T08:00:00'),
-      note(3, null, '2026-11-03T20:00:00'),
-      note(4, '2026-10-01', '2026-10-01T08:00:00'),
-      note(5, null, '2026-11-04T12:00:00'),
+  it('lists each exact date, newest first, with every note of that day under it', () => {
+    const days = journalDays([
+      note(1, '12/30/2025 9:00 AM', '2025-12-30', '2025-12-30T09:00:00'),
+      note(2, '11/4/2026 8:00 AM', '2026-11-04', '2026-11-04T08:00:00'),
+      note(3, 'Exam prep', '2026-11-03', '2026-11-03T08:00:00'),
+      note(4, '11/3/2026 8:15 PM', null, '2026-11-03T20:15:00'),
+      note(5, '11/4/2026 12:00 PM', null, '2026-11-04T12:00:00'),
     ]);
-    const month = (index: number) => new Date(2026, index, 1).toLocaleDateString(undefined, { month: 'long' });
-    expect(years.map((year) => [year.year, year.months.map((item) => [item.label, item.notes.map((entry) => entry.id)])])).toEqual([
-      [2026, [[month(10), [5, 2, 3]], [month(9), [4]]]],
-      [2025, [[new Date(2025, 11, 1).toLocaleDateString(undefined, { month: 'long' }), [1]]]],
+    expect(days.map((day) => [day.label, day.notes.map((item) => item.id)])).toEqual([
+      ['11/4/2026', [5, 2]], ['11/3/2026', [4, 3]], ['12/30/2025', [1]],
     ]);
   });
 });
@@ -79,33 +77,78 @@ describe('FlowNavigator: Journal and Files', () => {
     entries: [folder(7, 'Algorithms', null)],
     flowcharts: [flowchart(5, 'Shortest paths', 7)],
     onOpenToday: vi.fn(),
-    onCreateGeneralNote: vi.fn(),
+    onCreateNote: vi.fn(),
     ...overrides,
   });
-  afterEach(() => { cleanup(); localStorage.removeItem(SIDEBAR_VIEW_KEY); });
+  afterEach(() => { cleanup(); [SIDEBAR_VIEW_KEY, FILES_SORT_KEY].forEach((key) => localStorage.removeItem(key)); });
 
-  it('shows the journal as its own tree of years and months, apart from the files', () => {
+  it('shows the journal as its own list of dates, apart from the files, each date over its notes', () => {
     const props = journalProps();
     renderNav(props);
     expect(screen.getByRole('tab', { name: /Journal/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: /Journal/ })).toHaveTextContent('2 ➜');
+    expect(screen.getByRole('tab', { name: /Journal/ })).toHaveTextContent(/^Journal$/); // no running total of lines to send
     const journal = screen.getByRole('tree', { name: 'Journal' });
     expect(within(journal).queryByRole('treeitem', { name: 'Algorithms' })).not.toBeInTheDocument();
-    expect(within(journal).queryByRole('treeitem', { name: 'Filed' })).not.toBeInTheDocument();
+    expect(within(journal).getByRole('treeitem', { name: 'Filed' })).toBeInTheDocument(); // notes live in the Journal, even one an older version filed
 
-    // Only this month starts open; older years open on click.
-    const thisYear = within(journal).getByRole('treeitem', { name: String(new Date().getFullYear()) });
-    expect(thisYear).toHaveAttribute('aria-expanded', 'true');
-    const older = within(journal).getByRole('treeitem', { name: '2025' });
-    expect(older).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(within(older).getByRole('button', { name: /2025/ }));
-    fireEvent.click(within(older).getByRole('button', { name: /March/ }));
-    expect(within(older).getByRole('treeitem', { name: 'Old day' })).toBeInTheDocument();
+    // Each exact date is a plain heading (nothing to click or fold), with that day's notes under it.
+    const day = within(journal).getByRole('group', { name: '3/2/2025' });
+    expect(within(day).getByText('3/2/2025').closest('button')).toBeNull();
+    expect(within(day).getAllByRole('treeitem').map((item) => item.dataset.label)).toEqual(['Old day']);
+    expect(within(journal).queryByRole('button', { name: /March|November/ })).not.toBeInTheDocument();
 
-    fireEvent.click(within(journal).getByRole('button', { name: /Today/ }));
-    fireEvent.click(within(journal).getByRole('button', { name: /General note/ }));
-    expect(props.onOpenToday).toHaveBeenCalled();
-    expect(props.onCreateGeneralNote).toHaveBeenCalled();
+    // No Today or General note buttons: the app opens on today's note, and + (or Alt+N) makes a note.
+    expect(within(journal).queryByRole('button', { name: /Today|General note/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'New item' }));
+    const newNote = screen.getByRole('menuitem', { name: /New note/ });
+    expect(newNote).toHaveTextContent('Alt N');
+    expect(newNote).toHaveAttribute('aria-keyshortcuts', 'Alt+N');
+    fireEvent.click(newNote);
+    expect(props.onCreateNote).toHaveBeenCalledWith(null);
+  });
+
+  it('counts flowcharts / concepts on folders, with a plain green number for what is new, green new names, and orders by Recent', () => {
+    renderNav(journalProps({
+      entries: [
+        { ...folder(7, 'Algorithms', null), created_at: '2026-01-01T00:00:00' },
+        { ...folder(8, 'Graphs', 7), created_at: '2026-01-02T00:00:00' },
+        { ...folder(9, 'Cooking', null, 1), created_at: '2026-11-05T00:00:00' },
+        { id: 20, parent_id: 8, name: 'Dijkstra', entry_type: 'concept', concept_id: 1, sort_order: 0, created_at: '2026-01-03T00:00:00' },
+        { id: 21, parent_id: 8, name: 'Bellman-Ford', entry_type: 'concept', concept_id: 2, sort_order: 1, created_at: '2026-11-04T00:00:00', is_new: true },
+      ],
+      flowcharts: [flowchart(5, 'Shortest paths', 8)],
+    }));
+    fireEvent.click(screen.getByRole('tab', { name: /Files/ }));
+    const files = screen.getByRole('tree', { name: 'Folders, flowcharts, and concepts' });
+    const algorithms = within(files).getByRole('treeitem', { name: 'Algorithms' });
+    expect(within(algorithms).getAllByRole('button')[0]).toHaveTextContent('Algorithms1/21');
+    expect(algorithms.querySelector('.flow-nav-new-count')).toHaveTextContent(/^1$/); // just a green number, no symbol
+    expect(algorithms).toHaveAttribute('aria-description', '1 flowcharts and 2 concepts including subfolders, 1 new');
+    expect(within(files).getByRole('treeitem', { name: 'Bellman-Ford' }).querySelector('.flow-nav-name')).toHaveClass('flow-nav-name-new');
+    expect(within(files).getByRole('treeitem', { name: 'Dijkstra' }).querySelector('.flow-nav-name')).not.toHaveClass('flow-nav-name-new');
+
+    const topLevel = () => within(files).getAllByRole('treeitem').filter((item) => item.getAttribute('aria-level') === '1').map((item) => item.dataset.label);
+    expect(topLevel()).toEqual(['Algorithms', 'Cooking']); // as arranged
+    fireEvent.click(screen.getByRole('button', { name: 'Recent' }));
+    expect(topLevel()).toEqual(['Cooking', 'Algorithms']); // Cooking was made Nov 5; Algorithms last got something Nov 4
+    expect(within(within(files).getByRole('treeitem', { name: 'Graphs' })).getAllByRole('treeitem').map((item) => item.dataset.label)).toEqual(['Shortest paths', 'Bellman-Ford', 'Dijkstra']);
+    expect(localStorage.getItem(FILES_SORT_KEY)).toBe('recent');
+    fireEvent.click(screen.getByRole('button', { name: 'Manual' }));
+    expect(within(within(files).getByRole('treeitem', { name: 'Graphs' })).getAllByRole('treeitem').map((item) => item.dataset.label)).toEqual(['Shortest paths', 'Dijkstra', 'Bellman-Ford']);
+    expect(screen.queryByRole('button', { name: /^Concepts/ })).not.toBeInTheDocument(); // no separate concepts list
+  });
+
+  it('shows a waiting count on a note as a plain green number, and offers older notes at the end of the list', () => {
+    const onLoadMoreNotes = vi.fn();
+    renderNav(journalProps({ hasMoreNotes: true, onLoadMoreNotes }));
+    const daily = screen.getByRole('treeitem', { name: '11/4/2026' });
+    expect(daily.querySelector('.flow-nav-new-count')).toHaveTextContent(/^2$/);
+    expect(daily).not.toHaveTextContent('◇');
+    fireEvent.click(screen.getByRole('button', { name: 'Older notes' }));
+    expect(onLoadMoreNotes).toHaveBeenCalled();
+    cleanup();
+    renderNav(journalProps());
+    expect(screen.queryByRole('button', { name: 'Older notes' })).not.toBeInTheDocument(); // nothing more to load
   });
 
   it('switches to the files, remembers the choice, and shows whichever one holds what is opened', () => {
@@ -120,6 +163,23 @@ describe('FlowNavigator: Journal and Files', () => {
     expect(screen.getByRole('tab', { name: /Journal/ })).toHaveAttribute('aria-selected', 'true');
     view.rerender(<FlowNavigator {...navProps(journalProps({ currentNoteId: null, currentFlowchartId: 5 }))} />);
     expect(screen.getByRole('tab', { name: /Files/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('shows the Inbox as a plain heading over what is not sorted yet, apart from the folders, in either order', () => {
+    renderNav(journalProps({
+      entries: [folder(7, 'Algorithms', null, 0), folder(8, 'Inbox', null, 5), folder(9, 'Cooking', null, 1), { id: 30, parent_id: 8, name: 'Tea', entry_type: 'concept', concept_id: 3, sort_order: 0 }],
+      flowcharts: [flowchart(4, 'Loose chart', null)],
+    }));
+    fireEvent.click(screen.getByRole('tab', { name: /Files/ }));
+    const files = screen.getByRole('tree', { name: 'Folders, flowcharts, and concepts' });
+    const inbox = within(files).getByRole('group', { name: 'Inbox' });
+    expect(within(files).queryByRole('treeitem', { name: 'Inbox' })).not.toBeInTheDocument(); // not a folder row
+    expect(within(inbox).getByText('Inbox').closest('button')).toBeNull(); // nothing to click
+    expect(within(inbox).getAllByRole('treeitem').map((item) => item.dataset.label)).toEqual(['Tea', 'Loose chart']);
+    const order = () => [...files.children].map((child) => child.getAttribute('aria-label') === 'Inbox' ? 'INBOX' : child.getAttribute('data-label') ?? (child.getAttribute('role') === 'separator' ? '—' : null)).filter(Boolean);
+    expect(order()).toEqual(['INBOX', '—', 'Algorithms', 'Cooking']);
+    fireEvent.click(screen.getByRole('button', { name: 'Recent' }));
+    expect(order().slice(0, 2)).toEqual(['INBOX', '—']);
   });
 
   it('has no switch and no journal without the journal actions', () => {
@@ -166,7 +226,7 @@ describe('FlowNavigator: context menus', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Add step' }));
     expect(onAddStep).toHaveBeenCalledWith(1);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+    expect(screen.queryAllByRole('group').filter((group) => !['Order folders', 'Inbox'].includes(group.getAttribute('aria-label') ?? ''))).toHaveLength(0);
   });
 
   it('closes on outside click, on Escape, and after selecting an item', () => {
@@ -295,23 +355,9 @@ describe('concept organization menus', () => {
     expect(screen.getAllByRole('menuitem')).toHaveLength(1);
   });
 
-  it('offers Trash from the expanded Concepts list by right click or keyboard', async () => {
-    const onTrashConcept = vi.fn().mockResolvedValue(undefined);
-    renderNav({ concepts: [{ id: 7, name: 'Library concept' } as Concept], onTrashConcept });
-    fireEvent.click(screen.getByRole('button', { name: 'Concepts 1' }));
-    const concept = screen.getByRole('button', { name: 'Library concept' });
-    fireEvent.contextMenu(concept);
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Move to Trash']);
-    fireEvent.keyDown(window, { key: 'Escape' });
-    fireEvent.keyDown(concept, { key: 'ContextMenu' });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
-    await waitFor(() => expect(onTrashConcept).toHaveBeenCalledWith(7));
-  });
-
-  it.each(['file', 'library'])('offers Rename and Move to for a concept %s, using the shared id and chosen file', async (source) => {
+  it.each(['file'])('offers Rename and Move to for a concept %s, using the shared id and chosen file', async (source) => {
     const onRenameItem = vi.fn().mockResolvedValue(undefined), onMoveTo = vi.fn().mockResolvedValue(undefined);
     renderNav({ entries: [folder(1, 'Folder', null), folder(2, 'Destination', null), { id: 42, parent_id: 1, name: 'Shared', entry_type: 'concept', concept_id: 7, sort_order: 0 }], concepts: [{ id: 7, name: 'Shared' } as Concept], onRenameItem, onMoveTo, onTrashConcept: vi.fn() });
-    if (source === 'library') fireEvent.click(screen.getByRole('button', { name: 'Concepts 1' }));
     const target = screen.getAllByRole('button', { name: 'Shared' }).find((button) => source === 'file' ? button.classList.contains('flow-nav-concept') : !button.classList.contains('flow-nav-concept'))!;
     fireEvent.contextMenu(target);
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Move to…', 'Move to Trash']);
@@ -332,7 +378,7 @@ describe('concept organization menus', () => {
     renderNav({ entries: [{ id: 42, parent_id: null, name: 'Root concept', entry_type: 'concept', concept_id: 7, sort_order: 0 }], onRenameItem: vi.fn() });
     const item = screen.getByRole('treeitem', { name: 'Root concept' });
     expect(item).toHaveAttribute('tabindex', '0');
-    expect(screen.getByText('Unfiled')).toBeInTheDocument();
+    expect(screen.getByText('Inbox')).toBeInTheDocument(); // unsorted things are listed under the Inbox heading
     expect(screen.queryByText('No flowcharts yet.')).not.toBeInTheDocument();
     fireEvent.keyDown(item, { key: 'F2' });
     expect(screen.getByRole('dialog', { name: 'Rename' })).toBeInTheDocument();

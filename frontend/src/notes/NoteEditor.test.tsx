@@ -8,6 +8,7 @@ vi.mock('../api/client', () => ({ api: { updateNote: vi.fn() } }));
 
 import { api } from '../api/client';
 import { recordHistory } from '../workspace/history';
+import { lineFormat } from './lineFormat';
 import { NoteEditor } from './NoteEditor';
 
 const concepts = [{ id: 7, name: 'Priority queue' }, { id: 9, name: 'Heap' }] as Concept[];
@@ -103,25 +104,42 @@ describe('NoteEditor', () => {
     expect(input()).toHaveValue('See [[He');
   });
 
-  it('shows bold and italic, and Ctrl+B wraps the selection', () => {
-    setup([block('a', 'A **greedy** *idea*'), block('b', 'make bold')]);
-    expect(screen.getByText('greedy').tagName).toBe('STRONG');
-    expect(screen.getByText('idea').tagName).toBe('EM');
-
-    fireEvent.mouseDown(bullets()[1].querySelector('.note-text')!);
-    input().setSelectionRange(5, 9);
-    fireEvent.keyDown(input(), { key: 'b', ctrlKey: true });
-    expect(input()).toHaveValue('make **bold**');
+  it('shows asterisks as typed: there is no bold or italic', () => {
+    setup([block('a', 'A **greedy** *idea*')]);
+    expect(bullets()[0]).toHaveTextContent('A **greedy** *idea*');
+    expect(bullets()[0].querySelector('strong, em')).toBeNull();
   });
 
-  it('collapses a branch and keeps it collapsed in the saved outline', async () => {
-    setup([block('a', 'Parent'), block('b', 'Child', 1), block('c', 'Next')]);
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
-    expect(bullets().map((item) => item.textContent)).toEqual(['Parent', 'Next']);
-    await flush();
-    expect(savedBlocks()?.[0].collapsed).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+  it('Backspace at the start of an indented bullet unindents it instead of joining it to the bullet above', () => {
+    setup([block('a', 'Parent'), block('b', 'Child', 1), block('c', 'Grandchild', 2)]);
+    fireEvent.mouseDown(bullets()[2].querySelector('.note-text')!);
+    input().setSelectionRange(0, 0);
+    fireEvent.keyDown(input(), { key: 'Backspace' });
+    expect(bullets().map((item) => item.getAttribute('aria-level'))).toEqual(['1', '2', '2']);
+    input().setSelectionRange(0, 0);
+    fireEvent.keyDown(input(), { key: 'Backspace' });
+    expect(bullets().map((item) => item.getAttribute('aria-level'))).toEqual(['1', '2', '1']);
+    expect(input()).toHaveValue('Grandchild'); // still its own bullet, cursor still in it
+    input().setSelectionRange(0, 0);
+    fireEvent.keyDown(input(), { key: 'Backspace' }); // at the left edge, it joins the line above as before
+    expect(bullets()).toHaveLength(2);
+    expect(input()).toHaveValue('ChildGrandchild');
+  });
+
+  it('Enter on an empty indented bullet steps it out a level', () => {
+    setup([block('a', 'Parent'), block('b', 'Child', 1)]);
+    fireEvent.mouseDown(bullets()[1].querySelector('.note-text')!);
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(bullets().map((item) => item.getAttribute('aria-level'))).toEqual(['1', '2', '2']);
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(bullets().map((item) => item.getAttribute('aria-level'))).toEqual(['1', '2', '1']);
     expect(bullets()).toHaveLength(3);
+  });
+
+  it('has no collapsing: every bullet shows, even one saved as folded', () => {
+    setup([block('a', 'Parent', 0, true), block('b', 'Child', 1), block('c', 'Next')]);
+    expect(bullets().map((item) => item.textContent)).toEqual(['Parent', 'Child', 'Next']);
+    expect(screen.queryByRole('button', { name: /Collapse|Expand/ })).not.toBeInTheDocument();
   });
 
   it('Backspace at the start removes an empty bullet or joins the bullet above', () => {
@@ -156,16 +174,12 @@ describe('NoteEditor', () => {
     expect(vi.mocked(api.updateNote).mock.calls.at(-1)?.[2]).toBeUndefined(); // a new session starts a new step
   });
 
-  it('reveals and highlights a bullet inside a collapsed branch without saving', async () => {
-    const { unmount } = setup([block('a', 'Parent', 0, true), block('b', 'Hidden child', 1), block('c', 'Next')], { highlight: { blockId: 'b', requestId: 1 } });
-    expect(screen.getByText('Hidden child').closest('[data-testid="note-block"]')).toHaveClass('note-block-flash');
+  it('highlights the bullet it was opened at, without saving anything', async () => {
+    const { unmount } = setup([block('a', 'Parent', 0, true), block('b', 'Child', 1), block('c', 'Next')], { highlight: { blockId: 'b', requestId: 1 } });
+    expect(screen.getByText('Child').closest('[data-testid="note-block"]')).toHaveClass('note-block-flash');
     await flush();
     await act(async () => { vi.advanceTimersByTime(2000); });
-    expect(screen.getByText('Hidden child').closest('[data-testid="note-block"]')).not.toHaveClass('note-block-flash');
-
-    // Folding the branch it opened only for viewing changes nothing either.
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
-    expect(screen.queryByText('Hidden child')).not.toBeInTheDocument();
+    expect(screen.getByText('Child').closest('[data-testid="note-block"]')).not.toHaveClass('note-block-flash');
     fireEvent.blur(screen.getByTestId('note-editor'), { relatedTarget: document.body });
     await flush();
     unmount();
@@ -185,16 +199,16 @@ describe('NoteEditor', () => {
     const what = within(draft).getByRole('textbox', { name: 'What it is' });
     const connects = within(draft).getByRole('textbox', { name: 'What it connects to' });
     expect(what).toHaveFocus();
-    expect(connects).toHaveAttribute('placeholder', 'uses:: [[…]]');
+    expect(connects).toHaveAttribute('placeholder', '/uses [[…]]');
     fireEvent.change(what, { target: { value: 'An algorithm for negative edge weights' } });
     fireEvent.keyDown(what, { key: 'Tab' });
     expect(connects).toHaveFocus();
-    expect(connects).toHaveValue('uses:: [[');
+    expect(connects).toHaveValue('/uses [[');
 
-    fireEvent.change(connects, { target: { value: 'uses:: [[He' } });
+    fireEvent.change(connects, { target: { value: '/uses [[He' } });
     expect(draft.querySelector('.note-ghost-text')).toHaveTextContent('ap]]');
     fireEvent.keyDown(connects, { key: 'Tab' });
-    expect(connects).toHaveValue('uses:: [[Heap]]');
+    expect(connects).toHaveValue('/uses [[Heap]]');
     expect(createConcept).not.toHaveBeenCalled();
     await act(async () => { fireEvent.keyDown(connects, { key: 'Tab' }); });
 
@@ -203,6 +217,7 @@ describe('NoteEditor', () => {
       concept_type: 'algorithm',
       description: 'An algorithm for negative edge weights',
       relation: { type: 'uses', target_id: 9 },
+      near: [],
     });
     expect(screen.queryByRole('group', { name: /New concept/ })).not.toBeInTheDocument();
     await flush();
@@ -222,7 +237,7 @@ describe('NoteEditor', () => {
     const what = screen.getByRole('textbox', { name: 'What it is' });
     fireEvent.keyDown(what, { key: 'Tab' }); // visits "what it connects to" but writes nothing there
     await act(async () => { fireEvent.keyDown(screen.getByRole('textbox', { name: 'What it connects to' }), { key: 'Escape' }); });
-    expect(createConcept).toHaveBeenCalledWith({ name: 'Floyd-Warshall', concept_type: 'concept', description: '', relation: null });
+    expect(createConcept).toHaveBeenCalledWith({ name: 'Floyd-Warshall', concept_type: 'concept', description: '', relation: null, near: [] });
     await flush();
     expect(savedBlocks()?.map((item) => item.text)).toEqual(['Before', '[[c:31]]']);
   });
@@ -255,7 +270,7 @@ describe('NoteEditor', () => {
   it('shows relation bullets with their type and saves through the given save function', async () => {
     const save = vi.fn(async () => undefined);
     setup([block('a', 'uses:: [[c:9]] — for the frontier'), block('b', 'Plain')], { save });
-    expect(bullets()[0].querySelector('.note-relation')).toHaveTextContent('USES');
+    expect(bullets()[0].querySelector('.note-relation')).toHaveTextContent(/^uses$/);
     expect(within(bullets()[0]).getByRole('button', { name: 'Heap' })).toBeInTheDocument();
     fireEvent.mouseDown(bullets()[1].querySelector('.note-text')!);
     type('Plain text');
@@ -280,61 +295,240 @@ describe('NoteEditor', () => {
     expect(props.onRename).toHaveBeenCalledWith('Dijkstra');
     expect(input()).toHaveValue('Body');
   });
-  describe('special bullets', () => {
-    const journal = (blocks: NoteBlock[], onPromote = vi.fn(async () => undefined)) =>
-      setup(blocks, { onPromote, suggest: vi.fn(async () => ({ folder_id: null, folder_name: 'Inbox', inbox: true })) });
+  describe('sending from the journal: /new and /add', () => {
+    const entries = [
+      { id: 1, parent_id: null, name: 'Algorithms', entry_type: 'folder' as const, concept_id: null, sort_order: 0 },
+      { id: 2, parent_id: 1, name: 'Graph Algorithms', entry_type: 'folder' as const, concept_id: null, sort_order: 0 },
+      { id: 3, parent_id: 2, name: 'Heap', entry_type: 'concept' as const, concept_id: 9, sort_order: 0 },
+    ];
+    const line = (id: string, text: string, kind?: 'send' | 'add', depth = 0): NoteBlock => ({ ...block(id, text, depth), ...(kind ? { kind } : {}) });
+    const journal = (blocks: NoteBlock[], onPromote: (...args: unknown[]) => Promise<unknown> = vi.fn(async () => undefined)) =>
+      setup(blocks, { freeText: true, entries, onPromote: onPromote as never });
     const text = (index: number) => bullets()[index].querySelector('.note-text')!;
+    const hint = () => screen.getByRole('button', { name: /^Accept: / });
+    const moveOn = async (index: number) => { await act(async () => { fireEvent.mouseDown(text(index)); }); await flush(); };
 
-    it('">> " marks a bullet to send, and it asks what it is once you move on from its branch', async () => {
-      const onPromote = vi.fn(async () => undefined);
-      journal([block('a', ''), block('b', 'Next thought')], onPromote);
+    it('/ shows a faded command: Tab makes a ◇ line, ↓ then Tab a + line, and typing it in full works too', () => {
+      journal([line('a', ''), line('b', ''), line('c', '')]);
       fireEvent.mouseDown(text(0));
-      type('>> Bellman-Ford');
-      expect(input().value).toBe('Bellman-Ford');
-      expect(screen.getByRole('button', { name: 'Send to your files' })).toBeInTheDocument();
-      expect(screen.queryByRole('dialog', { name: 'Send to your files' })).not.toBeInTheDocument();
-
-      fireEvent.keyDown(input(), { key: 'Enter' });
-      type('Relaxes every edge V-1 times');
+      type('/');
+      expect(hint()).toHaveAccessibleName('Accept: /new: a new concept page · ↑↓');
       fireEvent.keyDown(input(), { key: 'Tab' });
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(); // still inside its branch
+      expect(within(bullets()[0]).getByRole('img', { name: 'New concept line' })).toHaveTextContent('◇');
+      expect(input()).toHaveValue('');
+
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      fireEvent.mouseDown(text(1));
+      type('/');
+      fireEvent.keyDown(input(), { key: 'ArrowDown' });
+      expect(hint()).toHaveAccessibleName('Accept: /add: add to a concept · ↑↓');
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      expect(within(bullets()[1]).getByRole('img', { name: 'Add-to-concept line' })).toHaveTextContent('+');
 
       fireEvent.mouseDown(text(2));
-      const dialog = screen.getByRole('dialog', { name: 'Send to your files' });
-      expect(within(dialog).getByRole('radio', { name: 'Concept page' })).toBeChecked();
-      expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue('Bellman-Ford');
-
-      await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Send' })); });
-      expect(savedBlocks()?.[0]).toMatchObject({ id: 'a', text: 'Bellman-Ford', kind: 'send' });
-      expect(onPromote).toHaveBeenCalledWith('a', { kind: 'concept', name: 'Bellman-Ford', folder_id: null });
+      type('/add Heap');
+      expect(within(bullets()[2]).getByRole('img', { name: 'Add-to-concept line' })).toBeInTheDocument();
+      expect(input()).toHaveValue('Heap');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(); // no popups anywhere
     });
 
-    it('Later keeps the bullet waiting without asking again, and its arrow reopens the question', async () => {
-      journal([block('a', 'Bellman-Ford'), block('b', 'Next')]);
-      fireEvent.click(screen.getAllByRole('button', { name: 'Mark as a special bullet' })[0]);
+    it('a ◇ name gets a faded concept{folder}: Tab opens the braces, Tab takes the guessed folder, moving on sends it', async () => {
+      const onPromote = vi.fn(async () => ({ id: 3, name: 'Day', folder_id: null, sort_order: 0, created_at: '', updated_at: '', blocks: [block('a', '→ [[c:7]]'), block('n', 'Next')] }));
+      const { container } = journal([line('a', '', 'send'), line('u', 'uses:: [[c:9]]', undefined, 1), line('n', 'Next')], onPromote);
       fireEvent.mouseDown(text(0));
+      type('Hello');
+      expect(container.querySelector('.note-ghost-text')).toHaveTextContent('concept{Graph Algorithms}'); // where Heap lives
+      fireEvent.keyDown(input(), { key: 'Tab' });
+      expect(input()).toHaveValue('Hello concept{');
+      expect(container.querySelector('.note-ghost-text')).toHaveTextContent('Graph Algorithms}');
+      fireEvent.keyDown(input(), { key: 'Tab' });
+      expect(input()).toHaveValue('Hello concept{Graph Algorithms}');
+
+      await moveOn(2);
+      expect(onPromote).toHaveBeenCalledWith('a', { kind: 'concept', name: 'Hello', folder_name: 'Graph Algorithms', auto: false });
+      expect(bullets().map((item) => item.textContent)).toEqual(['→ Priority queue', 'Next']); // the branch left; its link stayed
+    });
+
+    it('completes a folder typed in the braces, and empty braces file it automatically', async () => {
+      const onPromote = vi.fn(async () => undefined);
+      const { container } = journal([line('a', 'Hi concept{', 'send'), line('b', 'Bye concept{}', 'send'), line('n', 'Next')], onPromote);
+      fireEvent.mouseDown(text(0));
+      type('Hi concept{gra');
+      expect(container.querySelector('.note-ghost-text')).toHaveTextContent('ph Algorithms}');
+      fireEvent.keyDown(input(), { key: 'Tab' });
+      expect(input()).toHaveValue('Hi concept{Graph Algorithms}');
+      await moveOn(1);
+      expect(onPromote).toHaveBeenCalledWith('a', expect.objectContaining({ folder_name: 'Graph Algorithms' }));
+      await moveOn(2);
+      expect(onPromote).toHaveBeenCalledWith('b', { kind: 'concept', name: 'Bye', folder_id: null, auto: true });
+    });
+
+    it('a ◇ name that is already a concept offers Tab to add to it instead', () => {
+      journal([line('a', '', 'send')]);
+      fireEvent.mouseDown(text(0));
+      type('heap');
+      expect(hint()).toHaveAccessibleName('Accept: “Heap” is already a concept · Tab adds to it');
+      fireEvent.keyDown(input(), { key: 'Tab' });
+      expect(within(bullets()[0]).getByRole('img', { name: 'Add-to-concept line' })).toBeInTheDocument();
+      expect(input()).toHaveValue('Heap');
+    });
+
+    it('a + line completes a concept name and sends the lines under it', async () => {
+      const onPromote = vi.fn(async () => undefined);
+      const { container } = journal([line('a', '', 'add'), line('c', 'Sift down is O(log n)', undefined, 1), line('n', 'Next')], onPromote);
+      fireEvent.mouseDown(text(0));
+      type('Pri');
+      expect(container.querySelector('.note-ghost-text')).toHaveTextContent('ority queue');
+      fireEvent.keyDown(input(), { key: 'Tab' });
+      expect(input()).toHaveValue('Priority queue');
+      await moveOn(2);
+      expect(onPromote).toHaveBeenCalledWith('a', { kind: 'concept_addition', concept_id: 7 });
+    });
+
+    it('says faintly why a line was not sent, and tries again next time', async () => {
+      const taken = Object.assign(new Error('exists'), { status: 409 });
+      const onPromote = vi.fn().mockRejectedValueOnce(taken).mockResolvedValue(undefined);
+      journal([line('e', 'Heap', 'add'), line('u', 'Hepa', 'add'), line('k', 'x', undefined, 1), line('w', 'Hello', 'send'), line('n', 'Next')], onPromote);
+      fireEvent.mouseDown(text(0));
+      await moveOn(1);
+      expect(screen.getByText('Add lines under it to send them')).toBeInTheDocument();
+      await moveOn(3);
+      expect(screen.getByText('No concept called “Hepa” · /new makes one')).toBeInTheDocument();
+      await moveOn(4);
+      expect(screen.getByText('“Hello” already exists · /add adds to it')).toBeInTheDocument();
+      await moveOn(3);
+      await moveOn(4);
+      expect(onPromote).toHaveBeenCalledTimes(2); // tried again on leaving it again
+      expect(screen.queryByText('“Hello” already exists · /add adds to it')).not.toBeInTheDocument();
+    });
+
+    it('stepping out of the branch with Enter on an empty line sends it, as moving to another line does', async () => {
+      const onPromote = vi.fn(async () => undefined);
+      journal([line('a', 'Tree concept{}', 'send'), line('c', 'A summary', undefined, 1)], onPromote);
       fireEvent.mouseDown(text(1));
-      fireEvent.click(screen.getByRole('button', { name: 'Later' }));
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-
-      fireEvent.mouseDown(text(0));
-      fireEvent.mouseDown(text(1));
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      input().setSelectionRange(9, 9);
+      fireEvent.keyDown(input(), { key: 'Enter' }); // an empty line under it
+      expect(onPromote).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.keyDown(input(), { key: 'Enter' }); }); // empty again: steps out of the branch
       await flush();
-      expect(savedBlocks()?.[0].kind).toBe('send');
-
-      fireEvent.click(screen.getByRole('button', { name: 'Send to your files' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Unmark' }));
-      await flush();
-      expect(savedBlocks()?.[0].kind).toBeUndefined();
+      expect(onPromote).toHaveBeenCalledWith('a', { kind: 'concept', name: 'Tree', folder_id: null, auto: true });
     });
 
-    it('has no special bullets outside the journal', () => {
-      setup([block('a', '')]);
-      expect(screen.queryByRole('button', { name: 'Mark as a special bullet' })).not.toBeInTheDocument();
-      fireEvent.mouseDown(text(0));
-      type('>> quoted');
-      expect(input().value).toBe('>> quoted');
+    it('has no commands outside the journal', () => {
+      setup([block('a', '')], { onPromote: vi.fn() as never });
+      fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+      type('/new thing');
+      expect(input()).toHaveValue('/new thing');
+      expect(screen.queryByRole('img', { name: /concept line/ })).not.toBeInTheDocument();
     });
+  });
+
+  describe('slash commands for a relationship or a kind', () => {
+    it('/us completes to /uses [[ and links a concept; /alg sets the kind, shown as a plain line', async () => {
+      const save = vi.fn(async (_blocks: NoteBlock[]) => undefined);
+      setup([{ ...block('a', ''), style: 'text' }, { ...block('b', ''), style: 'text' }], { freeText: true, save });
+      fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+      type('/us');
+      expect(screen.getByRole('button', { name: /^Accept: \/uses: uses another concept/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Accept: \/new/ })).not.toBeInTheDocument(); // only the journal sends
+      fireEvent.keyDown(input(), { key: 'Tab' });
+      expect(input()).toHaveValue('/uses [[');
+      type('/uses [[Heap]]');
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      expect(bullets()[0].querySelector('.note-relation')).toHaveTextContent(/^uses$/);
+
+      fireEvent.mouseDown(bullets()[1].querySelector('.note-text')!);
+      type('/alg');
+      fireEvent.keyDown(input(), { key: 'Tab' });
+      expect(input()).toHaveValue('/algorithm');
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      expect(bullets()[1].querySelector('.note-text')).toHaveTextContent('kindalgorithm');
+      await flush();
+      expect(save.mock.calls.at(-1)?.[0].map((item) => item.text)).toEqual(['uses:: [[c:9]]', 'type:: algorithm']);
+    });
+  });
+
+  describe('journal notes: free text', () => {
+    const row = (index: number) => bullets()[index];
+    const text = (index: number) => row(index).querySelector('.note-text')!;
+
+    it('writes plain text lines; "- " makes a bullet, and Enter on empty bullets walks back out to plain text', async () => {
+      setup([], { freeText: true });
+      expect(row(0)).toHaveClass('note-block-text');
+      expect(row(0).querySelector('.note-bullet')).toBeNull();
+      fireEvent.mouseDown(text(0));
+      type('Went over shortest paths');
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      expect(row(1)).toHaveClass('note-block-text'); // a new line keeps the line's look
+
+      type('- Dijkstra');
+      expect(input()).toHaveValue('Dijkstra');
+      expect(row(1)).not.toHaveClass('note-block-text');
+      expect(row(1).querySelector('.note-bullet')).not.toBeNull();
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      fireEvent.keyDown(input(), { key: 'Tab' });
+      type('needs positive weights');
+      fireEvent.keyDown(input(), { key: 'Enter' }); // an empty bullet under it
+      fireEvent.keyDown(input(), { key: 'Enter' }); // steps out to the left edge
+      expect(row(3).getAttribute('aria-level')).toBe('1');
+      expect(row(3)).not.toHaveClass('note-block-text');
+      fireEvent.keyDown(input(), { key: 'Enter' }); // and out of the list, to plain text
+      expect(row(3)).toHaveClass('note-block-text');
+      type('# Back to writing');
+      expect(row(3)).not.toHaveClass('note-block-heading'); // no headings: it stays text as typed
+
+      await flush();
+      expect(savedBlocks()?.map(({ text: value, style, depth }) => [value, style, depth])).toEqual([
+        ['Went over shortest paths', 'text', 0], ['Dijkstra', undefined, 0], ['needs positive weights', undefined, 1], ['# Back to writing', 'text', 0],
+      ]);
+    });
+
+    it('Backspace at the start unindents first, then turns a bullet into text, then joins the line above', () => {
+      setup([{ ...block('a', 'Notes'), style: 'text' }, block('b', 'Parent'), block('c', 'Child', 1)], { freeText: true });
+      fireEvent.mouseDown(text(2));
+      input().setSelectionRange(0, 0);
+      fireEvent.keyDown(input(), { key: 'Backspace' });
+      expect(row(2).getAttribute('aria-level')).toBe('1');
+      expect(row(2)).not.toHaveClass('note-block-text');
+      fireEvent.keyDown(input(), { key: 'Backspace' });
+      expect(row(2)).toHaveClass('note-block-text');
+      fireEvent.keyDown(input(), { key: 'Backspace' });
+      expect(bullets()).toHaveLength(2);
+      expect(input()).toHaveValue('ParentChild');
+    });
+
+    it('Backspace at the start of a ◇ or + line takes the marker off and leaves plain text', () => {
+      setup([{ ...block('a', 'Johnson'), kind: 'send' }], { freeText: true, onPromote: vi.fn() as never });
+      fireEvent.mouseDown(text(0));
+      expect(within(row(0)).getByRole('img', { name: 'New concept line' })).toBeInTheDocument();
+      input().setSelectionRange(0, 0);
+      fireEvent.keyDown(input(), { key: 'Backspace' });
+      expect(within(row(0)).queryByRole('img', { name: 'New concept line' })).not.toBeInTheDocument();
+      expect(input()).toHaveValue('Johnson');
+    });
+    it('leaves notes in the files as bullet outlines', () => {
+      setup([]);
+      expect(row(0)).not.toHaveClass('note-block-text');
+      fireEvent.mouseDown(text(0));
+      type('# not a heading');
+      expect(input()).toHaveValue('# not a heading');
+    });
+  });
+  it('aligns the line being written from outside (the top bar), and the next line keeps it', async () => {
+    setup([block('a', 'Title line'), block('b', 'Body')]);
+    expect(lineFormat.get()).toBeNull(); // nothing being written: the buttons have nothing to act on
+    fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+    expect(lineFormat.get()?.align).toBe('left');
+    act(() => { lineFormat.get()!.apply('center'); });
+    expect(input()).toHaveStyle({ textAlign: 'center' });
+    expect(lineFormat.get()?.align).toBe('center');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(input()).toHaveStyle({ textAlign: 'center' });
+    act(() => { lineFormat.get()!.apply('right'); });
+    await flush();
+    expect(savedBlocks()?.map((item) => item.align)).toEqual(['center', 'right', undefined]);
+    act(() => { lineFormat.get()!.apply('left'); });
+    await flush();
+    expect(savedBlocks()?.[1].align).toBeUndefined(); // left is the plain default
   });
 });

@@ -124,7 +124,8 @@ export function split(blocks: NoteBlock[], index: number, caret: number): { bloc
   const block = blocks[index];
   const before = block.text.slice(0, caret);
   const after = block.text.slice(caret);
-  const openChildren = hasChildren(blocks, index) && !block.collapsed;
+  // Bullets no longer fold, so a line with lines under it always continues into them.
+  const openChildren = hasChildren(blocks, index);
   const created = emptyBlock(openChildren ? block.depth + 1 : block.depth);
   created.text = after;
   const at = openChildren ? index + 1 : subtreeEnd(blocks, index);
@@ -155,25 +156,47 @@ export function mergeIntoPrevious(blocks: NoteBlock[], index: number, previous: 
 const STORED_LINK = /\[\[c:(\d+)\]\]/g;
 const TYPED_LINK = /\[\[([^[\]\n]+?)\]\]/g;
 
-/** Stored → edited: [[c:12]] reads as [[Priority queue]]. A link to a missing concept is left as stored. */
+const STORED_RELATION = /^(\s*)([A-Za-z][A-Za-z0-9 _-]{0,58}?)\s*::\s*(?=\[\[)/;
+const TYPED_RELATION = /^(\s*)\/([A-Za-z][A-Za-z0-9 _-]{0,58}?) (?=\[\[)/;
+const STORED_KIND = /^(\s*)type::\s*([a-z]+)\s*$/i;
+const TYPED_KIND = /^(\s*)\/([a-z]+)$/i;  // the word alone: "/example " may be on its way to "/example of [[…]]"
+
+/** A line that sets a concept's kind: "type:: algorithm" as stored ("/algorithm" as written). */
+export function kindLine(text: string): Concept['concept_type'] | null {
+  const word = STORED_KIND.exec(text)?.[2].toLowerCase();
+  return CONCEPT_TYPES.find((type) => type === word) ?? null;
+}
+
+/**
+ * Stored → edited: [[c:12]] reads as [[Priority queue]] (a link to a missing concept is left as stored), a
+ * relationship "uses:: [[…]]" reads as "/uses [[…]]", and "type:: algorithm" as "/algorithm".
+ */
 export function toEditable(text: string, byId: ReadonlyMap<number, Concept>): string {
-  return text.replace(STORED_LINK, (match, id: string) => {
+  const linked = text.replace(STORED_LINK, (match, id: string) => {
     const concept = byId.get(Number(id));
     return concept ? `[[${concept.name}]]` : match;
   });
+  if (kindLine(linked)) return linked.replace(STORED_KIND, (_match, space: string, word: string) => `${space}/${word.toLowerCase()}`);
+  return linked.replace(STORED_RELATION, (_match, space: string, name: string) => `${space}/${name.trim()} `);
 }
 
-/** Edited → stored: [[Priority queue]] is saved by id when a concept has that name, so links follow renames. */
+/**
+ * Edited → stored: [[Priority queue]] is saved by id when a concept has that name, so links follow renames;
+ * "/uses [[…]]" is saved as the relationship "uses:: [[…]]", and "/algorithm" (a kind) as "type:: algorithm".
+ */
 export function toStored(text: string, byName: ReadonlyMap<string, Concept>): string {
-  return text.replace(TYPED_LINK, (match, name: string) => {
+  const linked = text.replace(TYPED_LINK, (match, name: string) => {
     if (/^[cnf]:\d+$/.test(name)) return match;
     const concept = byName.get(name.trim().toLowerCase());
     return concept ? `[[c:${concept.id}]]` : match;
   });
+  const kind = TYPED_KIND.exec(linked);
+  if (kind && CONCEPT_TYPES.includes(kind[2].toLowerCase() as Concept['concept_type'])) return `${kind[1]}type:: ${kind[2].toLowerCase()}`;
+  return linked.replace(TYPED_RELATION, (_match, space: string, name: string) => `${space}${name.trim()}:: `);
 }
 
 export type Segment =
-  | { kind: 'text' | 'bold' | 'italic'; text: string }
+  | { kind: 'text'; text: string }
   | { kind: 'concept'; id: number; name: string }
   | { kind: 'unlinked'; text: string }
   | { kind: 'math'; tex: string; display: boolean }
@@ -184,21 +207,20 @@ export type ItemNames = { notes: ReadonlyMap<number, string>; flowcharts: Readon
 const NO_ITEMS: ItemNames = { notes: new Map(), flowcharts: new Map() };
 
 /**
- * Display math $$…$$, inline math $…$, concept links, **bold** and *italic*, tried in that order so formulas keep
- * their own * and _. An inline formula can't start or end with a space or be followed by a digit, so prices like
- * "$5 and $10" stay text; \$ is always a literal dollar sign.
+ * Display math $$…$$, inline math $…$ and links, tried in that order. An inline formula can't start or end with a
+ * space or be followed by a digit, so prices like "$5 and $10" stay text; \$ is always a literal dollar sign.
  */
-const INLINE = /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$|(?<![\\$])\$(?=[^\s$])([^$\n]*?[^\s\\$])\$(?![\d$])|\[\[c:(\d+)\]\]|\[\[([nf]):(\d+)\]\]|\[\[([^[\]\n]+?)\]\]|\*\*([^*\n]+?)\*\*|\*([^*\n]+?)\*/g;
+const INLINE = /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$|(?<![\\$])\$(?=[^\s$])([^$\n]*?[^\s\\$])\$(?![\d$])|\[\[c:(\d+)\]\]|\[\[([nf]):(\d+)\]\]|\[\[([^[\]\n]+?)\]\]/g;
 
 const plain = (text: string) => text.replace(/\\\$/g, '$');
 
-/** Splits stored text into what the outline displays: plain text, math, **bold**, *italic* and concept links. */
+/** Splits stored text into what the outline displays: plain text, math and links. */
 export function segments(text: string, byId: ReadonlyMap<number, Concept>, items: ItemNames = NO_ITEMS): Segment[] {
   const result: Segment[] = [];
   let last = 0;
   for (const match of text.matchAll(INLINE)) {
     if (match.index > last) result.push({ kind: 'text', text: plain(text.slice(last, match.index)) });
-    const [, display, inline, id, itemKind, itemId, typed, bold, italic] = match;
+    const [, display, inline, id, itemKind, itemId, typed] = match;
     if (display !== undefined) result.push({ kind: 'math', tex: display.trim(), display: true });
     else if (inline !== undefined) result.push({ kind: 'math', tex: inline, display: false });
     else if (id !== undefined) {
@@ -209,8 +231,6 @@ export function segments(text: string, byId: ReadonlyMap<number, Concept>, items
       const name = (item === 'note' ? items.notes : items.flowcharts).get(Number(itemId));
       result.push({ kind: 'item', item, id: Number(itemId), name: name ?? (item === 'note' ? 'Note' : 'Flowchart') });
     } else if (typed !== undefined) result.push({ kind: 'unlinked', text: typed });
-    else if (bold !== undefined) result.push({ kind: 'bold', text: plain(bold) });
-    else result.push({ kind: 'italic', text: plain(italic) });
     last = match.index + match[0].length;
   }
   if (last < text.length) result.push({ kind: 'text', text: plain(text.slice(last)) });
@@ -278,7 +298,7 @@ export function relationPrefix(text: string): { label: string; rest: string } | 
   if (!match) return null;
   const rest = text.slice(match[0].length);
   if (!/\[\[[^[\]\n]+\]\]/.test(rest)) return null;
-  return { label: match[1].trim().replace(/[_-]+/g, ' ').toUpperCase(), rest };
+  return { label: match[1].trim().replace(/[_-]+/g, ' ').toLowerCase(), rest };
 }
 
 /** A stored relationship bullet's parts: "contrasts with:: [[c:16]]" gives its type and the first linked concept. */
@@ -321,30 +341,44 @@ export function similarConcepts(concepts: Concept[], name: string, limit = 3): C
   return scored.sort((a, b) => a.score - b.score || a.concept.name.localeCompare(b.concept.name)).slice(0, limit).map((item) => item.concept);
 }
 
-// --- the journal: special bullets that get sent into the file system ---------------------------------------------
+// --- the journal: lines that get sent into the file system (see sendLine.ts) ---------------------------------
 
 export type SendKind = 'concept' | 'note' | 'concept_addition' | 'flowchart';
 
-/** Typing ">> " at the start of a bullet turns it into a special bullet. */
-export const SEND_MARKER = '>> ';
+
+/** Concepts cited in the top-level branch (a top line and everything under it) holding the line at index. */
+export function nearbyConcepts(blocks: NoteBlock[], index: number): number[] {
+  let start = index;
+  while (start > 0 && blocks[start].depth > 0) start -= 1;
+  let end = start + 1;
+  while (end < blocks.length && blocks[end].depth > 0) end += 1;
+  const ids = new Set<number>();
+  for (const block of blocks.slice(start, end)) for (const match of block.text.matchAll(/\[\[c:(\d+)\]\]/g)) ids.add(Number(match[1]));
+  return [...ids];
+}
+
+/** A line with its style set, or removed for a plain bullet. */
+export function withStyle(block: NoteBlock, style: NoteBlock['style']): NoteBlock {
+  const { style: _old, ...rest } = block;
+  return style ? { ...rest, style } : rest;
+}
+
+/**
+ * The one shortcut at the start of a journal line: "- " makes a text line a bullet. Returns the line's new style and
+ * how many characters the marker took, or null.
+ */
+export function lineShortcut(block: NoteBlock, editable: string): { style: NoteBlock['style']; length: number } | null {
+  if (block.style === undefined) return null;
+  if (editable.startsWith('- ')) return { style: undefined, length: 2 };
+  return null;
+}
+
+/** A line written before headings were dropped reads as plain text. */
+export const isBullet = (block: NoteBlock) => block.style === undefined;
 
 /** The bullet and everything under it. */
 export function branch(blocks: NoteBlock[], index: number): NoteBlock[] {
   return blocks.slice(index, subtreeEnd(blocks, index));
-}
-
-/** A first guess at what a special bullet is, from its text and the bullets under it. */
-export function guessSendKind(blocks: NoteBlock[], index: number, byId: ReadonlyMap<number, Concept>): { kind: SendKind; conceptId?: number } {
-  const text = blocks[index].text.trim();
-  const children = branch(blocks, index).slice(1);
-  const steps = children.filter((block) => block.depth === blocks[index].depth + 1);
-  const cited = [...text.matchAll(/\[\[c:(\d+)\]\]/g)].map((match) => Number(match[1])).filter((id) => byId.has(id));
-  const words = text.replace(/\[\[c:\d+\]\]/g, 'X').split(/\s+/).filter(Boolean).length;
-  if (cited.length === 1 && words <= 6) return { kind: 'concept_addition', conceptId: cited[0] };
-  const numbered = steps.length >= 2 && steps.every((block) => /^\s*(\d+[.)]|step\b)/i.test(block.text));
-  if (steps.length >= 2 && (numbered || /\b(steps?|process|procedure|how to|workflow|algorithm)\b/i.test(text))) return { kind: 'flowchart' };
-  if (/^\[\[[^[\]\n]+\]\]$/.test(text) || (words <= 5 && text.length <= 48)) return { kind: 'concept' };
-  return { kind: 'note' };
 }
 
 /** A bullet's text as a plain name: links by name, formatting removed. */

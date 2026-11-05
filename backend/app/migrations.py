@@ -53,6 +53,10 @@ def run_migrations(engine: Engine) -> None:
     ensure_vaults(engine)
     ensure_journal(engine)
     rename_daily_notes(engine)
+    ensure_new_flags(engine)
+    rename_first_notebook(engine)
+    move_filed_notes_to_journal(engine)
+    concept_pages_as_text(engine)
 
 
 def backup_database(engine: Engine, label: str) -> Path | None:
@@ -168,7 +172,7 @@ def ensure_vaults(engine: Engine) -> Path | None:
     backup = backup_database(engine, "vaults") if missing or old_name_index else None
     with engine.begin() as connection:
         if connection.execute(text("SELECT count(*) FROM vaults")).scalar() == 0:
-            connection.execute(text("INSERT INTO vaults (id, name, sort_order, created_at) VALUES (1, 'My vault', 0, CURRENT_TIMESTAMP)"))
+            connection.execute(text("INSERT INTO vaults (id, name, sort_order, created_at) VALUES (1, 'My notebook', 0, CURRENT_TIMESTAMP)"))
         for table in missing:
             connection.execute(text(f"ALTER TABLE {table} ADD COLUMN vault_id INTEGER NOT NULL DEFAULT 1 REFERENCES vaults(id)"))
             connection.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_vault_id ON {table}(vault_id)"))
@@ -225,4 +229,69 @@ def rename_daily_notes(engine: Engine) -> Path | None:
     backup = backup_database(engine, "daily-note-names")
     with engine.begin() as connection:
         connection.execute(text("UPDATE notes SET name = :name WHERE id = :id"), renames)
+    return backup
+
+
+def ensure_new_flags(engine: Engine) -> Path | None:
+    """``is_new`` on folders' contents (entries, flowcharts, notes): set when something arrives without being opened.
+    Additive only; backs the database up before the first change."""
+    inspector = inspect(engine)
+    tables = [table for table in ("knowledge_entries", "flowcharts", "notes") if table in inspector.get_table_names()]
+    missing = [table for table in tables if "is_new" not in {column["name"] for column in inspector.get_columns(table)}]
+    if not missing:
+        return None
+    backup = backup_database(engine, "new-flags")
+    with engine.begin() as connection:
+        for table in missing:
+            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN is_new BOOLEAN NOT NULL DEFAULT 0"))
+    return backup
+
+
+def rename_first_notebook(engine: Engine) -> None:
+    """Vaults are called notebooks now: the first one, if it still has its automatic name "My vault", becomes
+    "My notebook". A name chosen by hand is kept. A one-word rename of one row, so no backup."""
+    if "vaults" not in inspect(engine).get_table_names():
+        return
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE vaults SET name = 'My notebook' WHERE name = 'My vault'"))
+
+
+def move_filed_notes_to_journal(engine: Engine) -> Path | None:
+    """Notes live only in the Journal now: any note still filed in a folder becomes a general note there, keeping its
+    name and dates. Backs the database up first; does nothing once none are left."""
+    inspector = inspect(engine)
+    if "notes" not in inspector.get_table_names() or "folder_id" not in {column["name"] for column in inspector.get_columns("notes")}:
+        return None
+    with engine.connect() as connection:
+        filed = connection.execute(text("SELECT count(*) FROM notes WHERE folder_id IS NOT NULL")).scalar()
+    if not filed:
+        return None
+    backup = backup_database(engine, "notes-to-journal")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE notes SET folder_id = NULL WHERE folder_id IS NOT NULL"))
+    return backup
+
+
+def concept_pages_as_text(engine: Engine) -> Path | None:
+    """Concept pages are written like the journal now, in plain lines rather than bullets: a page whose lines are all
+    still bullets (as every page was before) has them made text lines. A page with any text line has been written
+    since, so it is left alone, deliberate bullets included. Backs the database up first."""
+    import json
+
+    inspector = inspect(engine)
+    if "concepts" not in inspector.get_table_names() or "blocks" not in {column["name"] for column in inspector.get_columns("concepts")}:
+        return None
+    with engine.connect() as connection:
+        rows = connection.execute(text("SELECT id, blocks FROM concepts")).all()
+    updates = []
+    for concept_id, raw in rows:
+        blocks = json.loads(raw) if isinstance(raw, str) else (raw or [])
+        if not blocks or any(item.get("style") for item in blocks):
+            continue
+        updates.append({"id": concept_id, "blocks": json.dumps([{**item, "style": "text"} for item in blocks])})
+    if not updates:
+        return None
+    backup = backup_database(engine, "concept-pages-as-text")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE concepts SET blocks = :blocks WHERE id = :id"), updates)
     return backup

@@ -1,17 +1,15 @@
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 
 import { api } from '../api/client';
-import type { Concept, KnowledgeEntry, NoteBlock, PromoteRequest, PromoteSuggestion } from '../types';
+import type { Concept, KnowledgeEntry, NoteBlock, NoteDetail, PromoteRequest } from '../types';
 import { historyStore } from '../workspace/history';
 import { ConceptDraft, type DraftDetails, type NewConcept } from './ConceptDraft';
-import { LinkGhost } from './LinkGhost';
+import { FadedSuffix, LinkGhost } from './LinkGhost';
+import { ADD_MARKER, completeConcept, completeFolder, guessFolder, isSendLine, KIND_COMMANDS, lineCommand, NEW_MARKER, newLineParts, RELATION_COMMANDS, SEND_COMMANDS, typedCommand } from './sendLine';
 import { MathText } from './MathText';
-import { SendPopover } from './SendPopover';
+import { lineFormat, type Align } from './lineFormat';
 import {
-  collapsedAncestors,
   emptyBlock,
-  hasChildren,
   indent,
   insertBefore,
   linkOptions,
@@ -22,19 +20,20 @@ import {
   normalize,
   outdent,
   plainName,
-  guessSendKind,
   relationParts,
   relationPrefix,
-  SEND_MARKER,
+  kindLine,
+  lineShortcut,
+  withStyle,
+  isBullet,
+  nearbyConcepts,
   subtreeEnd,
   type ItemNames,
   segments,
   split,
   toEditable,
-  toggleCollapsed,
   toStored,
   typeFromSummary,
-  visibleIndices,
 } from './outline';
 
 const SAVE_DELAY_MS = 600;
@@ -53,6 +52,8 @@ type Props = {
   /** Shown above the title (e.g. a concept's type) and below the outline (e.g. its backlinks). */
   header?: ReactNode;
   children?: ReactNode;
+  /** What an empty page says, in place of the journal's. */
+  placeholder?: string;
   /** Put the cursor in the title, e.g. right after "New note". */
   focusTitle?: boolean;
   onRename: (name: string) => Promise<void>;
@@ -61,12 +62,13 @@ type Props = {
   /** Reveal and briefly highlight one bullet, e.g. when arriving from a concept's backlinks. */
   highlight?: { blockId: string; requestId: number };
   /** Sends a special bullet's branch into the file system (journal notes). Without it there are no special bullets. */
-  onPromote?: (blockId: string, request: Omit<PromoteRequest, 'block_id'>) => Promise<void>;
-  /** Folders for the Send popup's destination picker, and its suggested folder for a bullet. */
+  onPromote?: (blockId: string, request: Omit<PromoteRequest, 'block_id'>) => Promise<NoteDetail | void>;
+  /** Folders, for guessing and completing where a new concept goes. */
   entries?: KnowledgeEntry[];
-  suggest?: (blockId: string) => Promise<PromoteSuggestion>;
   /** Names for note and flowchart links, and what opening one does. */
   items?: ItemNames;
+  /** A journal note: lines are plain text unless made a bullet with "- ". */
+  freeText?: boolean;
   onOpenItem?: (item: 'note' | 'flowchart', id: number) => void;
 };
 
@@ -79,21 +81,26 @@ type Draft = { blockId: string; name: string; typed: boolean };
 const payloadOf = (blocks: NoteBlock[]) => (blocks.length === 1 && !blocks[0].text && !blocks[0].depth ? [] : blocks);
 
 /**
- * Outline editor. Each bullet shows formatted text (bold, italic, concept chips); the bullet being edited becomes a
+ * Outline editor. Each bullet shows its text with maths and concept chips; the bullet being edited becomes a
  * plain textarea with the raw text, so formatting and [[links]] stay simple to type. Changes save on their own a
  * moment after typing stops, and every save until focus leaves the note joins one Undo step.
  */
-export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, titleLabel = 'Note title', header, children, focusTitle, onRename, onOpenConcept, onError, highlight, onPromote, entries = [], suggest, items, onOpenItem }: Props) {
-  const [blocks, setBlocks] = useState<NoteBlock[]>(() => (note.blocks.length ? note.blocks : [emptyBlock()]));
+export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, titleLabel = 'Note title', header, children, focusTitle, onRename, onOpenConcept, onError, highlight, onPromote, entries = [], items, onOpenItem, freeText = false, placeholder }: Props) {
+  const [blocks, setBlocks] = useState<NoteBlock[]>(() => (note.blocks.length ? note.blocks : [freeText ? withStyle(emptyBlock(), 'text') : emptyBlock()]));
   const [title, setTitle] = useState(note.name);
   const [editing, setEditing] = useState<string | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [draftBusy, setDraftBusy] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
-  /** The special bullet whose Send popup is open, and those put off with "Later" while this note is open. */
-  const [sending, setSending] = useState<string | null>(null);
-  const later = useRef(new Set<string>());
+  /** Why a ◇ or + line wasn't sent (shown faintly under it), by line; and lines being sent right now. */
+  const [lineHints, setLineHints] = useState<Record<string, string>>({});
+  const sendingNow = useRef(new Set<string>());
+  /** A line just unindented: if that took it out of a ◇ or + line's branch, that line is done and gets sent. */
+  const unindented = useRef<{ ancestor: string; line: string } | null>(null);
+  /** Where the caret is in the line being written, and which /command the faded guess shows. */
+  const [caretAt, setCaretAt] = useState(0);
+  const [commandActive, setCommandActive] = useState(0);
   const previousEditing = useRef<string | null>(null);
   const pendingSend = useRef<string | null>(null);
   /** While a new concept's faded bullets are open, a special bullet around it waits to ask. */
@@ -101,8 +108,6 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   drafting.current = draft !== null;
   const inflight = useRef<Promise<unknown>>(Promise.resolve());
   const [flash, setFlash] = useState<string | null>(null);
-  /** Folded bullets shown open for viewing only; never saved. */
-  const [openForViewing, setOpenForViewing] = useState<ReadonlySet<string>>(() => new Set());
   const root = useRef<HTMLDivElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
   const focusRequest = useRef<{ id: string; caret: number | 'end' } | null>(null);
@@ -117,7 +122,8 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
 
   const byId = useMemo(() => new Map(concepts.map((concept) => [concept.id, concept])), [concepts]);
   const byName = useMemo(() => new Map(concepts.map((concept) => [concept.name.toLowerCase(), concept])), [concepts]);
-  const shown = useMemo(() => visibleIndices(blocks, openForViewing), [blocks, openForViewing]);
+  // Every line always shows: bullets don't fold. (A "collapsed" flag saved before is simply ignored.)
+  const shown = useMemo(() => blocks.map((_, index) => index), [blocks]);
 
   function save() {
     window.clearTimeout(timer.current);
@@ -162,9 +168,9 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
     pendingSend.current = null;
     if (waiting !== null) {
       const index = list.findIndex((block) => block.id === waiting);
-      if (index >= 0 && list[index].kind === 'send' && !later.current.has(waiting) && outside(index)) {
+      if (index >= 0 && isSendLine(list[index]) && outside(index)) {
         if (now === subtreeEnd(list, index) && !list[now].text) pendingSend.current = waiting;
-        else setSending(waiting);
+        else void sendLine(waiting);
         return;
       }
     }
@@ -175,17 +181,120 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
       if (list[index].depth > list[from].depth) continue;
       const end = subtreeEnd(list, index);
       if (from >= end) continue;
-      if (list[index].kind === 'send' && !later.current.has(list[index].id)) {
+      if (isSendLine(list[index])) {
         if (!outside(index)) return;
         if (now === end && !list[now].text) pendingSend.current = list[index].id;
-        else setSending(list[index].id);
+        else void sendLine(list[index].id);
         return;
       }
       if (list[index].depth === 0) return;
     }
   }, [editing, onPromote]);
 
-  function setKind(blockId: string, kind: 'send' | undefined) {
+  /**
+   * Sends a ◇ or + line (and the lines under it) into the file system, once you've moved on from it. If it can't go
+   * yet, a faint line under it says why, and it tries again the next time you leave it.
+   */
+  async function sendLine(blockId: string) {
+    if (!onPromote || sendingNow.current.has(blockId)) return;
+    const list = latest.current;
+    const index = list.findIndex((item) => item.id === blockId);
+    if (index < 0 || !isSendLine(list[index])) return;
+    const block = list[index];
+    const editable = toEditable(block.text, byId);
+    const hint = (text: string | null) => setLineHints((current) => {
+      if (!text) { const { [blockId]: _gone, ...rest } = current; return rest; }
+      return { ...current, [blockId]: text };
+    });
+    let request: Omit<PromoteRequest, 'block_id'>;
+    let name: string;
+    if (block.kind === 'send') {
+      const parts = newLineParts(editable);
+      name = plainName(parts.name, byId);
+      if (!name) { hint('Write a name after the ◇ to send it'); return; }
+      request = parts.folder ? { kind: 'concept', name, folder_name: parts.folder, auto: false } : { kind: 'concept', name, folder_id: null, auto: true };
+    } else {
+      name = plainName(editable, byId);
+      const concept = byName.get(name.toLowerCase());
+      if (!name) { hint('Write which concept to add to after the +'); return; }
+      if (!concept) { hint(`No concept called “${name}” · /new makes one`); return; }
+      if (subtreeEnd(list, index) === index + 1) { hint('Add lines under it to send them'); return; }
+      request = { kind: 'concept_addition', concept_id: concept.id };
+    }
+    sendingNow.current.add(blockId);
+    hint(null);
+    try {
+      await flush();
+      const sent = await onPromote(blockId, request);
+      // The branch left; the link it left behind takes its place here, and everything else stays as you have it.
+      const link = sent?.blocks.find((item) => item.id === blockId);
+      if (sent && link) {
+        const current = latest.current;
+        const at = current.findIndex((item) => item.id === blockId);
+        if (at >= 0) {
+          saved.current = JSON.stringify(sent.blocks);
+          update([...current.slice(0, at), link, ...current.slice(subtreeEnd(current, at))]);
+        }
+      }
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      hint(status === 409 ? `“${name}” already exists · /add adds to it` : err instanceof Error ? err.message : 'Could not send it');
+    } finally {
+      sendingNow.current.delete(blockId);
+    }
+  }
+
+  type LineGhost = { suffix: string; hint: string; accept: () => void; onEnter?: boolean; cycle?: (step: number) => void };
+
+  /** The faded completion for the line being written, if any: a /command, " concept{…}", a folder, a concept name. */
+  function lineGhost(index: number, editable: string): LineGhost | null {
+    if (!freeText) return null;
+    const block = blocks[index];
+    const replace = (text: string, patch: Partial<NoteBlock> = {}) => {
+      const next = latest.current.slice();
+      next[index] = { ...next[index], ...patch, text: toStored(text, byName) };
+      update(next);
+      focusRequest.current = { id: block.id, caret: 'end' };
+    };
+    if (!block.kind) {
+      const command = lineCommand(editable, [...(onPromote ? SEND_COMMANDS : []), ...RELATION_COMMANDS, ...KIND_COMMANDS]);
+      if (!command) return null;
+      const option = command.options[commandActive % command.options.length];
+      return {
+        suffix: option.command.slice(command.typed.length),
+        hint: `/${option.command}: ${option.hint}${command.options.length > 1 ? ' · ↑↓' : ''}`,
+        accept: () => {
+          if (option.does === 'send') replace('', { kind: option.kind });
+          else replace(option.does === 'relation' ? `/${option.command} [[` : `/${option.command}`);
+          setCommandActive(0);
+        },
+        onEnter: true,
+        cycle: command.options.length > 1 ? (step) => setCommandActive((current) => (current + step + command.options.length) % command.options.length) : undefined,
+      };
+    }
+    if (block.kind === 'send') {
+      const parts = newLineParts(editable);
+      if (!parts.name || parts.closed) return null;
+      const guess = guessFolder(latest.current, index, entries);
+      if (parts.open < 0) {
+        const existing = byName.get(plainName(parts.name, byId).toLowerCase());
+        if (existing) return { suffix: '', hint: `“${existing.name}” is already a concept · Tab adds to it`, accept: () => replace(existing.name, { kind: 'add' }) };
+        return { suffix: ` concept{${guess ?? ''}}`, hint: guess ? `goes to ${guess} · Tab to choose` : 'Tab: choose where it goes', accept: () => replace(`${editable.trimEnd()} concept{`) };
+      }
+      const start = parts.open + 'concept{'.length;
+      const typed = editable.slice(start);
+      const folder = completeFolder(typed, entries, guess);
+      if (folder && folder.toLowerCase().startsWith(typed.trim().toLowerCase())) {
+        return { suffix: `${folder.slice(typed.trim().length)}}`, hint: `goes to ${folder}`, accept: () => replace(`${editable.slice(0, start)}${folder}}`) };
+      }
+      return { suffix: '}', hint: typed.trim() ? `a new folder “${typed.trim()}”` : 'filed by what it connects to', accept: () => replace(`${editable.trimEnd()}}`) };
+    }
+    const concept = completeConcept(editable, concepts);
+    if (!concept || concept.name.toLowerCase() === editable.trim().toLowerCase()) return null;
+    return { suffix: concept.name.slice(editable.trim().length), hint: `add to “${concept.name}”`, accept: () => replace(concept.name) };
+  }
+
+  function setKind(blockId: string, kind: 'send' | 'add' | undefined) {
     update(latest.current.map((block) => {
       if (block.id !== blockId) return block;
       const { kind: _old, ...rest } = block;
@@ -194,17 +303,58 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   }
 
   useEffect(() => () => saveRef.current(), []);
+
+  useEffect(() => {
+    const check = unindented.current;
+    if (!check) return;
+    unindented.current = null;
+    const list = latest.current;
+    const ancestor = list.findIndex((item) => item.id === check.ancestor);
+    const line = list.findIndex((item) => item.id === check.line);
+    if (ancestor >= 0 && line >= 0 && isSendLine(list[ancestor]) && (line < ancestor || line >= subtreeEnd(list, ancestor))) void sendLine(check.ancestor);
+  }, [blocks]);
+
+  /** The ◇ or + line whose branch holds the line at index, if any. */
+  function sendAncestor(list: NoteBlock[], index: number): string | null {
+    let depth = list[index].depth;
+    for (let at = index - 1; at >= 0 && depth > 0; at -= 1) {
+      if (list[at].depth >= depth) continue;
+      if (isSendLine(list[at])) return list[at].id;
+      depth = list[at].depth;
+    }
+    return null;
+  }
+  function noteUnindent(list: NoteBlock[], index: number) {
+    const ancestor = freeText ? sendAncestor(list, index) : null;
+    unindented.current = ancestor ? { ancestor, line: list[index].id } : null;
+  }
+
+  // The line being written can be aligned from the top bar.
+  useEffect(() => {
+    const block = editing === null ? undefined : blocks.find((item) => item.id === editing);
+    if (!block) { lineFormat.set(null); return undefined; }
+    const target = { align: (block.align ?? 'left') as Align, apply: (align: Align) => setAlign(block.id, align) };
+    lineFormat.set(target);
+    return () => { if (lineFormat.get() === target) lineFormat.set(null); };
+  }, [editing, blocks]);
+
+  function setAlign(blockId: string, align: Align) {
+    update(latest.current.map((item) => {
+      if (item.id !== blockId) return item;
+      const { align: _old, ...rest } = item;
+      return align === 'left' ? rest : { ...rest, align };
+    }));
+    focusRequest.current = { id: blockId, caret: 'end' };
+  }
   useEffect(() => {
     if (!focusTitle) return;
     titleInput.current?.focus();
     titleInput.current?.select();
   }, [focusTitle]);
 
-  // Arriving at a bullet: open the branches hiding it for viewing only (the saved outline keeps them folded).
+  // Arriving at a bullet: it flashes briefly.
   useEffect(() => {
     if (!highlight) return undefined;
-    const hiding = collapsedAncestors(latest.current, highlight.blockId);
-    if (hiding.length) setOpenForViewing((current) => new Set([...current, ...hiding]));
     setFlash(highlight.blockId);
     const timeout = window.setTimeout(() => setFlash(null), 1800);
     return () => window.clearTimeout(timeout);
@@ -223,6 +373,7 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
     element.focus();
     const caret = request.caret === 'end' ? element.value.length : Math.min(request.caret, element.value.length);
     element.setSelectionRange(caret, caret);
+    setCaretAt(caret);
   });
 
   useLayoutEffect(() => {
@@ -261,11 +412,21 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   function setText(index: number, editable: string, caret: number) {
     const block = blocks[index];
     const next = blocks.slice();
-    // ">> " at the start of a bullet marks it as a special bullet to send into your files.
-    if (onPromote && editable.startsWith(SEND_MARKER) && block.kind !== 'send') {
-      next[index] = { ...block, kind: 'send', text: toStored(editable.slice(SEND_MARKER.length), byName) };
+    setCaretAt(caret);
+    setCommandActive((current) => (editable.startsWith('/') ? current : 0));
+    // "/new " or "/add " typed in full makes the line a ◇ (new concept) or + (add to a concept) line at once.
+    const command = freeText && onPromote && !block.kind ? typedCommand(editable) : null;
+    if (command) {
+      next[index] = { ...block, kind: command.kind, text: toStored(command.rest, byName) };
       update(next);
-      focusRequest.current = { id: block.id, caret: Math.max(0, caret - SEND_MARKER.length) };
+      focusRequest.current = { id: block.id, caret: command.rest.length };
+      return;
+    }
+    const shortcut = freeText ? lineShortcut(block, editable) : null;
+    if (shortcut) {
+      next[index] = { ...withStyle(block, shortcut.style), text: toStored(editable.slice(shortcut.length), byName) };
+      update(next);
+      focusRequest.current = { id: block.id, caret: Math.max(0, caret - shortcut.length) };
       return;
     }
     next[index] = { ...block, text: toStored(editable, byName) };
@@ -330,6 +491,10 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
         concept_type: typeFromSummary(details.summary),
         description: summary,
         relation: parts ? { type: parts.type, target_id: parts.targetId } : null,
+        near: (() => {
+          const index = latest.current.findIndex((item) => item.id === target.blockId);
+          return index < 0 ? [] : nearbyConcepts(latest.current, index);
+        })(),
       });
       linkDraft(target, concept, [summary, relation].filter(Boolean));
     } catch (err) {
@@ -348,15 +513,6 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
     if (!block) return;
     const at = toEditable(block.text, byId).indexOf(`[[${target.name}]]`);
     edit(block.id, at < 0 ? 'end' : at + target.name.length + 4);
-  }
-
-  function wrapSelection(index: number, element: HTMLTextAreaElement, marker: string) {
-    const { value, selectionStart: start, selectionEnd: end } = element;
-    const editable = value.slice(0, start) + marker + value.slice(start, end) + marker + value.slice(end);
-    const next = blocks.slice();
-    next[index] = { ...blocks[index], text: toStored(editable, byName) };
-    update(next);
-    focusRequest.current = { id: blocks[index].id, caret: end + marker.length * (start === end ? 1 : 2) };
   }
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>, index: number) {
@@ -378,16 +534,24 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
         return;
       }
     }
+    const ghost = !(options.length && picker) && !value.slice(caret).trim() ? lineGhost(index, value) : null;
+    if (ghost) {
+      if ((event.key === 'Tab' && !event.shiftKey) || (event.key === 'Enter' && ghost.onEnter && !event.shiftKey)) {
+        event.preventDefault();
+        ghost.accept();
+        return;
+      }
+      if (ghost.cycle && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault();
+        ghost.cycle(event.key === 'ArrowDown' ? 1 : -1);
+        return;
+      }
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       if (picker) { setPicker(null); return; }
       setEditing(null);
       requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-block-view="${block.id}"]`)?.focus());
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key === 'b' || event.key === 'i')) {
-      event.preventDefault();
-      wrapSelection(index, element, event.key === 'b' ? '**' : '*');
       return;
     }
     if (event.altKey && event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
@@ -398,30 +562,72 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
     }
     if (event.key === 'Tab') {
       event.preventDefault();
+      if (event.shiftKey) noteUnindent(blocks, index);
       update(event.shiftKey ? outdent(blocks, index) : indent(blocks, index));
       focusRequest.current = { id: block.id, caret };
       return;
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
+      // Enter on an empty line steps out of the list: an indented line moves out a level, and in a journal note an
+      // empty bullet at the left edge becomes plain text, so you can go on writing outside the bullets.
+      if (!value && block.depth > 0) {
+        noteUnindent(blocks, index);
+        update(outdent(blocks, index));
+        focusRequest.current = { id: block.id, caret: 0 };
+        return;
+      }
+      if (!value && freeText && isBullet(block) && block.kind !== 'send') {
+        const next = blocks.slice();
+        next[index] = withStyle(block, 'text');
+        update(next);
+        focusRequest.current = { id: block.id, caret: 0 };
+        return;
+      }
+      // In a journal note the new line keeps the line's look: text stays text, bullets stay bullets.
+      const nextStyle = isBullet(block) ? undefined : 'text';
       if (caret === 0 && selectionEnd === 0 && value) {
-        update(insertBefore(blocks, index));
+        const inserted = insertBefore(blocks, index);
+        if (freeText) inserted[index] = withStyle(inserted[index], nextStyle);
+        update(inserted);
         focusRequest.current = { id: block.id, caret: 0 };
         return;
       }
       // Split the stored text at the same point as the edited text, so a link before the caret stays intact.
       const storedCaret = toStored(value.slice(0, caret), byName).length;
       const result = split(blocks, index, storedCaret);
+      if (freeText) result.blocks[result.focus] = withStyle(result.blocks[result.focus], nextStyle);
+      if (block.align) result.blocks[result.focus] = { ...result.blocks[result.focus], align: block.align };
       update(result.blocks);
       edit(result.blocks[result.focus].id, 0);
       return;
     }
     if (event.key === 'Backspace' && caret === 0 && selectionEnd === 0) {
-      const previous = position > 0 ? shown[position - 1] : null;
-      if (previous === null) {
-        if (!value && block.depth > 0) { event.preventDefault(); update(outdent(blocks, index)); focusRequest.current = { id: block.id, caret: 0 }; }
+      // At the very start of a line, Backspace undoes one thing at a time before joining lines: the ★ mark, then the
+      // indent (one level per press), then, in a journal note, the bullet (leaving plain text).
+      const markerOff = freeText && isSendLine(block);
+      const unindent = !markerOff && block.depth > 0;
+      const unbullet = !markerOff && !unindent && freeText && isBullet(block);
+      if (markerOff || unindent || unbullet) {
+        event.preventDefault();
+        if (unindent) {
+          noteUnindent(blocks, index);
+          update(outdent(blocks, index));
+        } else {
+          const next = blocks.slice();
+          if (markerOff) {
+            const { kind: _kind, ...rest } = block;
+            next[index] = rest;
+          } else {
+            next[index] = withStyle(block, 'text');
+          }
+          update(next);
+        }
+        focusRequest.current = { id: block.id, caret: 0 };
         return;
       }
+      const previous = position > 0 ? shown[position - 1] : null;
+      if (previous === null) return;
       event.preventDefault();
       if (!value) {
         update(normalize(blocks.filter((_, at) => at !== index)));
@@ -463,59 +669,32 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
       <div className="note-outline" role="list" aria-label="Outline">
         {shown.map((index) => {
           const block = blocks[index];
-          const parent = hasChildren(blocks, index);
-          const viewingOpen = openForViewing.has(block.id);
-          const folded = block.collapsed && !viewingOpen;
           const isEditing = editing === block.id;
           const options = isEditing && picker?.blockId === block.id ? pickerOptions(picker.query) : [];
-          const relation = relationPrefix(block.text);
+          const kind = kindLine(block.text);
+          const relation = kind ? { label: 'kind', rest: kind } : relationPrefix(block.text);
           return (
             <Fragment key={block.id}>
-            <div className={`note-block${flash === block.id ? ' note-block-flash' : ''}`} role="listitem" aria-level={block.depth + 1} style={{ paddingLeft: block.depth * 22 }} data-testid="note-block" data-block-row={block.id}>
-              {parent ? (
-                <button
-                  type="button"
-                  className="note-toggle"
-                  aria-label={folded ? 'Expand' : 'Collapse'}
-                  aria-expanded={!folded}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    // A branch opened only for viewing folds back without changing the saved outline.
-                    if (viewingOpen) setOpenForViewing((current) => new Set([...current].filter((id) => id !== block.id)));
-                    else update(toggleCollapsed(blocks, index));
-                  }}
-                >
-                  {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                </button>
-              ) : <span className="note-toggle-space" />}
-              {block.kind === 'send' ? (
-                <button
-                  type="button"
-                  className="note-bullet-send"
-                  aria-label="Send to your files"
-                  title="Special bullet: send it to your files"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => { later.current.delete(block.id); setSending(block.id); }}
-                >➜</button>
-              ) : onPromote ? (
-                <button
-                  type="button"
-                  className={`note-bullet note-bullet-button${parent && folded ? ' note-bullet-collapsed' : ''}`}
-                  aria-label="Mark as a special bullet"
-                  title="Mark as a special bullet to send to your files (or type >> )"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => setKind(block.id, 'send')}
-                />
-              ) : <span className={`note-bullet${parent && folded ? ' note-bullet-collapsed' : ''}`} aria-hidden="true" />}
+            <div className={`note-block${flash === block.id ? ' note-block-flash' : ''}${freeText && !isBullet(block) ? ' note-block-text' : ''}${isSendLine(block) ? ' note-block-send' : ''}`} role="listitem" aria-level={block.depth + 1} style={{ paddingLeft: block.depth * 22 }} data-testid="note-block" data-block-row={block.id}>
+              <span className="note-toggle-space" />
+              {isSendLine(block) ? (
+                <span className={`note-marker note-marker-${block.kind}`} role="img" aria-label={block.kind === 'send' ? 'New concept line' : 'Add-to-concept line'}>
+                  {block.kind === 'send' ? NEW_MARKER : ADD_MARKER}
+                </span>
+              ) : freeText && block.style ? (
+                <span className="note-bullet-none" aria-hidden="true" />
+              ) : <span className="note-bullet" aria-hidden="true" />}
               {isEditing ? (
                 <div className="note-input-wrap">
                   <textarea
                     className="note-input"
+                    style={block.align ? { textAlign: block.align } : undefined}
                     data-block-id={block.id}
                     aria-label="Bullet text"
                     rows={1}
                     value={toEditable(block.text, byId)}
                     onChange={(event) => setText(index, event.target.value, event.target.selectionStart)}
+                    onSelect={(event) => setCaretAt(event.currentTarget.selectionStart)}
                     onKeyDown={(event) => keyDown(event, index)}
                     onBlur={() => { setPicker(null); setEditing((current) => (current === block.id ? null : current)); }}
                   />
@@ -532,10 +711,16 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
                       }}
                     />
                   )}
+                  {!(options.length > 0 && picker) && (() => {
+                    const editable = toEditable(block.text, byId);
+                    const ghost = lineGhost(index, editable);
+                    return ghost ? <FadedSuffix value={editable} caret={caretAt} suffix={ghost.suffix} hint={ghost.hint} onAccept={ghost.accept} /> : null;
+                  })()}
                 </div>
               ) : (
                 <div
                   className="note-text"
+                  style={block.align ? { textAlign: block.align } : undefined}
                   tabIndex={0}
                   data-block-view={block.id}
                   aria-label={block.text ? undefined : 'Empty bullet'}
@@ -553,25 +738,12 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
                     ) : segment.kind === 'item' ? (
                       <button key={position} type="button" tabIndex={-1} className="note-concept note-item" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); onOpenItem?.(segment.item, segment.id); }}>{segment.name}</button>
                     ) : segment.kind === 'math' ? <MathText key={position} tex={segment.tex} display={segment.display} />
-                      : segment.kind === 'bold' ? <strong key={position}>{segment.text}</strong>
-                      : segment.kind === 'italic' ? <em key={position}>{segment.text}</em>
                         : <span key={position}>{segment.text}</span>,
-                  ) : blocks.length === 1 ? <span className="note-placeholder">Start typing. Enter adds a bullet, Tab indents, [[ links a concept.</span> : null}
+                  ) : blocks.length === 1 ? <span className="note-placeholder">{placeholder ?? (freeText ? 'Start writing. "- " makes a bullet, Tab indents, [[ links a concept, $…$ is maths. /new starts a concept page from what you write under it; /add adds to one.' : 'Start typing. Enter adds a bullet, Tab indents, Backspace unindents, [[ links a concept.')}</span> : null}
                 </div>
               )}
-              {sending === block.id && block.kind === 'send' && onPromote && (
-                <SendPopover
-                  name={plainName(block.text, byId)}
-                  guess={guessSendKind(blocks, index, byId)}
-                  concepts={concepts}
-                  entries={entries}
-                  suggest={suggest ? () => flush().then(() => suggest(block.id)) : undefined}
-                  onSend={async (request) => { await flush(); await onPromote(block.id, request); setSending(null); }}
-                  onLater={() => { later.current.add(block.id); setSending(null); }}
-                  onUnmark={() => { setKind(block.id, undefined); setSending(null); }}
-                />
-              )}
             </div>
+            {lineHints[block.id] && isSendLine(block) && <div className="note-line-hint" role="status" style={{ paddingLeft: block.depth * 22 + 28 }}>{lineHints[block.id]}</div>}
             {draft?.blockId === block.id && createConcept && (
               <ConceptDraft
                 key={draft.name}

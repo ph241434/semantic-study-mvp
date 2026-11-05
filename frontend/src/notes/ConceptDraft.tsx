@@ -9,6 +9,8 @@ export type NewConcept = {
   concept_type: ConceptType;
   description: string;
   relation: { type: string; target_id: number } | null;
+  /** Concepts cited near it in the note, which help decide the folder it is filed in. */
+  near?: number[];
 };
 
 /** What was written in the two faded bullets, as typed (links by name). A slot left blank is ''. */
@@ -28,15 +30,15 @@ type Props = {
   onPick: (concept: Concept) => void;
 };
 
-const RELATION_START = 'uses:: [[';
-/** Nothing but (part of) the starting "uses:: [[" is as good as blank. */
-const isBlankRelation = (text: string) => /^\s*([A-Za-z][\w -]*?)?\s*(::)?\s*(\[\[)?\s*(\]\])?\s*$/.test(text);
+const RELATION_START = '/uses [[';
+/** Nothing but (part of) the starting "/uses [[" is as good as blank. */
+const isBlankRelation = (text: string) => /^\s*\/?([A-Za-z][\w -]*?)?\s*(::)?\s*(\[\[)?\s*(\]\])?\s*$/.test(text);
 
 type Completion = { start: number; query: string; caret: number; active: number };
 
 /**
  * A concept that was just cited by a new name asks for its details the way a code snippet does: two faded bullets
- * under the line, "what it is…" and "uses:: [[…]]", that you type into and Tab through. Whatever is left blank
+ * under the line, "what it is…" and "/uses [[…]]", that you type into and Tab through. Whatever is left blank
  * disappears; Esc or clicking away finishes with what's there.
  */
 export function ConceptDraft({ name, depth, concepts, busy, error, onDone, onCancel, onPick }: Props) {
@@ -145,7 +147,7 @@ export function ConceptDraft({ name, depth, concepts, busy, error, onDone, onCan
             className="note-input note-draft-input"
             rows={1}
             aria-label="What it connects to"
-            placeholder="uses:: [[…]]"
+            placeholder="/uses [[…]]"
             maxLength={500}
             value={relation}
             onFocus={() => { if (!relation) changeRelation(RELATION_START, RELATION_START.length); }}

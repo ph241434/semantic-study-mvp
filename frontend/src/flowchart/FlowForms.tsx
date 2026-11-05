@@ -148,25 +148,35 @@ export function folderPaths(entries: KnowledgeEntry[]): { id: number; path: stri
  * Pick a folder by typing part of its name or path. null means the Inbox (created on first use), which is always
  * offered first.
  */
-export function FolderPicker({ entries, value, onChange, label = 'Destination folder' }: {
+/** A destination: a folder's id, null for the Inbox, or 'auto' to let the app file it by its connections. */
+export type FolderChoice = number | null | 'auto';
+
+export function FolderPicker({ entries, value, onChange, label = 'Destination folder', autoLabel }: {
   entries: KnowledgeEntry[];
-  value: number | null;
-  onChange: (folderId: number | null) => void;
+  value: FolderChoice;
+  onChange: (folderId: FolderChoice) => void;
   label?: string;
+  /** Offers "Automatic" first, saying what it would do (e.g. "Graph Algorithms"). */
+  autoLabel?: string;
 }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const listId = useId();
   const folders = useMemo(() => folderPaths(entries).filter((folder) => folder.path !== 'Inbox'), [entries]);
-  const current = value === null ? 'Inbox' : folders.find((folder) => folder.id === value)?.path ?? 'Inbox';
+  const automatic = autoLabel !== undefined ? `Automatic · ${autoLabel}` : null;
+  const current = value === 'auto' ? automatic ?? 'Automatic' : value === null ? 'Inbox' : folders.find((folder) => folder.id === value)?.path ?? 'Inbox';
   const options = useMemo(() => {
     const term = query.trim().toLowerCase();
     const matches = folders.filter((folder) => !term || folder.path.toLowerCase().includes(term)).slice(0, 8);
-    return [{ id: null as number | null, path: 'Inbox' }, ...matches].filter((option) => option.id !== null || !term || 'inbox'.includes(term));
-  }, [folders, query]);
+    const fixed: { id: FolderChoice; path: string }[] = [
+      ...(automatic && (!term || 'automatic'.includes(term)) ? [{ id: 'auto' as const, path: automatic }] : []),
+      ...(!term || 'inbox'.includes(term) ? [{ id: null, path: 'Inbox' }] : []),
+    ];
+    return [...fixed, ...matches.map((folder): { id: FolderChoice; path: string } => folder)];
+  }, [automatic, folders, query]);
 
-  function choose(id: number | null) {
+  function choose(id: FolderChoice) {
     onChange(id);
     setOpen(false);
     setQuery('');
@@ -205,7 +215,7 @@ export function FolderPicker({ entries, value, onChange, label = 'Destination fo
       {open && options.length > 0 && (
         <ul id={listId} className="flow-concept-picker-list" role="listbox" aria-label={label}>
           {options.map((option, index) => (
-            <li key={option.id ?? 'inbox'} role="option" aria-selected={index === active} onMouseDown={(event) => { event.preventDefault(); choose(option.id); }}>
+            <li key={String(option.id ?? 'inbox')} role="option" aria-selected={index === active} onMouseDown={(event) => { event.preventDefault(); choose(option.id); }}>
               {option.path}
             </li>
           ))}

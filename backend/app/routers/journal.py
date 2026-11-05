@@ -24,7 +24,7 @@ def get_journal(db: Session = Depends(get_db)):
 @router.post("/journal/today", response_model=schemas.NoteDetail)
 def post_today(payload: schemas.JournalToday, db: Session = Depends(get_db)):
     _label("Start daily note")
-    return service.today_note(db, payload.date)
+    return service.today_note(db, payload.date, payload.name)
 
 
 @router.get("/notes/{note_id}/blocks/{block_id}/suggestion", response_model=schemas.PromoteSuggestion)

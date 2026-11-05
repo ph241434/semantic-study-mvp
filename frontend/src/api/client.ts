@@ -75,7 +75,10 @@ async function request<T>(path: string, options: RequestInit = {}, notify = fals
     }
 
     const result = response.status === 204 ? undefined : await response.json();
-    if (notify) emitWorkspaceChange({ changes, notice: result?.notice });
+    // A notice can come in the body or, for responses that return the item itself, in a header.
+    const headerNotice = response.headers?.get('X-Workspace-Notice');
+    const notice = result?.notice ?? (headerNotice ? decodeURIComponent(headerNotice) : null);
+    if (notify || headerNotice) emitWorkspaceChange({ changes, notice });
 
     return result as T;
   } finally {
@@ -84,7 +87,8 @@ async function request<T>(path: string, options: RequestInit = {}, notify = fals
 }
 
 export const api = {
-  concepts: () => request<Concept[]>('/concepts'),
+  /** Every concept; with pages false, without each one's page (fetch it with concept(id) when it opens). */
+  concepts: (options: { pages?: boolean } = {}) => request<Concept[]>(options.pages === false ? '/concepts?pages=false' : '/concepts'),
   concept: (id: number) => request<Concept>(`/concepts/${id}`),
   createConcept: (payload: { name: string; description: string; concept_type: ConceptType }) =>
     request<Concept>('/concepts', { method: 'POST', body: JSON.stringify(payload) }),
@@ -227,7 +231,8 @@ export const api = {
     request<FlowNodeMemory>('/recall/results', { method: 'POST', body: JSON.stringify({ node_id: nodeId, knew }) }),
   recallRecommendations: () => request<RecallRecommendation[]>('/recall/recommendations'),
   recallReviewList: () => request<RecallReviewItem[]>('/recall/review-list'),
-  notes: () => request<Note[]>('/notes'),
+  /** Every note; or one page of the Journal, newest first (to load it as you scroll). */
+  notes: (page?: { offset: number; limit: number }) => request<Note[]>(page ? `/notes?offset=${page.offset}&limit=${page.limit}` : '/notes'),
   note: (id: number) => request<NoteDetail>(`/notes/${id}`),
   createNote: (payload: { name: string; folder_id: number | null }) =>
     request<NoteDetail>('/notes', { method: 'POST', body: JSON.stringify(payload) }),
@@ -239,7 +244,7 @@ export const api = {
     request<Note>(`/notes/${id}/move`, { method: 'POST', body: JSON.stringify(payload) }, true),
   trashNote: (id: number) => request<void>(`/notes/${id}`, { method: 'DELETE' }, true),
   /** Today's daily note (the browser's local date), created on first use. */
-  journalToday: (day: string) => request<NoteDetail>('/journal/today', { method: 'POST', body: JSON.stringify({ date: day }) }),
+  journalToday: (day: string, name?: string) => request<NoteDetail>('/journal/today', { method: 'POST', body: JSON.stringify({ date: day, ...(name ? { name } : {}) }) }),
   promoteSuggestion: (noteId: number, blockId: string) => request<PromoteSuggestion>(`/notes/${noteId}/blocks/${encodeURIComponent(blockId)}/suggestion`),
   /** Moves a special bullet's branch into the file system; one undo step. */
   promote: (noteId: number, payload: PromoteRequest) =>
@@ -251,8 +256,10 @@ export const api = {
   deleteVault: (id: number) => request<void>(`/vaults/${id}`, { method: 'DELETE' }),
   conceptMentions: (conceptId: number) => request<ConceptMentions>(`/concepts/${conceptId}/mentions`),
   /** A concept created by citing it in an outline; only the name is required. */
-  createWorkspaceConcept: (payload: { name: string; concept_type?: ConceptType; description?: string; relation?: { type: string; target_id: number } | null }) =>
-    request<Concept>('/workspace/concepts', { method: 'POST', body: JSON.stringify(payload) }),
+  createWorkspaceConcept: (payload: { name: string; concept_type?: ConceptType; description?: string; relation?: { type: string; target_id: number } | null; near?: number[] }) =>
+    request<Concept>('/workspace/concepts', { method: 'POST', body: JSON.stringify(payload) }, true),
+  /** Opened: no longer marked new. Not an edit, so not in undo history. */
+  seen: (kind: 'note' | 'flowchart' | 'concept', id: number) => request<void>('/seen', { method: 'POST', body: JSON.stringify({ kind, id }) }),
   /** Saves a concept's page; its description and outgoing relationships follow from it. */
   updateConceptPage: (id: number, blocks: NoteBlock[], group?: number) =>
     request<Concept>(`/workspace/concepts/${id}`, { method: 'PATCH', body: JSON.stringify({ blocks }), ...(group ? { headers: { 'X-Workspace-Group': String(group) } } : {}) }),

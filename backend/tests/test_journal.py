@@ -36,7 +36,6 @@ def test_one_daily_note_per_day_and_the_journal_is_newest_first(client: TestClie
     assert today(client)["id"] == first["id"]
     yesterday = today(client, "2026-11-03")
     folder = client.post("/knowledge", json={"name": "Graphs"}).json()
-    client.post("/notes", json={"name": "Filed away", "folder_id": folder["id"]})
     general = client.post("/notes", json={"name": "Reading list"}).json()
 
     journal = [item["name"] for item in client.get("/journal").json()]
@@ -147,8 +146,10 @@ def test_folder_suggestion_follows_the_cited_concepts(client: TestClient):
     client.post(f"/workspace/concepts/{dijkstra['id']}/move", json={"folder_id": folder["id"]}, headers=OWNER)
     note = today(client)
     write(client, note["id"], [b("s", "Faster than [[c:%d]]?" % dijkstra["id"], 0, "send"), b("t", "Unrelated", 0, "send")])
-    assert client.get(f"/notes/{note['id']}/blocks/s/suggestion").json() == {"folder_id": folder["id"], "folder_name": "Graph Algorithms", "inbox": False}
-    assert client.get(f"/notes/{note['id']}/blocks/t/suggestion").json() == {"folder_id": None, "folder_name": "Inbox", "inbox": True}
+    assert client.get(f"/notes/{note['id']}/blocks/s/suggestion").json() == {"folder_id": folder["id"], "folder_name": "Graph Algorithms", "inbox": False, "concept_place": "Graph Algorithms"}
+    unrelated = client.get(f"/notes/{note['id']}/blocks/t/suggestion").json()
+    # Dijkstra was filed in the Inbox when it was created, before it was moved; so the Inbox exists now.
+    assert (unrelated["folder_name"], unrelated["inbox"], unrelated["concept_place"]) == ("Inbox", True, "Inbox")
 
 
 def test_migration_adds_journal_dates_after_a_backup(tmp_path):
@@ -191,3 +192,41 @@ def test_daily_notes_with_their_first_automatic_name_take_the_numeric_one(tmp_pa
     # Renamed by hand, or not a daily note at all: left alone.
     assert names == {1: "11/4/2026", 2: "Exam prep", 3: "1/1/2026", 4: "Wed 4 Nov 2026"}
     assert rename_daily_notes(engine) is None
+
+
+def test_filed_notes_move_to_the_journal_once_after_a_backup(tmp_path):
+    from app.migrations import move_filed_notes_to_journal
+
+    database = tmp_path / "semantic_study.db"
+    engine = create_engine(f"sqlite:///{database}")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT, folder_id INTEGER)"))
+        connection.execute(text("INSERT INTO notes (id, name, folder_id) VALUES (1, 'Lecture', 4), (2, 'Daily', NULL)"))
+    assert move_filed_notes_to_journal(engine) is not None
+    assert len(list(tmp_path.glob("semantic_study.before-notes-to-journal-*.sqlite3"))) == 1
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT id, name, folder_id FROM notes ORDER BY id")).all() == [(1, "Lecture", None), (2, "Daily", None)]
+    assert move_filed_notes_to_journal(engine) is None
+
+
+def test_a_new_daily_note_takes_the_name_the_browser_gives_it(client: TestClient):
+    response = client.post("/journal/today", json={"date": "2026-11-05", "name": "11/5/2026 7:42 AM"}, headers=OWNER)
+    assert response.json()["name"] == "11/5/2026 7:42 AM"
+    again = client.post("/journal/today", json={"date": "2026-11-05", "name": "11/5/2026 9:00 PM"}, headers=OWNER).json()
+    assert again["name"] == "11/5/2026 7:42 AM"  # it's the same note: its name doesn't change
+
+
+def test_the_journal_loads_a_page_at_a_time_and_concepts_without_pages(client: TestClient):
+    for number in range(1, 6):
+        today(client, f"2026-11-0{number}")
+    first = client.get("/notes", params={"offset": 0, "limit": 2}).json()
+    rest = client.get("/notes", params={"offset": 2, "limit": 10}).json()
+    assert [item["journal_date"] for item in first] == ["2026-11-05", "2026-11-04"]  # newest first
+    assert [item["journal_date"] for item in rest] == ["2026-11-03", "2026-11-02", "2026-11-01"]
+    assert len(client.get("/notes").json()) == 5  # without paging: all of them
+
+    concept = client.post("/workspace/concepts", json={"name": "Heap", "description": "A tree"}, headers=OWNER).json()
+    assert client.get("/concepts").json()[0]["blocks"]  # with its page
+    light = client.get("/concepts", params={"pages": "false"}).json()[0]
+    assert (light["id"], light["description"], light["blocks"]) == (concept["id"], "A tree", None)
+    assert client.get(f"/concepts/{concept['id']}").json()["blocks"]  # the page, when it's opened

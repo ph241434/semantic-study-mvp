@@ -18,6 +18,8 @@ ROW_MODELS = {
     model.__tablename__: model
     for model in (models.KnowledgeEntry, models.Flowchart, models.FlowNode, models.FlowEdge, models.Concept, models.Note, models.Relationship, models.Promotion)
 }
+# Not part of undo history: whether something has been opened yet changes without being an edit.
+UNTRACKED_COLUMNS = {"is_new"}
 # Models that go to Trash. Relationships are history-tracked but not trashable: undo deletes and recreates them.
 CONTENT_MODELS = tuple(model for model in ROW_MODELS.values() if hasattr(model, "trash_batch_id"))
 
@@ -46,7 +48,8 @@ def snapshot(db) -> dict:
     return {
         name: {
             str(row["id"]): {
-                key: value.isoformat() if isinstance(value, (datetime, date)) else value for key, value in row.items()
+                key: value.isoformat() if isinstance(value, (datetime, date)) else value
+                for key, value in row.items() if key not in UNTRACKED_COLUMNS
             }
             for row in db.execute(select(model.__table__)).mappings()
         }
@@ -473,7 +476,8 @@ def search(db, query: str, limit: int = 50):
         page_text = "\n".join((concept.description, blocks_plain_text(db, concept.blocks)))
         add("concept", concept.id, concept.name, locations[0] if locations else [], page_text, concept_id=concept.id)
     for note in db.query(models.Note):
-        add("note", note.id, note.name, path(note.folder_id), plain_text(db, note), note_id=note.id)
+        add("note", note.id, note.name, path(note.folder_id), plain_text(db, note), note_id=note.id,
+            journal=note.folder_id is None, journal_date=note.journal_date.isoformat() if note.journal_date else None)
     for node in db.query(models.FlowNode):
         chart = charts.get(node.flowchart_id)
         if chart:

@@ -1,4 +1,4 @@
-import { BookOpen, CalendarDays, ChevronDown, ChevronRight, CornerLeftUp, FileText, Folder, Network, NotebookText, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
+import { BookOpen, CalendarDays, ChevronDown, ChevronRight, CornerLeftUp, Folder, NotebookText, PanelLeftClose, PanelLeftOpen, Plus, Workflow } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode, type FocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
@@ -7,6 +7,7 @@ import { resolveDrop, type DragItem, type DropTarget, type DropZone, type Sideba
 import type { RecallLevel } from './recallNeed';
 import type { Concept, Flowchart, KnowledgeEntry, Note } from '../types';
 import { ItemDialog, type SidebarItem } from '../workspace/ItemDialogs';
+import { NEW_NOTE_SHORTCUT } from '../workspace/shortcuts';
 
 export type CreationRequest = { kind: 'folder'; parentId: number | null } | { kind: 'flowchart'; parentId: number | null };
 
@@ -49,14 +50,32 @@ type Props = {
   onCreateNote?: (folderId: number | null) => void;
   /** Shown at the top of the sidebar in place of a title (the vault switcher). */
   header?: ReactNode;
-  /** With these, notes outside folders form a Journal section in time order instead of sitting in "Unfiled". */
+  /** More of the Journal is there to load; reaching the end of the list (or "Older notes") asks for it. */
+  hasMoreNotes?: boolean;
+  onLoadMoreNotes?: () => void;
+  /** Hidden for now (pulled away, or while you write); it comes back when the page says so. */
+  hidden?: boolean;
+  /** Dragging the sidebar's edge almost shut hides it. */
+  onPullAway?: () => void;
+  /** Given, the sidebar has a Journal view: notes outside folders, in time order, instead of an "Unfiled" group.
+   * (The app opens on today's note itself, so there is no Today button.) */
   onOpenToday?: () => void;
-  onCreateGeneralNote?: () => void;
 };
 
 const recallHint = (level: RecallLevel | null) => (level ? `In recall · needs review: ${level}` : 'In recall · no steps yet');
 
-type FolderNode = { entry: KnowledgeEntry; children: FolderNode[]; flowcharts: Flowchart[]; concepts: KnowledgeEntry[]; conceptCount: number; flowchartCount: number };
+type FolderNode = {
+  entry: KnowledgeEntry; children: FolderNode[]; flowcharts: Flowchart[]; concepts: KnowledgeEntry[]; conceptCount: number; flowchartCount: number;
+  /** Arrived without being opened yet, anywhere inside: flowcharts, concept files, and whether a note did. */
+  newFlowcharts: number; newConcepts: number; newNote: boolean;
+  /** When something was last added anywhere inside (ms), for the Recent order. */
+  latest: number;
+};
+
+/** How the Files view orders folders and what's in them: by when something was last added, or as arranged. */
+export type FilesSort = 'recent' | 'manual';
+export const FILES_SORT_KEY = 'semanticStudy.filesSort';
+const time = (value?: string | null) => { const parsed = value ? Date.parse(value) : NaN; return Number.isNaN(parsed) ? 0 : parsed; };
 type MenuTarget = { kind: 'root' } | SidebarItem;
 type DropHint = { target: DropTarget; zone: DropZone; state: 'valid' | 'invalid' | 'noop' };
 
@@ -80,14 +99,15 @@ function dropZone(event: ReactDragEvent<HTMLElement>, dragKind: DragItem['kind']
  * depth and however many flowcharts it holds (including none) — the sidebar mirrors the database, like a real
  * filesystem, so a folder stays visible across a refresh or a restart because it exists, not because of what it
  * currently contains. */
-export function buildFolderTree(entries: KnowledgeEntry[], flowcharts: Flowchart[]): { folders: FolderNode[]; unfiled: Flowchart[]; unfiledConcepts: KnowledgeEntry[] } {
+export function buildFolderTree(entries: KnowledgeEntry[], flowcharts: Flowchart[], notes: Note[] = [], sort: FilesSort = 'manual'): { folders: FolderNode[]; unfiled: Flowchart[]; unfiledConcepts: KnowledgeEntry[] } {
   const byParent = new Map<number | null, KnowledgeEntry[]>();
   for (const entry of entries) {
     if (entry.entry_type !== 'folder') continue;
     byParent.set(entry.parent_id, [...(byParent.get(entry.parent_id) ?? []), entry]);
   }
-  const sortEntries = (list: KnowledgeEntry[]) => list.slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
-  const ordered = (list: Flowchart[]) => list.slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+  const recent = sort === 'recent';
+  const sortEntries = (list: KnowledgeEntry[]) => list.slice().sort((a, b) => (recent ? time(b.created_at) - time(a.created_at) : 0) || a.sort_order - b.sort_order || a.id - b.id);
+  const ordered = (list: Flowchart[]) => list.slice().sort((a, b) => (recent ? time(b.created_at) - time(a.created_at) : 0) || a.sort_order - b.sort_order || a.id - b.id);
 
   const build = (parentId: number | null): FolderNode[] =>
     sortEntries(byParent.get(parentId) ?? []).map((entry) => {
@@ -97,15 +117,23 @@ export function buildFolderTree(entries: KnowledgeEntry[], flowcharts: Flowchart
       const descendants = new Set<number>([entry.id]);
       const collect = (items: FolderNode[]) => items.forEach((item) => { descendants.add(item.entry.id); collect(item.children); });
       collect(children);
+      const ownNotes = notes.filter((note) => note.folder_id === entry.id);
       return { entry, children, flowcharts: charts, concepts,
         conceptCount: new Set(entries.filter((item) => descendants.has(item.parent_id ?? -1) && item.concept_id !== null).map((item) => item.concept_id)).size,
         flowchartCount: charts.length + children.reduce((count, child) => count + child.flowchartCount, 0),
+        newFlowcharts: charts.filter((item) => item.is_new).length + children.reduce((count, child) => count + child.newFlowcharts, 0),
+        newConcepts: concepts.filter((item) => item.is_new).length + children.reduce((count, child) => count + child.newConcepts, 0),
+        newNote: ownNotes.some((note) => note.is_new) || children.some((child) => child.newNote),
+        latest: Math.max(time(entry.created_at), ...charts.map((item) => time(item.created_at)), ...concepts.map((item) => time(item.created_at)),
+          ...ownNotes.map((note) => time(note.created_at)), ...children.map((child) => child.latest)),
       };
     });
+  const arrange = (nodes: FolderNode[]): FolderNode[] => (recent ? nodes.slice().sort((a, b) => b.latest - a.latest || a.entry.sort_order - b.entry.sort_order) : nodes)
+    .map((node) => ({ ...node, children: arrange(node.children) }));
 
   const knownFolders = new Set(entries.filter((entry) => entry.entry_type === 'folder').map((entry) => entry.id));
   return {
-    folders: build(null),
+    folders: arrange(build(null)),
     unfiled: ordered(flowcharts.filter((item) => item.folder_id === null || !knownFolders.has(item.folder_id))),
     unfiledConcepts: sortEntries(entries.filter((entry) => entry.entry_type === 'concept' && (entry.parent_id === null || !knownFolders.has(entry.parent_id)))),
   };
@@ -117,9 +145,6 @@ function localDay(value: string): Date {
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');
-export const journalYearKey = (year: number) => `jyear-${year}`;
-export const journalMonthKey = (year: number, month: number) => `jmonth-${year}-${pad(month + 1)}`;
-
 /** The day a journal note belongs to: a daily note's own day, a general note's day it was started. */
 function journalDay(note: Note): Date {
   if (note.journal_date) return localDay(note.journal_date);
@@ -127,27 +152,26 @@ function journalDay(note: Note): Date {
   return Number.isNaN(started.getTime()) ? new Date() : started;
 }
 
-export type JournalMonth = { key: string; label: string; notes: Note[] };
-export type JournalYear = { key: string; year: number; months: JournalMonth[] };
+/** A day's date as month/day/year, like a daily note's own name. */
+export const dayLabel = (day: Date) => `${day.getMonth() + 1}/${day.getDate()}/${day.getFullYear()}`;
 
-/** Journal notes as their own small file system: a folder per year, one per month inside it, newest first. */
-export function journalTree(notes: Note[]): JournalYear[] {
+export type JournalDay = { key: string; label: string; notes: Note[] };
+
+/** Journal notes by the exact date they belong to, newest first: each date, then every note of that day under it. */
+export function journalDays(notes: Note[]): JournalDay[] {
   const sorted = notes.slice().sort((a, b) => journalDay(b).getTime() - journalDay(a).getTime() || b.created_at.localeCompare(a.created_at));
-  const years: JournalYear[] = [];
+  const days: JournalDay[] = [];
   for (const note of sorted) {
     const day = journalDay(note);
-    const year = day.getFullYear();
-    const month = day.getMonth();
-    let last = years.at(-1);
-    if (last?.year !== year) { last = { key: journalYearKey(year), year, months: [] }; years.push(last); }
-    let current = last.months.at(-1);
-    if (current?.key !== journalMonthKey(year, month)) {
-      current = { key: journalMonthKey(year, month), label: new Date(year, month, 1).toLocaleDateString(undefined, { month: 'long' }), notes: [] };
-      last.months.push(current);
+    const key = `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+    let current = days.at(-1);
+    if (current?.key !== key) {
+      current = { key, label: dayLabel(day), notes: [] };
+      days.push(current);
     }
     current.notes.push(note);
   }
-  return years;
+  return days;
 }
 
 /** Which of the sidebar's two file systems is shown: the journal, or the files (folders, flowcharts, concepts). */
@@ -196,13 +220,14 @@ export function FlowNavigator({
   onOpenNote,
   onCreateNote,
   header,
+  hidden = false,
+  onPullAway,
+  hasMoreNotes = false,
+  onLoadMoreNotes,
   onOpenToday,
-  onCreateGeneralNote,
 }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(new Set());
-  const [conceptsOpen, setConceptsOpen] = useState(false);
-  const [query, setQuery] = useState('');
   const [menu, setMenu] = useState<{ x: number; y: number; target: MenuTarget; creationOnly?: boolean } | null>(null);
   const [dialog, setDialog] = useState<{ mode: 'rename' | 'move'; item: SidebarItem } | null>(null);
   const [trashError, setTrashError] = useState<string | null>(null);
@@ -225,35 +250,43 @@ export function FlowNavigator({
   const expandTimer = useRef<{ key: string; id: number } | null>(null);
   const canDrag = Boolean(onMoveItem) && !moveDisabled;
 
-  const tree = useMemo(() => buildFolderTree(entries, flowcharts), [entries, flowcharts]);
+  const [filesSort, setFilesSort] = useState<FilesSort>(() => {
+    try { return localStorage.getItem(FILES_SORT_KEY) === 'recent' ? 'recent' : 'manual'; } catch { return 'manual'; }
+  });
+  function chooseSort(next: FilesSort) {
+    setFilesSort(next);
+    try { localStorage.setItem(FILES_SORT_KEY, next); } catch { /* not remembered */ }
+  }
+  const tree = useMemo(() => buildFolderTree(entries, flowcharts, notes, filesSort), [entries, flowcharts, notes, filesSort]);
   const notesByFolder = useMemo(() => {
     const folders = new Set(entries.filter((entry) => entry.entry_type === 'folder').map((entry) => entry.id));
     const grouped = new Map<number | null, Note[]>();
-    for (const note of notes.slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id)) {
+    const recentFirst = filesSort === 'recent';
+    for (const note of notes.slice().sort((a, b) => (recentFirst ? time(b.created_at) - time(a.created_at) : 0) || a.sort_order - b.sort_order || a.id - b.id)) {
       const key = note.folder_id !== null && folders.has(note.folder_id) ? note.folder_id : null;
       grouped.set(key, [...(grouped.get(key) ?? []), note]);
     }
     return grouped;
-  }, [entries, notes]);
-  const unfiledNotes = notesByFolder.get(null) ?? [];
+  }, [entries, notes, filesSort]);
+  // Notes live in the Journal: every note is listed there (one left in a folder by an older version too).
+  const unfiledNotes = useMemo(() => [...notesByFolder.values()].flat(), [notesByFolder]);
   const journalMode = Boolean(onOpenToday);
-  const waiting = unfiledNotes.reduce((total, note) => total + (note.send_count ?? 0), 0);
-  const years = useMemo(() => journalTree(unfiledNotes), [unfiledNotes]);
+  const days = useMemo(() => journalDays(unfiledNotes), [unfiledNotes]);
   const [view, setView] = useState<SidebarView>(() => {
     try { return localStorage.getItem(SIDEBAR_VIEW_KEY) === 'files' ? 'files' : 'journal'; } catch { return 'journal'; }
   });
   const showing: SidebarView = journalMode ? view : 'files';
-  // This month's folder starts open; the others open as you visit them.
-  const [journalOpen, setJournalOpen] = useState<ReadonlySet<string>>(() => {
-    const now = new Date();
-    return new Set([journalYearKey(now.getFullYear()), journalMonthKey(now.getFullYear(), now.getMonth())]);
-  });
-  const toggleJournal = (key: string) => setJournalOpen((current) => {
-    const next = new Set(current);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    return next;
-  });
+  // When the end of the Journal list scrolls into view, the next page loads by itself.
+  const moreNotes = useRef<HTMLButtonElement>(null);
+  const loadMore = useRef(onLoadMoreNotes);
+  loadMore.current = onLoadMoreNotes;
+  useEffect(() => {
+    const target = moreNotes.current;
+    if (!target || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver((seen) => { if (seen.some((item) => item.isIntersecting)) loadMore.current?.(); }, { root: treeRef.current, rootMargin: '200px' });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasMoreNotes, days.length, showing]);
   function chooseView(next: SidebarView) {
     setView(next);
     try { localStorage.setItem(SIDEBAR_VIEW_KEY, next); } catch { /* the choice just isn't remembered */ }
@@ -268,20 +301,11 @@ export function FlowNavigator({
       if (!note) return; // not listed yet: try again once it is
       const inJournal = unfiledNotes.includes(note);
       setView(inJournal ? 'journal' : 'files');
-      if (inJournal) {
-        const day = journalDay(note);
-        setJournalOpen((current) => new Set([...current, journalYearKey(day.getFullYear()), journalMonthKey(day.getFullYear(), day.getMonth())]));
-      }
     } else if (currentNoteId === null && currentFlowchartId !== null && currentFlowchartId !== last.flowchart) {
       setView('files');
     }
     shownItem.current = { note: currentNoteId, flowchart: currentFlowchartId };
   }, [journalMode, currentNoteId, currentFlowchartId, notes, unfiledNotes]);
-  const matchingConcepts = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    return concepts.filter((concept) => !term || concept.name.toLowerCase().includes(term)).slice(0, 60);
-  }, [concepts, query]);
-
   const toggle = (key: string) =>
     setClosed((current) => {
       const next = new Set(current);
@@ -369,7 +393,19 @@ export function FlowNavigator({
     event.preventDefault(); event.stopPropagation();
   }
 
-  const firstKey = showing === 'journal' ? years[0]?.key ?? null : tree.folders[0] ? `folder-${tree.folders[0].entry.id}` : tree.unfiled[0] ? `flowchart-${tree.unfiled[0].id}` : tree.unfiledConcepts[0] ? `concept-${tree.unfiledConcepts[0].id}` : null;
+  const inboxFolder = tree.folders.find((node) => node.entry.name === 'Inbox') ?? null;
+  const otherFolders = tree.folders.filter((node) => node !== inboxFolder);
+  const looseCount = tree.unfiled.length + tree.unfiledConcepts.length + (journalMode ? 0 : unfiledNotes.length);
+  const inboxEmpty = !looseCount && (!inboxFolder || (!inboxFolder.flowcharts.length && !inboxFolder.concepts.length && !inboxFolder.children.length));
+  const hasInbox = Boolean(inboxFolder) || looseCount > 0;
+  // The first row shown: the top of the Inbox list, else the first folder.
+  const firstFileKey = inboxFolder?.flowcharts[0] ? `flowchart-${inboxFolder.flowcharts[0].id}`
+      : inboxFolder?.children[0] ? `folder-${inboxFolder.children[0].entry.id}`
+        : inboxFolder?.concepts[0] ? `concept-${inboxFolder.concepts[0].id}`
+          : tree.unfiled[0] ? `flowchart-${tree.unfiled[0].id}`
+            : tree.unfiledConcepts[0] ? `concept-${tree.unfiledConcepts[0].id}`
+              : otherFolders[0] ? `folder-${otherFolders[0].entry.id}` : null;
+  const firstKey = showing === 'journal' ? (days[0] ? `note-${days[0].notes[0].id}` : null) : firstFileKey;
   useEffect(() => {
     if (focusedKey && !treeRef.current?.querySelector(`[data-tree-key="${focusedKey}"]`)) setFocusedKey(firstKey);
   }, [closed, entries, flowcharts, focusedKey, firstKey]);
@@ -403,10 +439,11 @@ export function FlowNavigator({
     finally { trashInFlight.current = false; }
   }
 
-  function menuItems(target: MenuTarget): ContextMenuItem[] {
+  function menuItems(target: MenuTarget, fromPlus = false): ContextMenuItem[] {
     const actions = target.kind === 'root' ? [] : [
       ...(onRenameItem ? [{ label: 'Rename', onSelect: () => setDialog({ mode: 'rename', item: target }) }] : []),
-      ...(onMoveTo ? [{ label: 'Move to…', onSelect: () => setDialog({ mode: 'move', item: target }) }] : []),
+      // Notes live in the Journal: they don't move into folders.
+      ...(onMoveTo && target.kind !== 'note' ? [{ label: 'Move to…', onSelect: () => setDialog({ mode: 'move', item: target }) }] : []),
       ...((target.kind === 'concept' ? onTrashConcept : onTrashItem) ? [{ label: 'Move to Trash', onSelect: () => void trashItem(target) }] : []),
     ];
     if (target.kind === 'concept' || target.kind === 'note') return actions;
@@ -419,7 +456,8 @@ export function FlowNavigator({
     return [
       { label: 'New folder', onSelect: () => onRequestCreation({ kind: 'folder', parentId }) },
       { label: 'New flowchart', onSelect: () => onRequestCreation({ kind: 'flowchart', parentId }) },
-      ...(onCreateNote ? [{ label: 'New note', onSelect: () => onCreateNote(parentId) }] : []),
+      // A note is a general note of the journal (Alt+N, from anywhere); folders hold concepts and flowcharts.
+      ...(onCreateNote && (parentId === null || fromPlus) ? [{ label: 'New note', onSelect: () => onCreateNote(null), ...(journalMode ? { shortcut: NEW_NOTE_SHORTCUT } : {}) }] : []),
       ...actions,
     ];
   }
@@ -549,9 +587,9 @@ export function FlowNavigator({
       onDragEnd={endDrag}
       {...dropProps({ kind: 'flowchart', id: flowchart.id })}
     >
-      <FileText size={14} />
-      <span className="flow-nav-name" id={`flow-name-flowchart-${flowchart.id}`}>{flowchart.name}</span>
-      {flowchart.used_by_count > 0 && <span className="flow-nav-badge">detail</span>}
+      <Workflow size={14} aria-hidden="true" />
+      <span className={`flow-nav-name${flowchart.is_new ? ' flow-nav-name-new' : ''}`} id={`flow-name-flowchart-${flowchart.id}`}>{flowchart.name}</span>
+      {flowchart.is_new && <span className="sr-only"> (new)</span>}
       {recallLevels?.has(flowchart.id) && <span className="flow-nav-recall-label">{recallHint(recallLevels.get(flowchart.id) ?? null)}</span>}
     </button>
     </div>
@@ -570,8 +608,9 @@ export function FlowNavigator({
           onContextMenu={(event) => openMenu(event, { kind: 'note', id: note.id, name: note.name })}
         >
           {note.journal_date ? <CalendarDays size={14} /> : <NotebookText size={14} />}
-          <span className="flow-nav-name" id={`flow-name-note-${note.id}`}>{note.name}</span>
-          {(note.send_count ?? 0) > 0 && <span className="flow-nav-badge flow-nav-send" title={`${note.send_count} special bullets waiting to be sent`}>{note.send_count} ➜</span>}
+          <span className={`flow-nav-name${note.is_new ? ' flow-nav-name-new' : ''}`} id={`flow-name-note-${note.id}`}>{note.name}</span>
+          {note.is_new && <span className="sr-only"> (new)</span>}
+          {(note.send_count ?? 0) > 0 && <span className="flow-nav-new-count" title={`${note.send_count} ${note.send_count === 1 ? 'line' : 'lines'} waiting to be sent`}>{note.send_count}</span>}
         </button>
       </div>
     </div>
@@ -583,35 +622,24 @@ export function FlowNavigator({
         <button type="button" tabIndex={-1} className="flow-nav-row flow-nav-file flow-nav-concept" style={{ paddingLeft: 12 + depth * 14 }} onClick={() => entry.concept_id !== null && onSelectConcept(entry.concept_id)} onContextMenu={(event) => {
           event.preventDefault(); event.stopPropagation();
           if (entry.concept_id !== null) openMenu(event, { kind: 'concept', id: entry.concept_id, entryId: entry.id, name: entry.name });
-        }}><BookOpen size={14} /><span id={`flow-name-concept-${entry.id}`} className="flow-nav-name">{entry.name}</span></button>
+        }}><BookOpen size={14} /><span id={`flow-name-concept-${entry.id}`} className={`flow-nav-name${entry.is_new ? ' flow-nav-name-new' : ''}`}>{entry.name}</span>{entry.is_new && <span className="sr-only"> (new)</span>}</button>
       </div>
     </div>
   );
 
-  const journalFolder = (key: string, label: string, depth: number, count: number, children: () => ReactNode) => {
-    const open = journalOpen.has(key);
-    return (
-      <div key={key} role="treeitem" aria-level={depth + 1} aria-expanded={open} aria-label={label} data-tree-key={key} data-label={label}
-        tabIndex={(focusedKey ?? firstKey) === key ? 0 : -1}
-        onFocus={(event) => { if (event.target.closest('[data-tree-key]') === event.currentTarget) setFocusedKey(key); }}>
-        <div className="flow-nav-entry">
-          <button type="button" tabIndex={-1} className="flow-nav-row flow-nav-folder" style={{ paddingLeft: 8 + depth * 14 }} onClick={() => toggleJournal(key)}>
-            {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            {depth === 0 ? <Folder size={14} /> : <CalendarDays size={14} />}
-            <span className="flow-nav-name">{label}</span>
-            <span className="flow-nav-counts" aria-hidden="true">{count}</span>
-          </button>
-        </div>
-        {open && <div role="group">{children()}</div>}
-      </div>
-    );
-  };
+  /** A date, as a plain heading, and that day's notes under it. */
+  const dayGroup = (day: JournalDay) => (
+    <div key={day.key} role="group" aria-label={day.label} className="flow-nav-day-group">
+      <div className="flow-nav-day" aria-hidden="true">{day.label}</div>
+      {day.notes.map((note) => noteRow(note, 0))}
+    </div>
+  );
 
   const folderRow = (node: FolderNode, depth: number) => {
     const key = `folder-${node.entry.id}`;
     const isClosed = closed.has(key);
     return (
-      <div key={key} {...itemProps('folder', node.entry.id, node.entry.name, depth)} aria-expanded={!isClosed} aria-description={`${node.flowchartCount} flowcharts and ${node.conceptCount} concepts including subfolders`}>
+      <div key={key} {...itemProps('folder', node.entry.id, node.entry.name, depth)} aria-expanded={!isClosed} aria-description={`${node.flowchartCount} flowcharts and ${node.conceptCount} concepts including subfolders${node.newFlowcharts + node.newConcepts ? `, ${node.newFlowcharts + node.newConcepts} new` : ''}`}>
         <div className="flow-nav-entry">
         <button
           type="button"
@@ -628,7 +656,10 @@ export function FlowNavigator({
           {isClosed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
           <Folder size={14} />
           <span className="flow-nav-name" id={`flow-name-folder-${node.entry.id}`}>{node.entry.name}</span>
-          <span className="flow-nav-counts" aria-hidden="true" title={`${node.flowchartCount} flowcharts, ${node.conceptCount} concepts including subfolders`}><Network size={11} />{node.flowchartCount}<BookOpen size={11} />{node.conceptCount}</span>
+          <span className="flow-nav-counts" aria-hidden="true" title={`${node.flowchartCount} flowcharts / ${node.conceptCount} concepts, including subfolders${node.newFlowcharts + node.newConcepts ? ` (${node.newFlowcharts + node.newConcepts} new)` : ''}`}>
+            {node.flowchartCount}/{node.conceptCount}
+            {node.newFlowcharts + node.newConcepts > 0 && <span className="flow-nav-new-count">{node.newFlowcharts + node.newConcepts}</span>}
+          </span>
         </button>
         </div>
         {creationRequest?.kind === 'folder' && creationRequest.parentId === node.entry.id && (
@@ -664,7 +695,6 @@ export function FlowNavigator({
         {!isClosed && (
           <div role="group">
             {node.flowcharts.map((flowchart) => flowchartRow(flowchart, depth + 1))}
-            {(notesByFolder.get(node.entry.id) ?? []).map((note) => noteRow(note, depth + 1))}
             {node.children.map((child) => folderRow(child, depth + 1))}
             {node.concepts.map((entry) => conceptRow(entry, depth + 1))}
           </div>
@@ -674,7 +704,7 @@ export function FlowNavigator({
   };
 
   return (
-    <nav className="flow-nav" style={{ width }} aria-label="Projects and flowcharts" data-testid="flow-navigator">
+    <nav className={`flow-nav${hidden ? ' flow-nav-hidden' : ''}`} style={{ width }} aria-hidden={hidden || undefined} aria-label="Projects and flowcharts" data-testid="flow-navigator">
       <div className="flow-nav-header">
         <span className="flow-nav-header-main">{header}</span>
         <span className="flow-nav-header-actions">
@@ -683,7 +713,7 @@ export function FlowNavigator({
             onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setMenu({ x: rect.left, y: rect.bottom, creationOnly: true, target: currentFolderId === null ? { kind: 'root' } : { kind: 'folder', id: currentFolderId, name: entries.find((entry) => entry.id === currentFolderId)?.name ?? 'Folder' } }); }}
             aria-haspopup="menu"
             aria-expanded={Boolean(menu?.creationOnly)}
-            title="New item"
+            title={journalMode ? `New item · ${NEW_NOTE_SHORTCUT} makes a new note` : 'New item'}
             aria-label="New item"
           >
             <Plus size={15} />
@@ -697,7 +727,6 @@ export function FlowNavigator({
         <div className="flow-nav-views" role="tablist" aria-label="Sidebar view">
           <button type="button" role="tab" aria-selected={showing === 'journal'} className={showing === 'journal' ? 'flow-nav-view-active' : undefined} onClick={() => chooseView('journal')}>
             <CalendarDays size={13} aria-hidden="true" />Journal
-            {waiting > 0 && <span className="flow-nav-badge flow-nav-send" title="Special bullets waiting to be sent">{waiting} ➜</span>}
           </button>
           <button type="button" role="tab" aria-selected={showing === 'files'} className={showing === 'files' ? 'flow-nav-view-active' : undefined} onClick={() => chooseView('files')}>
             <Folder size={13} aria-hidden="true" />Files
@@ -716,15 +745,15 @@ export function FlowNavigator({
       >
         {showing === 'journal' ? (
           <>
-            <div className="flow-nav-journal-head">
-              <button type="button" className="flow-nav-journal-action" onClick={onOpenToday}><CalendarDays size={13} aria-hidden="true" />Today</button>
-              {onCreateGeneralNote && <button type="button" className="flow-nav-journal-action" onClick={onCreateGeneralNote} title="New general note"><Plus size={13} aria-hidden="true" />General note</button>}
-            </div>
-            {years.length === 0 && <p className="flow-nav-empty">No notes yet. Today starts one.</p>}
-            {years.map((year) => journalFolder(year.key, String(year.year), 0, year.months.reduce((total, month) => total + month.notes.length, 0), () =>
-              year.months.map((month) => journalFolder(month.key, month.label, 1, month.notes.length, () => month.notes.map((note) => noteRow(note, 2))))))}
+            {days.length === 0 && <p className="flow-nav-empty">No notes yet. {NEW_NOTE_SHORTCUT} starts one.</p>}
+            {days.map(dayGroup)}
+            {hasMoreNotes && <button type="button" ref={moreNotes} className="flow-nav-more" onClick={onLoadMoreNotes}>Older notes</button>}
           </>
         ) : (<>
+        <div className="flow-nav-sort" role="group" aria-label="Order folders">
+          <button type="button" aria-pressed={filesSort === 'recent'} onClick={() => chooseSort('recent')} title="Folders with the newest additions first">Recent</button>
+          <button type="button" aria-pressed={filesSort === 'manual'} onClick={() => chooseSort('manual')} title="Folders in the order you arranged them">Manual</button>
+        </div>
         {creationRequest?.kind === 'folder' && creationRequest.parentId === null && (
           <InlineCreatePanel title="New folder" onCancel={() => onRequestCreation(null)}>
             <NewFolderForm
@@ -749,48 +778,23 @@ export function FlowNavigator({
             />
           </InlineCreatePanel>
         )}
-        {tree.folders.length === 0 && tree.unfiled.length === 0 && tree.unfiledConcepts.length === 0 && (journalMode || unfiledNotes.length === 0) && <p className="flow-nav-empty">No flowcharts yet.</p>}
-        {tree.folders.map((node) => folderRow(node, 0))}
-        {(tree.unfiled.length > 0 || tree.unfiledConcepts.length > 0 || (!journalMode && unfiledNotes.length > 0)) && (
-          <div>
-            <div className="flow-nav-row flow-nav-section">Unfiled</div>
+        {/* The Inbox is a plain heading, not a folder: under it, everything not sorted into a folder yet. */}
+        {hasInbox && (
+          <div className="flow-nav-inbox" role="group" aria-label="Inbox">
+            <div className="flow-nav-inbox-head" aria-hidden="true">Inbox</div>
+            {inboxFolder?.flowcharts.map((flowchart) => flowchartRow(flowchart, 0))}
+            {inboxFolder?.children.map((child) => folderRow(child, 0))}
+            {inboxFolder?.concepts.map((entry) => conceptRow(entry, 0))}
             {tree.unfiled.map((flowchart) => flowchartRow(flowchart, 0))}
             {!journalMode && unfiledNotes.map((note) => noteRow(note, 0))}
             {tree.unfiledConcepts.map((entry) => conceptRow(entry, 0))}
+            {inboxEmpty && <p className="flow-nav-empty">Nothing to sort.</p>}
           </div>
         )}
+        {hasInbox && otherFolders.length > 0 && <div className="flow-nav-divider" role="separator" />}
+        {otherFolders.length === 0 && !hasInbox && <p className="flow-nav-empty">No flowcharts yet.</p>}
+        {otherFolders.map((node) => folderRow(node, 0))}
 
-        <button type="button" className="flow-nav-row flow-nav-folder" onClick={() => setConceptsOpen((open) => !open)} aria-expanded={conceptsOpen}>
-          {conceptsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span className="flow-nav-name">Concepts</span>
-          <span className="flow-nav-badge">{concepts.length}</span>
-        </button>
-        {conceptsOpen && (
-          <>
-            <input
-              className="flow-nav-search"
-              aria-label="Search concepts"
-              placeholder="Search concepts"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            {matchingConcepts.map((concept) => (
-              <button key={concept.id} type="button" className="flow-nav-row flow-nav-file" onClick={() => onSelectConcept(concept.id)} onContextMenu={(event) => openMenu(event, { kind: 'concept', id: concept.id, name: concept.name })} onKeyDown={(event) => {
-                if (event.key === 'F2' && onRenameItem) {
-                  event.preventDefault(); event.stopPropagation();
-                  setDialog({ mode: 'rename', item: { kind: 'concept', id: concept.id, name: concept.name } });
-                }
-                if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-                  event.preventDefault(); event.stopPropagation();
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  setMenu({ x: rect.left, y: rect.bottom, target: { kind: 'concept', id: concept.id, name: concept.name } });
-                }
-              }}>
-                <span className="flow-nav-name">{concept.name}</span>
-              </button>
-            ))}
-          </>
-        )}
         </>)}
         {drag && (
           <div className={`flow-nav-root-drop${dragClasses({ kind: 'root' })}`} data-testid="flow-nav-root-drop">
@@ -799,7 +803,7 @@ export function FlowNavigator({
           </div>
         )}
       </div>
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.creationOnly ? menuItems(menu.target).slice(0, onCreateNote ? 3 : 2) : menuItems(menu.target)} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.creationOnly ? menuItems(menu.target, true).slice(0, onCreateNote ? 3 : 2) : menuItems(menu.target)} onClose={() => setMenu(null)} />}
       {trashError && <p role="alert" className="flow-error">{trashError}</p>}
       {dialog && <ItemDialog {...dialog} entries={entries} onClose={() => setDialog(null)} onRename={(name) => onRenameItem!(dialog.item, name)} onMove={(folderId, entryId) => dialog.item.kind === 'concept' ? onMoveTo!(dialog.item, folderId, entryId) : onMoveTo!(dialog.item, folderId)} />}
       {viewportWidth >= 500 && <div className="flow-nav-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin={180} aria-valuemax={maxWidth} aria-valuenow={width} tabIndex={0} onKeyDown={(event) => {
@@ -807,7 +811,12 @@ export function FlowNavigator({
       }} onPointerDown={(event) => {
         event.preventDefault(); resizeCleanup.current?.();
         const start = event.clientX, initial = width;
-        const move = (next: PointerEvent) => resizeSidebar(initial + next.clientX - start);
+        const move = (next: PointerEvent) => {
+          const pulled = initial + next.clientX - start;
+          // Pulled most of the way shut, the sidebar goes away instead of getting narrower.
+          if (onPullAway && pulled < 120) { stop(); onPullAway(); return; }
+          resizeSidebar(pulled);
+        };
         const stop = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', stop); window.removeEventListener('pointercancel', stop); resizeCleanup.current = null; };
         resizeCleanup.current = stop;
         window.addEventListener('pointermove', move); window.addEventListener('pointerup', stop); window.addEventListener('pointercancel', stop);

@@ -178,3 +178,41 @@ def test_mentions_include_citing_concept_pages_but_not_relationship_bullets(clie
     save_page(client, source["id"], [f"Works on any [[c:{graph['id']}]]", f"requires:: [[c:{graph['id']}]]"])
     body = client.get(f"/concepts/{graph['id']}/mentions").json()
     assert body["pages"] == [{"concept_id": source["id"], "concept_name": "Dijkstra", "block_id": "b0", "text": "Works on any Graph"}]
+
+
+def test_a_type_line_sets_the_kind_and_is_not_the_summary(client: TestClient):
+    heap = concept(client, "Dijkstra")
+    save_page(client, heap["id"], ["type:: algorithm", "Shortest paths from one source."])
+    body = client.get(f"/concepts/{heap['id']}").json()
+    assert (body["concept_type"], body["description"]) == ("algorithm", "Shortest paths from one source.")
+    save_page(client, heap["id"], ["Shortest paths from one source.", "type:: banana"])  # not a kind: an ordinary line
+    assert client.get(f"/concepts/{heap['id']}").json()["concept_type"] == "algorithm"  # without a type line the kind stays
+
+
+def test_new_pages_are_written_in_text_lines(client: TestClient):
+    created = concept(client, "Heap", description="A tree with an order.")
+    assert [item.get("style") for item in client.get(f"/concepts/{created['id']}").json()["blocks"]] == ["text"]
+
+
+def test_migration_turns_all_bullet_pages_into_text_lines_once(tmp_path):
+    database = tmp_path / "semantic_study.db"
+    engine = create_engine(f"sqlite:///{database}")
+    models.Base.metadata.create_all(engine)
+    bullets = [{"id": "a", "text": "Old page", "depth": 0, "collapsed": False}, {"id": "b", "text": "a point", "depth": 1, "collapsed": False}]
+    written = [{"id": "c", "text": "Newer page", "depth": 0, "collapsed": False, "style": "text"}, {"id": "d", "text": "a deliberate bullet", "depth": 0, "collapsed": False}]
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO vaults (id, name, created_at) VALUES (1, 'My notebook', '2026-01-01')"))
+        for concept_id, name, blocks in ((1, "Old", bullets), (2, "Newer", written)):
+            connection.execute(text(
+                "INSERT INTO concepts (id, vault_id, name, description, concept_type, mastery_score, confidence, review_interval_days, created_at, updated_at, blocks) "
+                "VALUES (:id, 1, :name, '', 'concept', 0, 0.3, 1, '2026-01-01', '2026-01-01', :blocks)"
+            ), {"id": concept_id, "name": name, "blocks": json.dumps(blocks)})
+
+    run_migrations(engine)
+    assert len(list(tmp_path.glob("semantic_study.before-concept-pages-as-text-*.sqlite3"))) == 1
+    with engine.connect() as connection:
+        pages = {row[0]: json.loads(row[1]) for row in connection.execute(text("SELECT id, blocks FROM concepts"))}
+    assert [(item["text"], item["depth"], item.get("style")) for item in pages[1]] == [("Old page", 0, "text"), ("a point", 1, "text")]
+    assert pages[2] == written  # written since: left as it is
+    run_migrations(engine)
+    assert len(list(tmp_path.glob("semantic_study.before-concept-pages-as-text-*.sqlite3"))) == 1

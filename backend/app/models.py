@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Column,
     Date,
@@ -121,6 +122,8 @@ class KnowledgeEntry(VaultScoped, Trashable, Base):
     entry_type = Column(String(20), nullable=False)
     concept_id = Column(Integer, ForeignKey("concepts.id"), nullable=True, index=True)
     sort_order = Column(Integer, nullable=False, default=0)
+    # Arrived without being opened yet (sent from the journal or filed automatically); cleared when opened.
+    is_new = Column(Boolean, nullable=False, default=False, server_default="0")
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     parent = orm_relationship("KnowledgeEntry", remote_side=[id], back_populates="children")
@@ -251,6 +254,8 @@ class Flowchart(VaultScoped, Trashable, Base):
     sort_order = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+    # Arrived without being opened yet (sent from the journal or filed automatically); cleared when opened.
+    is_new = Column(Boolean, nullable=False, default=False, server_default="0")
 
     folder = orm_relationship("KnowledgeEntry")
     nodes = orm_relationship(
@@ -345,13 +350,15 @@ class Note(VaultScoped, Trashable, Base):
     folder_id = Column(Integer, ForeignKey("knowledge_entries.id"), nullable=True, index=True)
     sort_order = Column(Integer, nullable=False, default=0, server_default="0")
     blocks = Column(JSON, nullable=False, default=list)
+    # Arrived without being opened yet (sent from the journal or filed automatically); cleared when opened.
+    is_new = Column(Boolean, nullable=False, default=False, server_default="0")
     # Set for a daily note: the journal day it belongs to.
     journal_date = Column(Date, nullable=True, index=True)
 
     @property
     def send_count(self) -> int:
         """Special bullets still waiting to be sent into the file system."""
-        return sum(1 for block in self.blocks or [] if block.get("kind") == "send")
+        return sum(1 for block in self.blocks or [] if block.get("kind") in ("send", "add"))
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 

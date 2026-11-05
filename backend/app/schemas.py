@@ -50,20 +50,30 @@ def normalize_relationship_type(value: str) -> str:
 MAX_NOTE_DEPTH = 12
 
 
+INBOX_NAME = "Inbox"
+
+
 class NoteBlock(BaseModel):
     id: str = Field(min_length=1, max_length=40)
     text: str = Field(default="", max_length=10_000)
     depth: int = Field(default=0, ge=0)
     collapsed: bool = False
-    # "send": a special bullet marked to be promoted into the file system.
-    kind: Literal["send"] | None = None
+    # A journal line waiting to be sent into the file system: "send" (◇) makes a new concept from it, "add" (+) adds
+    # the lines under it to an existing concept.
+    kind: Literal["send", "add"] | None = None
+    # A journal note's line can be plain text or a heading instead of a bullet.
+    style: Literal["text", "heading"] | None = None
+    # Left is the default; a line can be centered or put on the right.
+    align: Literal["center", "right"] | None = None
 
     @model_serializer(mode="wrap")
     def drop_plain_kind(self, handler):
-        # Ordinary bullets are stored and sent without a kind, exactly as before special bullets existed.
+        # Ordinary bullets are stored and sent without a kind or style, exactly as before either existed.
         data = handler(self)
-        if isinstance(data, dict) and data.get("kind") is None:
-            data.pop("kind", None)
+        if isinstance(data, dict):
+            for key in ("kind", "style", "align"):
+                if data.get(key) is None:
+                    data.pop(key, None)
         return data
 
 
@@ -153,6 +163,8 @@ class WorkspaceConceptCreate(BaseModel):
     concept_type: str = "concept"
     description: str = Field(default="", max_length=10_000)
     relation: WorkspaceConceptRelation | None = None
+    # Concepts cited near it in the note it was cited from: they help decide which folder it is filed in.
+    near: list[int] = Field(default_factory=list, max_length=200)
 
     @field_validator("name", mode="before")
     @classmethod
@@ -214,8 +226,9 @@ class ConceptRead(ConceptBase):
     last_reviewed_at: datetime | None
     next_review_at: datetime | None
     review_interval_days: int
-    # The concept's own page (see concept_service); description is derived from it.
-    blocks: list[NoteBlock] = []
+    # The concept's own page (see concept_service); description is derived from it. None in a list loaded without
+    # pages (?pages=false): the page is fetched when the concept is opened.
+    blocks: list[NoteBlock] | None = []
 
 
 class RelationshipBase(BaseModel):
@@ -325,6 +338,8 @@ class KnowledgeEntryRead(BaseModel):
     entry_type: Literal["folder", "concept"]
     concept_id: int | None
     sort_order: int
+    created_at: datetime | None = None
+    is_new: bool = False
 
 
 class KnowledgeEntryCreate(BaseModel):
@@ -513,6 +528,7 @@ class FlowchartRead(FlowchartBase):
     used_by_count: int = 0
     created_at: datetime
     updated_at: datetime
+    is_new: bool = False
 
 
 class FlowNodeCreate(BaseModel):
@@ -641,6 +657,7 @@ class NoteRead(BaseModel):
     updated_at: datetime
     journal_date: date | None = None
     send_count: int = 0
+    is_new: bool = False
 
 
 class NoteDetail(NoteRead):
@@ -648,9 +665,11 @@ class NoteDetail(NoteRead):
 
 
 class JournalToday(BaseModel):
-    """The browser's local date, so "today" matches the person's day rather than the server's."""
+    """The browser's local date, so "today" matches the person's day rather than the server's; and the name a new
+    daily note gets, with the browser's local time in it (like "11/4/2026 9:12 AM")."""
 
     date: date
+    name: str | None = Field(default=None, max_length=140)
 
 
 PromoteKind = Literal["concept", "note", "concept_addition", "flowchart"]
@@ -662,11 +681,23 @@ class PromoteRequest(BaseModel):
     name: str | None = Field(default=None, max_length=140)
     folder_id: int | None = None
     concept_id: int | None = None
+    # Without a folder: True files it automatically (by its connections), False puts it in the Inbox.
+    auto: bool = True
+    # A new concept's folder by name, as written in "concept{…}": an existing folder (by name or path), else a new
+    # top-level folder with that name.
+    folder_name: str | None = Field(default=None, max_length=280)
 
     @field_validator("name")
     @classmethod
     def clean_name(cls, value: str | None) -> str | None:
         return value.strip() if value is not None else value
+
+
+class Seen(BaseModel):
+    """Something was opened: it is no longer new."""
+
+    kind: Literal["note", "flowchart", "concept"]
+    id: int
 
 
 class PromoteResult(BaseModel):
@@ -675,6 +706,7 @@ class PromoteResult(BaseModel):
     item_id: int
     item_name: str
     folder_id: int | None
+    notice: str | None = None
 
 
 class PromoteSuggestion(BaseModel):
@@ -683,6 +715,8 @@ class PromoteSuggestion(BaseModel):
     folder_id: int | None
     folder_name: str
     inbox: bool
+    # What filing a new concept automatically would do: a folder's name, "New folder “X”", or "Inbox".
+    concept_place: str = INBOX_NAME
 
 
 class PromotionOrigin(BaseModel):

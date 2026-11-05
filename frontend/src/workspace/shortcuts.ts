@@ -1,0 +1,9 @@
+/** Keyboard shortcuts as they are shown, in the platform's own notation. */
+const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+
+export const SEARCH_SHORTCUT = mac ? '⌘K' : 'Ctrl K';
+/** A new general note in the journal. (Ctrl+N belongs to the browser: it opens a new window.) */
+export const NEW_NOTE_SHORTCUT = mac ? '⌥N' : 'Alt N';
+
+/** Alt+N, matched by the physical key so it works whatever the keyboard layout types for it. */
+export const isNewNoteShortcut = (event: KeyboardEvent) => event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === 'KeyN';

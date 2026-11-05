@@ -18,12 +18,12 @@ export type NodeVisual = {
 };
 
 export const NODE_VISUALS: Record<FlowNodeType, NodeVisual> = {
-  start: { shape: 'terminal', label: 'Start', fill: '#10302d', stroke: '#38d8cc', padX: 36, padY: 18, minWidth: 104, minHeight: 38, maxTextWidth: 130 },
-  end: { shape: 'terminal', label: 'End', fill: '#10302d', stroke: '#38d8cc', padX: 36, padY: 18, minWidth: 104, minHeight: 38, maxTextWidth: 130 },
-  process: { shape: 'rectangle', label: 'Process', fill: '#172033', stroke: '#6f8bbd', padX: 32, padY: 22, minWidth: 128, minHeight: 44, maxTextWidth: 150 },
+  start: { shape: 'terminal', label: 'Start', fill: '#1e1e1e', stroke: '#c8c8c8', padX: 36, padY: 18, minWidth: 104, minHeight: 38, maxTextWidth: 130 },
+  end: { shape: 'terminal', label: 'End', fill: '#1e1e1e', stroke: '#c8c8c8', padX: 36, padY: 18, minWidth: 104, minHeight: 38, maxTextWidth: 130 },
+  process: { shape: 'rectangle', label: 'Process', fill: '#1a1a1a', stroke: '#8a8a8a', padX: 32, padY: 22, minWidth: 128, minHeight: 44, maxTextWidth: 150 },
   decision: { shape: 'diamond', label: 'Decision', fill: '#33290e', stroke: '#f8d477', padX: 76, padY: 48, minWidth: 148, minHeight: 78, maxTextWidth: 96 },
   input_output: { shape: 'parallelogram', label: 'Input / output', fill: '#182d24', stroke: '#8fd98f', padX: 56, padY: 22, minWidth: 144, minHeight: 44, maxTextWidth: 130 },
-  subprocess: { shape: 'subprocess', label: 'Subprocess', fill: '#1c2140', stroke: '#9aa8ff', padX: 44, padY: 24, minWidth: 140, minHeight: 48, maxTextWidth: 140 },
+  subprocess: { shape: 'subprocess', label: 'Subprocess', fill: '#202020', stroke: '#ababab', padX: 44, padY: 24, minWidth: 140, minHeight: 48, maxTextWidth: 140 },
   external_system: { shape: 'hexagon', label: 'External system', fill: '#2a2033', stroke: '#c9a0dc', padX: 52, padY: 26, minWidth: 148, minHeight: 52, maxTextWidth: 120 },
   data: { shape: 'document', label: 'Data / artifact', fill: '#2b2118', stroke: '#e0a06b', padX: 40, padY: 22, minWidth: 128, minHeight: 44, maxTextWidth: 130 },
 };
@@ -39,14 +39,14 @@ export type EdgeVisual = { color: string; dashed: boolean };
 
 /** Process edges. Semantic relationships are a different concept and get their own (secondary) style. */
 export const EDGE_VISUALS: Record<FlowEdgeType | 'semantic', EdgeVisual> = {
-  normal: { color: '#8b97ad', dashed: false },
-  yes: { color: '#38d8cc', dashed: false },
-  success: { color: '#38d8cc', dashed: false },
+  normal: { color: '#959595', dashed: false },
+  yes: { color: '#6fcf8f', dashed: false },
+  success: { color: '#6fcf8f', dashed: false },
   no: { color: '#f59f7d', dashed: false },
   failure: { color: '#f59f7d', dashed: false },
   retry: { color: '#c8a6ff', dashed: true },
   // Reserved for a later "show semantic relationships" overlay; never drawn by default.
-  semantic: { color: '#5f6b80', dashed: true },
+  semantic: { color: '#6a6a6a', dashed: true },
 };
 
 export function edgeVisual(type: string): EdgeVisual {

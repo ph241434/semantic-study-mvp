@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Concept, NoteBlock } from '../types';
 import {
   completionSuffix,
-  guessSendKind,
   indent,
+  kindLine,
   linkOptions,
   linkQuery,
   matchConcepts,
@@ -63,16 +63,16 @@ describe('outline structure', () => {
     expect(visibleIndices(toggleCollapsed(outline, 3))).toEqual([0, 1, 2, 3]); // nothing to hide
   });
 
-  it('splits at the caret: first child when children show, otherwise after the children', () => {
+  it('splits at the caret: a line with lines under it continues into them, even one saved as folded', () => {
     const atParent = split(outline, 0, 1);
     expect(atParent.blocks[0].text).toBe('A');
     expect(atParent.blocks[1]).toMatchObject({ text: '', depth: 1 });
     expect(atParent.focus).toBe(1);
 
-    const collapsed = split(toggleCollapsed(outline, 1), 1, 0);
-    expect(collapsed.focus).toBe(3);
-    expect(collapsed.blocks[3]).toMatchObject({ text: 'B', depth: 1 });
-    expect(collapsed.blocks[1].text).toBe('');
+    const folded = split(toggleCollapsed(outline, 1), 1, 0);
+    expect(folded.focus).toBe(2);
+    expect(folded.blocks[2]).toMatchObject({ text: 'B', depth: 2 });
+    expect(folded.blocks[1].text).toBe('');
   });
 
   it('merges into the previous bullet and keeps the structure valid', () => {
@@ -98,13 +98,9 @@ describe('outline text', () => {
     expect(toEditable(toStored('[[Heap]]', byName), byId)).toBe('[[Heap]]');
   });
 
-  it('splits text into plain, bold, italic, linked and unlinked parts', () => {
+  it('splits text into plain, linked and unlinked parts, leaving asterisks as they are', () => {
     expect(segments('Use a **min** *heap* via [[c:9]], not [[Stack]] or [[c:42]]', byId)).toEqual([
-      { kind: 'text', text: 'Use a ' },
-      { kind: 'bold', text: 'min' },
-      { kind: 'text', text: ' ' },
-      { kind: 'italic', text: 'heap' },
-      { kind: 'text', text: ' via ' },
+      { kind: 'text', text: 'Use a **min** *heap* via ' },
       { kind: 'concept', id: 9, name: 'Heap' },
       { kind: 'text', text: ', not ' },
       { kind: 'unlinked', text: 'Stack' },
@@ -121,9 +117,25 @@ describe('outline text', () => {
 });
 
 describe('concept pages', () => {
+  it('shows relationships and the kind as slash commands, and stores them as before', () => {
+    const concepts = [concept(7, 'Priority queue'), concept(9, 'Heap')];
+    const byId = new Map(concepts.map((item) => [item.id, item]));
+    const byName = new Map(concepts.map((item) => [item.name.toLowerCase(), item]));
+    const heap = concepts.find((item) => item.name === 'Heap')!;
+    expect(toEditable(`uses:: [[c:${heap.id}]] — for the frontier`, byId)).toBe('/uses [[Heap]] — for the frontier');
+    expect(toEditable('type:: algorithm', byId)).toBe('/algorithm');
+    expect(toStored('/uses [[Heap]] — for the frontier', byName)).toBe(`uses:: [[c:${heap.id}]] — for the frontier`);
+    expect(toStored('/is a [[Heap]]', byName)).toBe(`is a:: [[c:${heap.id}]]`);
+    expect(toStored('/algorithm', byName)).toBe('type:: algorithm');
+    expect(toStored('/banana', byName)).toBe('/banana'); // not a kind: left as written
+    expect(toStored('/uses nothing linked', byName)).toBe('/uses nothing linked');
+    expect(kindLine('type:: algorithm')).toBe('algorithm');
+    expect(kindLine('type:: banana')).toBeNull();
+  });
+
   it('reads relation bullets only when they link a concept', () => {
-    expect(relationPrefix('uses:: [[c:4]] — to pick the closest node')).toEqual({ label: 'USES', rest: '[[c:4]] — to pick the closest node' });
-    expect(relationPrefix('contrasts_with :: [[Bellman-Ford]]')?.label).toBe('CONTRASTS WITH');
+    expect(relationPrefix('uses:: [[c:4]] — to pick the closest node')).toEqual({ label: 'uses', rest: '[[c:4]] — to pick the closest node' });
+    expect(relationPrefix('contrasts_with :: [[Bellman-Ford]]')?.label).toBe('contrasts with');
     expect(relationPrefix('Note:: no link here')).toBeNull();
     expect(relationPrefix('Plain [[c:4]] bullet')).toBeNull();
   });
@@ -141,20 +153,17 @@ describe('concept pages', () => {
 
 describe('math', () => {
   const none = new Map<number, Concept>();
-  it('reads inline and display LaTeX before bold and italic, and keeps prices and \$ as text', () => {
+  it('reads inline and display LaTeX, and keeps prices and \$ as text', () => {
     expect(segments('Euler: $e^{i\pi}+1=0$ and $$\int_0^1 x\,dx$$', none)).toEqual([
       { kind: 'text', text: 'Euler: ' },
       { kind: 'math', tex: 'e^{i\pi}+1=0', display: false },
       { kind: 'text', text: ' and ' },
       { kind: 'math', tex: '\int_0^1 x\,dx', display: true },
     ]);
-    expect(segments('**Area** is $a*b$, *not* $5 and $10', none)).toEqual([
-      { kind: 'bold', text: 'Area' },
-      { kind: 'text', text: ' is ' },
+    expect(segments('Area is $a*b$, not $5 and $10', none)).toEqual([
+      { kind: 'text', text: 'Area is ' },
       { kind: 'math', tex: 'a*b', display: false },
-      { kind: 'text', text: ', ' },
-      { kind: 'italic', text: 'not' },
-      { kind: 'text', text: ' $5 and $10' },
+      { kind: 'text', text: ', not $5 and $10' },
     ]);
     expect(segments('Costs \$3, see $x$', none)).toEqual([
       { kind: 'text', text: 'Costs $3, see ' },
@@ -176,14 +185,6 @@ describe('journal: links to notes and flowcharts, and special bullets', () => {
       { kind: 'item', item: 'flowchart', id: 3, name: 'Dijkstra' },
     ]);
     expect(toStored('→ [[n:5]] and [[f:3]]', new Map())).toBe('→ [[n:5]] and [[f:3]]');
-  });
-
-  it('guesses what a special bullet is from its text and the bullets under it', () => {
-    expect(guessSendKind([b('a', 'Bellman-Ford'), b('b', 'Relaxes every edge', 1)], 0, byId)).toEqual({ kind: 'concept' });
-    expect(guessSendKind([b('a', 'More on [[c:9]]'), b('b', 'Sift down is O(log n)', 1)], 0, byId)).toEqual({ kind: 'concept_addition', conceptId: 9 });
-    expect(guessSendKind([b('a', 'Run the algorithm'), b('b', '1. Set distances', 1), b('c', '2. Relax edges', 1)], 0, byId)).toEqual({ kind: 'flowchart' });
-    expect(guessSendKind([b('a', 'How to run Dijkstra by hand'), b('b', 'Pick the nearest', 1), b('c', 'Relax its edges', 1)], 0, byId)).toEqual({ kind: 'flowchart' });
-    expect(guessSendKind([b('a', 'The lecturer said negative edges break the greedy choice entirely')], 0, byId)).toEqual({ kind: 'note' });
   });
 
   it('gives a bullet a plain name: concepts by name, formatting and item links dropped', () => {

@@ -125,7 +125,13 @@ describe('App top-level navigation', () => {
     expect(await screen.findByTestId('mock-flowchart-canvas')).toHaveAttribute('data-flowchart-id', '5');
     expect(screen.getByTestId('flow-breadcrumb')).toBeEmptyDOMElement();
     expect(screen.queryByRole('button', { name: 'Knowledge browser' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Help' })).toBeInTheDocument();
+    // Trash and Help live in Settings now.
+    expect(screen.queryByRole('button', { name: 'Help' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open Trash' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const settings = screen.getByRole('dialog', { name: 'Settings' });
+    expect(within(settings).getByRole('button', { name: 'Open Trash' })).toBeInTheDocument();
+    expect(within(settings).getByRole('button', { name: 'Help' })).toBeInTheDocument();
     expect(screen.queryByTestId('knowledge-list')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mock-graph-canvas')).not.toBeInTheDocument();
   });
@@ -137,7 +143,7 @@ describe('App top-level navigation', () => {
     render(<App />);
     const editor = await screen.findByTestId('note-editor');
     expect(within(editor).getByRole('textbox', { name: 'Note title' })).toHaveValue('Wed 4 Nov 2026');
-    expect(api.journalToday).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
+    expect(api.journalToday).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), expect.stringMatching(/ \d{1,2}:\d{2}/));
   });
 
   it('preserves legacy knowledge history links and the way back without a workspace entry point', async () => {
@@ -164,17 +170,17 @@ describe('App top-level navigation', () => {
     render(<App />);
     await screen.findByTestId('mock-flowchart-canvas');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    const trigger = screen.getByRole('button', { name: 'Help' });
-    trigger.focus(); fireEvent.click(trigger);
-    fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Settings' })).getByRole('button', { name: 'Help' }));
+    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Help' }), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
   });
 
   it('remembers the startup preference across visits, including an empty workspace', async () => {
     vi.mocked(api.flowcharts).mockResolvedValue([]);
     const first = render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Help' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Settings' })).getByRole('button', { name: 'Help' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Help on startup' }));
     first.unmount();
     const next = render(<App />);

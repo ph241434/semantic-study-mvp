@@ -15,6 +15,8 @@ from .note_service import CONCEPT_LINK, blocks_plain_text
 
 
 RELATION = re.compile(r"^\s*([A-Za-z][A-Za-z0-9 _-]{0,58}?)\s*::(.*)$", re.S)
+# A line that says what sort of concept this is: "type:: algorithm" (written "/algorithm" in the app).
+KIND = re.compile(r"^\s*type::\s*([a-z]+)\s*$", re.I)
 BOLD = re.compile(r"\*\*(.+?)\*\*")
 ITALIC = re.compile(r"\*(.+?)\*")
 
@@ -24,7 +26,15 @@ def new_block_id() -> str:
 
 
 def block(text: str, depth: int = 0) -> dict:
-    return {"id": new_block_id(), "text": text, "depth": depth, "collapsed": False}
+    """A line of a concept page: plain text, like the journal's lines."""
+    return {"id": new_block_id(), "text": text, "depth": depth, "collapsed": False, "style": "text"}
+
+
+def kind_of(text: str) -> str | None:
+    """The concept type a "type:: algorithm" line sets, or None for any other line."""
+    match = KIND.match(text or "")
+    word = match.group(1).lower() if match else None
+    return word if word in schemas.CONCEPT_TYPES else None
 
 
 def relation_label(relationship_type: str) -> str:
@@ -51,9 +61,9 @@ def parse_relation(text: str) -> tuple[str, list[int], str] | None:
 
 
 def derived_description(db: Session, blocks: list[dict]) -> str:
-    """The first top-level bullet that isn't a relationship, as plain text."""
+    """The first top-level line that isn't a relationship or the concept's type, as plain text."""
     for item in blocks:
-        if item.get("depth", 0) == 0 and item.get("text", "").strip() and parse_relation(item["text"]) is None:
+        if item.get("depth", 0) == 0 and item.get("text", "").strip() and parse_relation(item["text"]) is None and kind_of(item["text"]) is None:
             return ITALIC.sub(r"\1", BOLD.sub(r"\1", blocks_plain_text(db, [item]))).strip()
     return ""
 
@@ -92,6 +102,10 @@ def apply_page(db: Session, concept: models.Concept, blocks: list[dict]) -> None
     """Saves a concept's outline and everything derived from it."""
     concept.blocks = blocks
     concept.description = derived_description(db, blocks)
+    # A "/algorithm" line sets the type; without one, the type stays what it was.
+    kinds = [kind for kind in (kind_of(item.get("text", "")) for item in blocks) if kind]
+    if kinds:
+        concept.concept_type = kinds[-1]
     sync_relationships(db, concept)
     db.flush()
 
@@ -219,7 +233,7 @@ def set_description_bullet(db: Session, concept: models.Concept, description: st
     """A legacy description edit rewrites the bullet the description is derived from (or adds one first)."""
     blocks = list(concept.blocks or [])
     for index, item in enumerate(blocks):
-        if item.get("depth", 0) == 0 and item.get("text", "").strip() and parse_relation(item["text"]) is None:
+        if item.get("depth", 0) == 0 and item.get("text", "").strip() and parse_relation(item["text"]) is None and kind_of(item["text"]) is None:
             if description.strip():
                 blocks[index] = {**item, "text": description.strip()}
             else:

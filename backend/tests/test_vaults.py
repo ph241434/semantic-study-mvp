@@ -9,7 +9,7 @@ FIRST = {"X-Vault": "1", "X-Workspace-Session": "vault-one"}
 
 
 def second_vault(client: TestClient) -> dict:
-    assert [item["name"] for item in client.get("/vaults").json()] == ["My vault"]
+    assert [item["name"] for item in client.get("/vaults").json()] == ["My notebook"]
     response = client.post("/vaults", json={"name": " Physics "})
     assert response.status_code == 201, response.text
     vault = response.json()
@@ -22,13 +22,15 @@ def test_each_vault_only_sees_its_own_files(client: TestClient):
     folder = client.post("/knowledge", json={"name": "Mechanics"}, headers=SECOND).json()
     chart = client.post("/flowcharts", json={"name": "Projectile motion", "folder_id": folder["id"]}, headers=SECOND).json()
     step = client.post(f"/flowcharts/{chart['id']}/nodes", json={"label": "Resolve velocity"}, headers=SECOND).json()
-    note = client.post("/notes", json={"name": "Lecture 1", "folder_id": folder["id"]}, headers=SECOND).json()
+    note = client.post("/notes", json={"name": "Lecture 1"}, headers=SECOND).json()
     force = client.post("/workspace/concepts", json={"name": "Force"}, headers=SECOND).json()
     client.patch(f"/notes/{note['id']}", json={"blocks": [{"id": "a", "text": f"Net [[c:{force['id']}]] gives acceleration", "depth": 0, "collapsed": False}]}, headers=SECOND)
     mine = client.post("/notes", json={"name": "Cooking"}, headers=FIRST).json()
 
-    for path, key in (("/knowledge", "name"), ("/flowcharts", "name"), ("/notes", "name"), ("/concepts", "name")):
-        assert [item[key] for item in client.get(path, headers=SECOND).json()] in (["Mechanics"], ["Projectile motion"], ["Lecture 1"], ["Force"]), path
+    for path, key in (("/flowcharts", "name"), ("/notes", "name"), ("/concepts", "name")):
+        assert [item[key] for item in client.get(path, headers=SECOND).json()] in (["Projectile motion"], ["Lecture 1"], ["Force"]), path
+    # A concept cited by a new name gets a concept file: in that vault's own Inbox, as nothing connects it yet.
+    assert sorted(item["name"] for item in client.get("/knowledge", headers=SECOND).json()) == ["Force", "Inbox", "Mechanics"]
     assert client.get("/knowledge", headers=FIRST).json() == []
     assert client.get("/flowcharts", headers=FIRST).json() == []
     assert [item["name"] for item in client.get("/notes", headers=FIRST).json()] == ["Cooking"]
@@ -95,7 +97,7 @@ def test_migration_moves_existing_data_into_my_vault_after_a_backup(tmp_path):
     assert ensure_vaults(engine) is not None
     assert len(list(tmp_path.glob("semantic_study.before-vaults-*.sqlite3"))) == 1
     with engine.connect() as connection:
-        assert connection.execute(text("SELECT id, name FROM vaults")).all() == [(1, "My vault")]
+        assert connection.execute(text("SELECT id, name FROM vaults")).all() == [(1, "My notebook")]
         assert connection.execute(text("SELECT vault_id FROM concepts")).scalar() == 1
         assert connection.execute(text("SELECT vault_id FROM notes")).scalar() == 1
         # Same name in another vault is now allowed; the same name in the same vault still isn't.

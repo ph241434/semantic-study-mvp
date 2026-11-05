@@ -1,7 +1,9 @@
-import { BookOpen, ChevronDown, ChevronRight, FileText, Layers, NotebookText, Save, Trash2, X } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, Layers, NotebookText, Save, Trash2, Workflow, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { api } from '../api/client';
+import { MathText } from '../notes/MathText';
+import { segments } from '../notes/outline';
 import type { Concept, ConceptMentions, FlowEdge, FlowEdgeType, FlowNode, FlowNodeType, Relationship } from '../types';
 import { ConceptPicker, NodeTypeSelect } from './FlowForms';
 import { FLOW_EDGE_TYPES, nodeVisual } from './flowStyles';
@@ -237,6 +239,13 @@ export type MentionHandlers = {
 };
 
 /** A concept's backlinks: every note bullet, concept page bullet and flowchart step that refers to it. */
+const NO_CONCEPTS: ReadonlyMap<number, Concept> = new Map();
+
+/** A mentioning line as it reads in the note: its $…$ maths typeset (inline, to keep the list compact). */
+function MentionText({ text }: { text: string }) {
+  return <>{segments(text, NO_CONCEPTS).map((segment, position) => (segment.kind === 'math' ? <MathText key={position} tex={segment.tex} display={false} /> : <span key={position}>{'text' in segment ? segment.text : segment.name}</span>))}</>;
+}
+
 export function ConceptMentionsList({ conceptId, onOpenNote, onOpenStep, onOpenConceptPage }: { conceptId: number } & MentionHandlers) {
   const [mentions, setMentions] = useState<ConceptMentions | null>(null);
   useEffect(() => {
@@ -257,7 +266,7 @@ export function ConceptMentionsList({ conceptId, onOpenNote, onOpenStep, onOpenC
             <li key={`${item.note_id}-${item.block_id}`}>
               <button type="button" onClick={() => onOpenNote?.(item.note_id, item.block_id)} disabled={!onOpenNote}>
                 <NotebookText size={13} aria-hidden="true" />
-                <span><strong>{item.note_name}</strong><small>{item.text}</small></span>
+                <span><strong>{item.note_name}</strong><small><MentionText text={item.text} /></small></span>
               </button>
             </li>
           ))}
@@ -269,7 +278,7 @@ export function ConceptMentionsList({ conceptId, onOpenNote, onOpenStep, onOpenC
             <li key={`${item.concept_id}-${item.block_id}`}>
               <button type="button" onClick={() => onOpenConceptPage?.(item.concept_id, item.block_id)} disabled={!onOpenConceptPage}>
                 <BookOpen size={13} aria-hidden="true" />
-                <span><strong>{item.concept_name}</strong><small>{item.text}</small></span>
+                <span><strong>{item.concept_name}</strong><small><MentionText text={item.text} /></small></span>
               </button>
             </li>
           ))}
@@ -280,7 +289,7 @@ export function ConceptMentionsList({ conceptId, onOpenNote, onOpenStep, onOpenC
           {mentions.steps.map((item) => (
             <li key={item.node_id}>
               <button type="button" onClick={() => onOpenStep?.(item.flowchart_id, item.node_id)} disabled={!onOpenStep}>
-                <FileText size={13} aria-hidden="true" />
+                <Workflow size={13} aria-hidden="true" />
                 <span><strong>{item.label}</strong><small>Step in {item.flowchart_name}</small></span>
               </button>
             </li>

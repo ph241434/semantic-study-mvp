@@ -83,6 +83,7 @@ vi.mock('../api/client', () => ({
     flowcharts: vi.fn(),
     flowchart: vi.fn(),
     concepts: vi.fn(),
+    concept: vi.fn(),
     relationships: vi.fn(),
     createFlowchart: vi.fn(),
     createDetailedFlowchart: vi.fn(),
@@ -120,14 +121,16 @@ vi.mock('../api/client', () => ({
     promote: vi.fn(),
     promoteSuggestion: vi.fn(),
     origin: vi.fn(),
+    seen: vi.fn(),
+    deleteFlowchart: vi.fn(),
   },
 }));
 
 import { api } from '../api/client';
 import { buildFolderTree } from '../flowchart/FlowNavigator';
 import { createViewStateStore } from '../flowchart/viewStateStore';
-import { FlowchartPage, pickInitialFlowchart } from './FlowchartPage';
-import { emitWorkspaceChange } from '../workspace/history';
+import { FlowchartPage, NOTES_PAGE, pickInitialFlowchart } from './FlowchartPage';
+import { emitWorkspaceChange, subscribeWorkspaceChanges } from '../workspace/history';
 import { recallSetting } from '../workspace/recallSetting';
 
 const aesGcm: Concept = concept(1, 'AES-GCM', 'Authenticated encryption mode.');
@@ -309,38 +312,46 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(canvas()).toHaveAttribute('data-node-count', '4');
     });
 
-    it('refreshes the concept list after Trash and restoration, closing a trashed concept page', async () => {
+    it('Del moves the open concept page to Trash, and the page closes once it is gone', async () => {
       vi.mocked(api.trashConcept).mockResolvedValue(undefined);
-      await openPage();
-      const navigator = screen.getByTestId('flow-navigator');
-      fireEvent.click(within(navigator).getByRole('button', { name: /Concepts/ }));
-      fireEvent.click(within(navigator).getByRole('button', { name: 'Nonce' }));
+      const notices: (string | null | undefined)[] = [];
+      const stop = subscribeWorkspaceChanges((change) => { if (change.notice) notices.push(change.notice); });
+      render(<FlowchartPage entries={entries} searchTarget={{ conceptId: 2, requestId: 1 }} />);
       expect(within(await screen.findByTestId('concept-page')).getByRole('textbox', { name: 'Concept name' })).toHaveValue('Nonce');
-      fireEvent.contextMenu(within(navigator).getByRole('button', { name: 'Nonce' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
-      expect(api.trashConcept).toHaveBeenCalledWith(2);
+      (document.activeElement as HTMLElement | null)?.blur();
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      await waitFor(() => expect(api.trashConcept).toHaveBeenCalledWith(2));
+      await waitFor(() => expect(notices).toContain('Moved “Nonce” to Trash · Ctrl+Z to undo'));
+      stop();
       vi.mocked(api.concepts).mockResolvedValue([aesGcm]);
       vi.mocked(api.relationships).mockResolvedValue([]);
       await act(async () => emitWorkspaceChange({ changes: { entries: true, flowcharts: false, diagram_ids: [], concepts: true } }));
       expect(screen.queryByTestId('concept-page')).not.toBeInTheDocument();
-      expect(within(navigator).queryByRole('button', { name: 'Nonce' })).not.toBeInTheDocument();
-      expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
-      vi.mocked(api.concepts).mockResolvedValue([aesGcm, nonce]);
-      await act(async () => emitWorkspaceChange({ changes: { entries: true, flowcharts: false, diagram_ids: [], concepts: true } }));
-      expect(within(navigator).getByRole('button', { name: 'Nonce' })).toBeInTheDocument();
     });
 
-    it('lists folders that hold flowcharts, marks detail flowcharts, and lists the concept registry', async () => {
+    it('Del in a text field types as usual, and a selected step is deleted rather than the flowchart', async () => {
+      vi.mocked(api.deleteFlowchart).mockResolvedValue(undefined);
+      await openPage();
+      const search = document.createElement('input');
+      document.body.appendChild(search);
+      fireEvent.keyDown(search, { key: 'Delete' });
+      search.remove();
+      expect(api.deleteFlowchart).not.toHaveBeenCalled();
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      await waitFor(() => expect(api.deleteFlowchart).toHaveBeenCalledWith(1));
+    });
+
+    it('lists folders that hold flowcharts, without tags on detailed flowcharts or a separate concept list', async () => {
       await openPage();
       const navigator = screen.getByTestId('flow-navigator');
       expect(within(navigator).getByText('Security')).toBeInTheDocument();
       expect(within(navigator).getByText('Gmail E2EE')).toBeInTheDocument();
       expect(within(navigator).getByText('Empty folder')).toBeInTheDocument(); // persisted folders always show, even empty
-      expect(within(navigator).getByRole('button', { name: /Encryption Process/ })).toHaveTextContent('detail');
-      expect(within(navigator).getByText('Unfiled')).toBeInTheDocument();
-      expect(within(navigator).queryByText('Nonce')).not.toBeInTheDocument(); // concepts are collapsed by default
-      fireEvent.click(within(navigator).getByRole('button', { name: /Concepts/ }));
-      expect(await within(navigator).findByRole('button', { name: 'Nonce' })).toBeInTheDocument();
+      expect(within(navigator).getByRole('button', { name: /Encryption Process/ })).not.toHaveTextContent('detail');
+      expect(within(navigator).getByText('Inbox')).toBeInTheDocument();
+      // Concepts show only as concept files in folders: there is no separate list of every concept.
+      expect(within(navigator).queryByText('Nonce')).not.toBeInTheDocument();
+      expect(within(navigator).queryByRole('button', { name: /^Concepts/ })).not.toBeInTheDocument();
     });
 
     it('builds the folder tree from the knowledge entries, including a folder that holds nothing yet', () => {
@@ -361,24 +372,32 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       const navigator = screen.getByTestId('flow-navigator');
       fireEvent.click(within(navigator).getByRole('button', { name: /Gmail E2EE/ }));
       fireEvent.click(within(navigator).getByRole('button', { name: /Security/ }));
-      fireEvent.click(within(navigator).getByRole('button', { name: /Concepts/ }));
-      fireEvent.change(within(navigator).getByLabelText('Search concepts'), { target: { value: 'non' } });
       fireEvent.click(within(navigator).getByRole('button', { name: 'Hide navigator' }));
 
       expect(canvasRenders.count).toBe(rendersBefore);
       expect(vi.mocked(api.flowchart).mock.calls.length).toBe(loadsBefore);
     });
 
-    it('opens a concept page from the concept list or a concept file, in place of the canvas', async () => {
+    it('loads the concept list without pages, and fetches a page when it opens', async () => {
+      vi.mocked(api.concepts).mockResolvedValue([{ ...aesGcm, blocks: null }, { ...nonce, blocks: null }]);
+      vi.mocked(api.concept).mockResolvedValue({ ...aesGcm, blocks: [{ id: 'p', text: 'Fetched page line', depth: 0, collapsed: false }] });
       await openPage();
-      const navigator = screen.getByTestId('flow-navigator');
-      fireEvent.click(within(navigator).getByRole('button', { name: /Concepts/ }));
-      fireEvent.click((await within(navigator).findAllByRole('button', { name: 'AES-GCM' })).find((button) => !button.classList.contains('flow-nav-concept'))!);
+      expect(api.concepts).toHaveBeenCalledWith({ pages: false });
+      fireEvent.click(within(screen.getByRole('treeitem', { name: 'AES-GCM' })).getByRole('button', { name: 'AES-GCM' }));
+      expect(await within(await screen.findByTestId('concept-page')).findByText('Fetched page line')).toBeInTheDocument();
+      expect(api.concept).toHaveBeenCalledWith(1);
+    });
+
+    it('opens a concept page from its concept file, in place of the canvas', async () => {
+      await openPage();
+      fireEvent.click(within(screen.getByRole('treeitem', { name: 'AES-GCM' })).getByRole('button', { name: 'AES-GCM' }));
 
       const page = await screen.findByTestId('concept-page');
       expect(within(page).getByRole('textbox', { name: 'Concept name' })).toHaveValue('AES-GCM');
       expect(page).toHaveTextContent('Authenticated encryption mode.');
-      expect(within(page).getByRole('combobox', { name: 'Concept type' })).toHaveValue('mechanism');
+      expect(within(page).queryByRole('combobox', { name: 'Concept type' })).not.toBeInTheDocument(); // the kind is a /mechanism line now
+      expect(page.querySelector('.concept-page-meta')).toHaveTextContent('A mechanism');
+      expect(page).not.toHaveTextContent(/^Concept/); // no "Concept" label above the name
       expect(screen.queryByTestId('mock-canvas')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Add step/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /concept explorer/i })).not.toBeInTheDocument();
@@ -392,10 +411,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
 
     it('shows other concepts\' relationships to it on the page and previews linked concepts', async () => {
       vi.mocked(api.concepts).mockResolvedValue([aesGcm, { ...nonce, blocks: [{ id: 'n', text: 'Used once with [[c:1]]', depth: 0, collapsed: false }] }]);
-      await openPage();
-      const navigator = screen.getByTestId('flow-navigator');
-      fireEvent.click(within(navigator).getByRole('button', { name: /Concepts/ }));
-      fireEvent.click(within(navigator).getByRole('button', { name: 'Nonce' }));
+      render(<FlowchartPage entries={entries} searchTarget={{ conceptId: 2, requestId: 1 }} />);
       const page = await screen.findByTestId('concept-page');
       expect(within(page).getByRole('region', { name: 'Related from other concepts' })).toHaveTextContent('AES-GCM uses Nonce');
 
@@ -542,13 +558,13 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       await screen.findByTestId('flow-inspector');
       const loads = vi.mocked(api.flowchart).mock.calls.length;
       const lists = vi.mocked(api.flowcharts).mock.calls.length;
-      expect(within(nav()).getByText('Unfiled')).toBeInTheDocument();
+      expect(within(nav()).getByText('Inbox')).toBeInTheDocument();
 
       dragAndDrop(row(/Loose notes/), row(/Empty folder/));
 
       expect(api.moveFlowchart).toHaveBeenCalledWith(3, { folder_id: 3, position: null });
       await waitFor(() => expect(row(/Loose notes/)).toHaveAttribute('draggable', 'true')); // the save has settled
-      expect(within(nav()).queryByText('Unfiled')).not.toBeInTheDocument(); // it now lives in "Empty folder"
+      expect(within(nav()).queryByText('Inbox')).not.toBeInTheDocument(); // it now lives in "Empty folder"
       expect(row(/Loose notes/).style.paddingLeft).toBe('26px');
       expect(within(nav()).getAllByRole('button', { name: /Loose notes/ })).toHaveLength(1); // moved, not duplicated
 
@@ -587,7 +603,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
 
       dragAndDrop(row(/Loose notes/), row(/Empty folder/));
 
-      await waitFor(() => expect(within(nav()).queryByText('Unfiled')).not.toBeInTheDocument()); // optimistic
+      await waitFor(() => expect(within(nav()).queryByText('Inbox')).not.toBeInTheDocument()); // optimistic
       expect(row(/Loose notes/)).toHaveAttribute('draggable', 'false');
       dragAndDrop(row(/Encryption Process/), row(/Empty folder/)); // ignored: a move is already in flight
       expect(api.moveFlowchart).toHaveBeenCalledTimes(1);
@@ -595,7 +611,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       reject(new Error('folder_id does not exist'));
 
       expect(await screen.findByText('folder_id does not exist')).toBeInTheDocument();
-      expect(within(nav()).getByText('Unfiled')).toBeInTheDocument(); // back where it was
+      expect(within(nav()).getByText('Inbox')).toBeInTheDocument(); // back where it was
       expect(row(/Loose notes/).style.paddingLeft).toBe('12px');
       expect(within(nav()).getAllByRole('button', { name: /Loose notes/ })).toHaveLength(1);
       expect(row(/Loose notes/)).toHaveAttribute('draggable', 'true'); // usable again without a refresh
@@ -1073,14 +1089,15 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       vi.mocked(api.note).mockImplementation(async (id: number) => ({ ...(id === 40 ? lecture : loose), blocks: id === 40 ? blocks : [] }));
     });
 
-    it('lists notes in their folders and opens one in place of the canvas', async () => {
+    it('lists every note in the Journal, none in folders, and opens one in place of the canvas', async () => {
       await openPage();
-      const gmail = screen.getByRole('treeitem', { name: 'Gmail E2EE' });
-      expect(within(gmail).getByRole('treeitem', { name: 'Lecture notes' })).toBeInTheDocument();
-      expect(screen.queryByRole('treeitem', { name: 'Scratch' })).not.toBeInTheDocument(); // a loose note is in the Journal
+      // Even a note an older version left in a folder: notes live in the Journal.
+      expect(screen.queryByRole('treeitem', { name: 'Lecture notes' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('treeitem', { name: 'Scratch' })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('tab', { name: /Journal/ }));
-      expect(within(screen.getByRole('tree', { name: 'Journal' })).getByRole('treeitem', { name: 'Scratch' })).toHaveAttribute('aria-level', '3');
-      fireEvent.click(screen.getByRole('tab', { name: /Files/ }));
+      const journal = screen.getByRole('tree', { name: 'Journal' });
+      expect(within(journal).getByRole('treeitem', { name: 'Scratch' })).toHaveAttribute('aria-level', '1');
+      expect(within(journal).getByRole('treeitem', { name: 'Lecture notes' })).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Lecture notes' }));
       const editor = await screen.findByTestId('note-editor');
@@ -1093,21 +1110,25 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       fireEvent.click(within(editor).getByRole('button', { name: 'AES-GCM' }));
       expect(await screen.findByTestId('flow-concept-card')).toHaveTextContent('AES-GCM');
 
+      fireEvent.click(screen.getByRole('tab', { name: /Files/ }));
       fireEvent.click(screen.getByRole('button', { name: /^Gmail Encryption System/ }));
       await waitFor(() => expect(screen.getByTestId('mock-canvas')).toBeInTheDocument());
       expect(screen.queryByTestId('note-editor')).not.toBeInTheDocument();
     });
 
-    it('creates a note from a folder menu and puts the cursor in its title', async () => {
-      const created = { id: 42, name: 'Untitled note', folder_id: 1, sort_order: 0, created_at: '', updated_at: '', blocks: [] };
+    it('makes notes only in the Journal: folder menus have no New note; + makes one and puts the cursor in its title', async () => {
+      const created = { id: 42, name: '11/4/2026 9:00 AM', folder_id: null, sort_order: 0, created_at: '', updated_at: '', blocks: [] };
       vi.mocked(api.createNote).mockResolvedValue(created);
       vi.mocked(api.note).mockResolvedValue(created);
       vi.mocked(api.renameNote).mockResolvedValue({ ...created, name: 'Threat model' });
       await openPage();
 
       fireEvent.contextMenu(screen.getByRole('button', { name: /^Security/ }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'New note' }));
-      await waitFor(() => expect(api.createNote).toHaveBeenCalledWith({ name: 'Untitled note', folder_id: 1 }));
+      expect(screen.queryByRole('menuitem', { name: /New note/ })).not.toBeInTheDocument();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      fireEvent.click(screen.getByRole('button', { name: 'New item' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /New note/ }));
+      await waitFor(() => expect(api.createNote).toHaveBeenCalledWith({ name: expect.stringMatching(/^\d{1,2}\/\d{1,2}\/\d{4} /), folder_id: null }));
       const title = await screen.findByRole('textbox', { name: 'Note title' });
       await waitFor(() => expect(title).toHaveFocus());
 
@@ -1118,6 +1139,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
 
     it('shows the saved note again after Undo or Redo changes it', async () => {
       await openPage();
+      fireEvent.click(screen.getByRole('tab', { name: /Journal/ }));
       fireEvent.click(screen.getByRole('button', { name: 'Lecture notes' }));
       const editor = await screen.findByTestId('note-editor');
       expect(await within(editor).findByRole('button', { name: 'AES-GCM' })).toBeInTheDocument();
@@ -1126,6 +1148,20 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       act(() => emitWorkspaceChange({ changes: { entries: false, flowcharts: false, diagram_ids: [], notes: true }, replay: true }));
       expect(await screen.findByText('After redo')).toBeInTheDocument();
       expect(within(screen.getByTestId('note-editor')).queryByRole('button', { name: 'AES-GCM' })).not.toBeInTheDocument();
+    });
+
+    it('typesets the maths in a mentioning line', async () => {
+      vi.mocked(api.conceptMentions).mockResolvedValue({
+        concept_id: 1,
+        notes: [{ note_id: 41, note_name: 'Problem set', block_id: 'q', text: String.raw`Table is $(m+1) \times (n+1)$` }],
+        steps: [],
+      });
+      await openPage();
+      fireEvent.click(screen.getByRole('button', { name: 'AES-GCM' }));
+      const mentions = await within(await screen.findByTestId('concept-page')).findByRole('region', { name: 'Mentioned in' });
+      const row = (await within(mentions).findByText('Problem set')).closest('button')!;
+      expect(row.querySelector('.note-math')).toHaveAttribute('data-tex', String.raw`(m+1) \times (n+1)`);
+      expect(row).not.toHaveTextContent('$'); // typeset, not shown as $…$
     });
 
     it("lists a concept's backlinks and jumps to the bullet or the step", async () => {
@@ -1159,7 +1195,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       await openPage();
       fireEvent.click(screen.getByRole('tab', { name: /Journal/ }));
       fireEvent.contextMenu(screen.getByRole('button', { name: 'Scratch' }));
-      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Move to…', 'Move to Trash']);
+      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Move to Trash']); // notes don't go into folders
       fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Trash' }));
       await waitFor(() => expect(api.trashNote).toHaveBeenCalledWith(41));
     });
@@ -1183,12 +1219,11 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       render(<FlowchartPage entries={entries} startInJournal />);
       const editor = await screen.findByTestId('note-editor');
       expect(within(editor).getByRole('textbox', { name: 'Note title' })).toHaveValue('Today note');
-      expect(api.journalToday).toHaveBeenCalledWith(day);
+      expect(api.journalToday).toHaveBeenCalledWith(day, expect.stringMatching(/^\d{1,2}\/\d{1,2}\/\d{4} \d{1,2}:\d{2}/)); // named with the time
       await waitFor(() => expect(screen.getByRole('tab', { name: /Journal/ })).toHaveAttribute('aria-selected', 'true'));
       const journal = screen.getByRole('tree', { name: 'Journal' });
       expect(within(journal).getByRole('treeitem', { name: 'Today note' })).toHaveAttribute('aria-selected', 'true');
       expect(within(journal).getByRole('treeitem', { name: 'Scratch' })).toBeInTheDocument();
-      expect(screen.getByRole('tab', { name: /Journal/ })).toHaveTextContent('1 ➜');
 
       fireEvent.click(screen.getByRole('tab', { name: /Files/ }));
       const files = screen.getByRole('tree', { name: 'Folders, flowcharts, and concepts' });
@@ -1196,19 +1231,93 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(within(files).queryByRole('treeitem', { name: 'Scratch' })).not.toBeInTheDocument();
     });
 
-    it('sends a special bullet into the file system and shows the link left behind', async () => {
+    it('sends a ◇ line once you move on from it, with no popup, and keeps the link left behind', async () => {
+      const lines = [...marked, { id: 'x', text: 'Next', depth: 0, collapsed: false }];
+      vi.mocked(api.journalToday).mockResolvedValue({ ...today, blocks: lines });
+      vi.mocked(api.note).mockResolvedValue({ ...today, blocks: lines });
+      vi.mocked(api.updateNote).mockImplementation(async () => ({ ...today, blocks: lines }));
       vi.mocked(api.promote).mockResolvedValue({
-        note: { ...today, send_count: 0, blocks: [{ id: 's', text: '→ [[c:1]]', depth: 0, collapsed: false }] },
-        kind: 'concept', item_id: 1, item_name: 'Bellman-Ford', folder_id: 9,
+        note: { ...today, send_count: 0, blocks: [{ id: 's', text: '→ [[c:1]]', depth: 0, collapsed: false }, lines[2]] },
+        kind: 'concept', item_id: 1, item_name: 'Bellman-Ford', folder_id: 3,
       });
+      const notices: (string | null | undefined)[] = [];
+      const stop = subscribeWorkspaceChanges((change) => { if (change.notice) notices.push(change.notice); });
       render(<FlowchartPage entries={entries} startInJournal />);
       const editor = await screen.findByTestId('note-editor');
-      fireEvent.click(within(editor).getByRole('button', { name: 'Send to your files' }));
-      const dialog = screen.getByRole('dialog', { name: 'Send to your files' });
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Send' }));
-      await waitFor(() => expect(api.promote).toHaveBeenCalledWith(50, { block_id: 's', kind: 'concept', name: 'Bellman-Ford', folder_id: null }));
-      expect(await within(screen.getByTestId('note-editor')).findByRole('button', { name: 'AES-GCM' })).toBeInTheDocument();
-      expect(screen.queryByRole('dialog', { name: 'Send to your files' })).not.toBeInTheDocument();
+      const rows = () => within(screen.getByTestId('note-editor')).getAllByTestId('note-block');
+      fireEvent.mouseDown(rows()[0].querySelector('.note-text')!);
+      fireEvent.mouseDown(rows()[2].querySelector('.note-text')!);
+      await waitFor(() => expect(api.promote).toHaveBeenCalledWith(50, { block_id: 's', kind: 'concept', name: 'Bellman-Ford', folder_id: null, auto: true }));
+      expect(await within(editor).findByRole('button', { name: 'AES-GCM' })).toBeInTheDocument();
+      expect(rows()).toHaveLength(2);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      await waitFor(() => expect(notices.some((notice) => notice?.startsWith('Sent “Bellman-Ford”'))).toBe(true));
+      stop();
+    });
+
+    it('Alt+N makes a general note named by the date and time, opens it with the title selected; opening clears new marks', async () => {
+      const made = { id: 60, name: 'x', folder_id: null, sort_order: 0, created_at: now.toISOString(), updated_at: '', blocks: [] };
+      vi.mocked(api.createNote).mockImplementation(async (payload) => ({ ...made, name: payload.name }));
+      vi.mocked(api.note).mockImplementation(async (id: number) => (id === 60 ? made : id === 50 ? { ...today, blocks: marked } : { ...scratch, is_new: true, blocks: [] }));
+      vi.mocked(api.notes).mockResolvedValue([today, { ...scratch, is_new: true }]);
+      vi.mocked(api.seen).mockResolvedValue(undefined);
+      render(<FlowchartPage entries={entries} startInJournal />);
+      await screen.findByTestId('note-editor');
+      // Alt+N, even while typing in a note.
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Note title' }), { key: 'n', code: 'KeyN', altKey: true });
+      await waitFor(() => expect(api.createNote).toHaveBeenCalled());
+      expect(vi.mocked(api.createNote).mock.calls[0][0]).toEqual({ name: expect.stringMatching(/^\d{1,2}\/\d{1,2}\/\d{4} \d{1,2}:\d{2}/), folder_id: null });
+      const title = await screen.findByRole('textbox', { name: 'Note title' });
+      await waitFor(() => expect(title).toHaveFocus());
+
+      expect(screen.getByRole('treeitem', { name: 'Scratch' }).querySelector('.flow-nav-name')).toHaveClass('flow-nav-name-new');
+      fireEvent.click(screen.getByRole('button', { name: /^Scratch/ }));
+      await waitFor(() => expect(api.seen).toHaveBeenCalledWith('note', 41));
+      expect(screen.getByRole('treeitem', { name: 'Scratch' }).querySelector('.flow-nav-name')).not.toHaveClass('flow-nav-name-new');
+    });
+
+    it('typing in a note hides the top bar and sidebar; the left or top edge brings both back; pulling the top bar up hides it', async () => {
+      const { container } = render(<FlowchartPage entries={entries} startInJournal />);
+      const editor = await screen.findByTestId('note-editor');
+      const header = container.querySelector('header')!;
+      fireEvent.mouseDown(within(editor).getAllByTestId('note-block')[0].querySelector('.note-text')!);
+      fireEvent.keyDown(within(editor).getByRole('textbox', { name: 'Bullet text' }), { key: 'a' });
+      expect(header).toHaveClass('flow-topbar-hidden');
+      expect(screen.getByTestId('flow-navigator')).toHaveClass('flow-nav-hidden');
+      fireEvent.mouseMove(window, { clientX: 400, clientY: 300 });
+      expect(header).toHaveClass('flow-topbar-hidden'); // the middle of the page changes nothing
+      fireEvent.mouseMove(window, { clientX: 3, clientY: 300 });
+      expect(header).not.toHaveClass('flow-topbar-hidden');
+      expect(screen.getByTestId('flow-navigator')).not.toHaveClass('flow-nav-hidden');
+
+      // (jsdom's PointerEvent has no coordinates; a MouseEvent of the same type carries them.)
+      fireEvent(header, new MouseEvent('pointerdown', { bubbles: true, clientY: 30 }));
+      fireEvent(window, new MouseEvent('pointermove', { clientY: 5 }));
+      fireEvent(window, new MouseEvent('pointerup', {}));
+      expect(header).toHaveClass('flow-topbar-hidden');
+      expect(screen.getByTestId('flow-navigator')).not.toHaveClass('flow-nav-hidden'); // only what was pulled
+      fireEvent.mouseMove(window, { clientX: 300, clientY: 2 });
+      expect(header).toHaveClass('flow-topbar-hidden'); // still at the edge where the pull ended: it stays away
+      fireEvent.mouseMove(window, { clientX: 300, clientY: 200 });
+      fireEvent.mouseMove(window, { clientX: 300, clientY: 2 });
+      expect(header).not.toHaveClass('flow-topbar-hidden');
+      // The alignment buttons sit in the top bar while a note is open.
+      expect(within(header).getByRole('group', { name: 'Align the line' })).toBeInTheDocument();
+    });
+
+    it('loads the Journal a page at a time, and the next page when asked', async () => {
+      const page = (from: number, count: number) => Array.from({ length: count }, (_, index) => ({
+        id: 500 + from + index, name: `Note ${from + index}`, folder_id: null, sort_order: 0, created_at: new Date(2026, 9, 30 - Math.floor((from + index) / 3)).toISOString(), updated_at: '',
+      }));
+      vi.mocked(api.notes).mockImplementation(async (paging?: { offset: number; limit: number }) => (paging ? page(paging.offset, paging.offset === 0 ? paging.limit : 5) : []));
+      render(<FlowchartPage entries={entries} startInJournal />);
+      await screen.findByTestId('note-editor');
+      expect(api.notes).toHaveBeenCalledWith({ offset: 0, limit: NOTES_PAGE });
+      const older = await screen.findByRole('button', { name: 'Older notes' });
+      fireEvent.click(older);
+      await waitFor(() => expect(api.notes).toHaveBeenCalledWith({ offset: NOTES_PAGE, limit: NOTES_PAGE }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Older notes' })).not.toBeInTheDocument()); // a short page: that was the end
+      expect(screen.getByRole('treeitem', { name: `Note ${NOTES_PAGE + 4}` })).toBeInTheDocument();
     });
 
     it('keeps the canvas when a link asks for a flowchart', async () => {

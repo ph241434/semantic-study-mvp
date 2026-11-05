@@ -17,9 +17,8 @@ def block(block_id: str, text: str, depth: int = 0, collapsed: bool = False) -> 
 
 
 def test_create_list_read_and_edit_a_note(client: TestClient):
-    folder = client.post("/knowledge", json={"name": "Algorithms"}).json()
-    first = make_note(client, "  Dijkstra  ", folder["id"])
-    second = make_note(client, "Bellman-Ford", folder["id"])
+    first = make_note(client, "  Dijkstra  ")
+    second = make_note(client, "Bellman-Ford")
     assert first["name"] == "Dijkstra" and first["blocks"] == []
     assert (first["sort_order"], second["sort_order"]) == (0, 1)
     assert [item["name"] for item in client.get("/notes").json()] == ["Dijkstra", "Bellman-Ford"]
@@ -31,7 +30,10 @@ def test_create_list_read_and_edit_a_note(client: TestClient):
     assert client.get(f"/notes/{first['id']}").json()["blocks"] == blocks
     assert client.get(f"/notes/{first['id']}").json()["name"] == "Dijkstra's algorithm"
     assert client.get("/notes/9999").status_code == 404
-    assert client.post("/notes", json={"name": "Bad", "folder_id": 9999}).status_code == 400
+    # Notes are the Journal's drafts: none go into folders.
+    folder = client.post("/knowledge", json={"name": "Algorithms"}).json()
+    refused = client.post("/notes", json={"name": "Filed", "folder_id": folder["id"]})
+    assert (refused.status_code, refused.json()["detail"]) == (400, "Notes live in the Journal")
 
 
 def test_bullets_cannot_skip_indent_levels_and_ids_must_be_unique(client: TestClient):
@@ -42,22 +44,16 @@ def test_bullets_cannot_skip_indent_levels_and_ids_must_be_unique(client: TestCl
     assert duplicate.status_code == 422
 
 
-def test_move_reorders_within_the_destination_folder(client: TestClient):
+def test_notes_cannot_be_moved_into_folders(client: TestClient):
     folder = client.post("/knowledge", json={"name": "Folder"}).json()
-    a, b = make_note(client, "A"), make_note(client, "B")
-    inside = make_note(client, "Inside", folder["id"])
-    moved = client.post(f"/notes/{b['id']}/move", json={"folder_id": folder["id"], "position": 0})
-    assert moved.status_code == 200, moved.text
-    listing = {item["name"]: item for item in client.get("/notes").json()}
-    assert (listing["B"]["folder_id"], listing["B"]["sort_order"], listing["Inside"]["sort_order"]) == (folder["id"], 0, 1)
-    assert listing["A"]["folder_id"] is None and inside["id"] != a["id"]
-    assert client.post(f"/notes/{a['id']}/move", json={"folder_id": 9999}).status_code == 400
+    a = make_note(client, "A")
+    assert client.post(f"/notes/{a['id']}/move", json={"folder_id": folder["id"], "position": 0}).status_code == 400
+    assert client.get("/notes").json()[0]["folder_id"] is None
 
 
-def test_notes_use_the_shared_trash_and_follow_their_folder(client: TestClient):
+def test_notes_use_the_shared_trash(client: TestClient):
     folder = client.post("/knowledge", json={"name": "Folder"}).json()
     loose = make_note(client, "Loose")
-    filed = make_note(client, "Filed", folder["id"])
 
     assert client.delete(f"/notes/{loose['id']}", headers=OWNER).status_code == 204
     assert client.get(f"/notes/{loose['id']}").status_code == 404
@@ -69,9 +65,8 @@ def test_notes_use_the_shared_trash_and_follow_their_folder(client: TestClient):
     assert client.delete(f"/knowledge/{folder['id']}", headers=OWNER).status_code == 204
     assert [item["name"] for item in client.get("/notes").json()] == ["Loose"]
     folder_batch = next(item for item in client.get("/workspace/trash").json() if item["kind"] == "folder")
-    assert folder_batch["counts"] == {"knowledge_entries": 1, "notes": 1}
+    assert folder_batch["counts"] == {"knowledge_entries": 1}  # a folder holds no notes
     assert client.post(f"/workspace/trash/{folder_batch['id']}/restore", headers=OWNER).status_code == 200
-    assert client.get(f"/notes/{filed['id']}").json()["folder_id"] == folder["id"]
 
 
 def test_note_edits_are_undoable_and_report_note_changes(client: TestClient):
@@ -97,12 +92,11 @@ def test_note_edits_are_undoable_and_report_note_changes(client: TestClient):
 
 def test_search_finds_notes_by_title_and_content_with_concept_names(client: TestClient):
     concept = client.post("/concepts", json={"name": "Priority queue", "concept_type": "concept"}).json()
-    folder = client.post("/knowledge", json={"name": "Graphs"}).json()
-    note = make_note(client, "Shortest paths", folder["id"])
+    note = make_note(client, "Shortest paths")
     client.patch(f"/notes/{note['id']}", json={"blocks": [block("a", f"Pop from the [[c:{concept['id']}]] each round")]})
 
     by_title = client.get("/workspace/search", params={"q": "shortest"}).json()
-    assert {"kind": "note", "id": note["id"], "title": "Shortest paths", "path": [{"id": folder["id"], "name": "Graphs"}], "rank": 1, "note_id": note["id"]} in by_title
+    assert {"kind": "note", "id": note["id"], "title": "Shortest paths", "path": [], "rank": 1, "note_id": note["id"], "journal": True, "journal_date": None} in by_title
     by_content = client.get("/workspace/search", params={"q": "priority queue"}).json()
     assert any(item["kind"] == "note" and item["id"] == note["id"] for item in by_content)
     assert not any(item["kind"] == "note" for item in client.get("/workspace/search", params={"q": "c:"}).json())

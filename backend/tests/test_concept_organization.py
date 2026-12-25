@@ -59,10 +59,11 @@ def test_rename_rejects_duplicates_blank_names_and_missing_concepts_without_hist
     same = client.patch(f"/workspace/concepts/{shared['id']}", json={"name": "Keep"}, headers=OWNER)
     assert "X-Workspace-Action" not in same.headers
     client.delete(f"/workspace/concepts/{duplicate['id']}")
-    assert client.patch(f"/workspace/concepts/{shared['id']}", json={"name": "Taken"}, headers=OWNER).status_code == 409
     assert client.patch(f"/workspace/concepts/{duplicate['id']}", json={"name": "Hidden"}, headers=OWNER).status_code == 404
     assert client.patch("/workspace/concepts/99999", json={"name": "Missing"}, headers=OWNER).status_code == 404
     assert client.get(f"/concepts/{shared['id']}").json()["name"] == "Keep"
+    # The one in Trash doesn't hold on to its name.
+    assert client.patch(f"/workspace/concepts/{shared['id']}", json={"name": "Taken"}, headers=OWNER).json()["name"] == "Taken"
 
 
 def test_move_changes_only_the_chosen_file_and_preserves_sibling_order(client, db_session):

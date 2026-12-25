@@ -1,19 +1,28 @@
-import { ArrowLeft, Brain, Plus, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AlignCenter, AlignLeft, AlignRight, ArrowLeft, Brain, Plus, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 
 import { api } from '../api/client';
 import { ConceptCard, EdgeInspector, NodeInspector, type EdgePatch, type NodePatch } from '../flowchart/FlowInspector';
-import { FlowNavigator, type CreationRequest } from '../flowchart/FlowNavigator';
+import { dayLabel, FlowNavigator, type CreationRequest } from '../flowchart/FlowNavigator';
 import type { RecallNodeState } from '../flowchart/flowAdapter';
 import { FlowchartCanvas } from '../flowchart/FlowchartCanvas';
 import { RecallReviewList } from '../flowchart/RecallReviewList';
 import { needLevel } from '../flowchart/recallNeed';
 import { applyFlowchartMove, applyFolderMove, type SidebarMove } from '../flowchart/sidebarDnd';
 import { createViewStateStore, type FlowchartViewState, type FlowchartViewStateStore } from '../flowchart/viewStateStore';
-import type { Concept, FlowEdgeType, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Note, NoteDetail, RecallReviewItem, Relationship } from '../types';
-import { registerHistoryContext, subscribeWorkspaceChanges } from '../workspace/history';
+import type { Concept, FlowEdgeType, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Note, NoteBlock, NoteDetail, PromoteRequest, RecallReviewItem, Relationship } from '../types';
+import { emitWorkspaceChange, registerHistoryContext, subscribeWorkspaceChanges } from '../workspace/history';
 import { useRecallEnabled } from '../workspace/recallSetting';
+import { NotebookBar } from '../workspace/VaultSwitcher';
+import { useLineFormat, type Align } from '../notes/lineFormat';
+import { isNewNoteShortcut, isSidebarShortcut, SIDEBAR_SHORTCUT } from '../workspace/shortcuts';
+import { OriginLine } from '../notes/OriginLine';
 import { NoteEditor } from '../notes/NoteEditor';
+import type { NewConcept } from '../notes/newConcept';
+import { stepLine } from '../notes/outline';
+import { ConceptHover } from '../concepts/ConceptHover';
+import { ConceptPage } from '../concepts/ConceptPage';
+import { FlowchartBox } from '../concepts/FlowchartBox';
 
 type Props = {
   entries: KnowledgeEntry[];
@@ -24,13 +33,30 @@ type Props = {
   /** Replaces the given entries (matched by id) in the app-wide entries list — used when folders are moved. */
   onEntriesChanged?: (entries: KnowledgeEntry[]) => void;
   workspaceTools?: ReactNode;
-  searchTarget?: { flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; requestId: number };
+  /** Open today's daily note when the workspace starts (the app does; tests of the canvas don't). */
+  startInJournal?: boolean;
+  searchTarget?: { flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; conceptId?: number; requestId: number };
 };
 
 type Selection = { kind: 'node'; id: number } | { kind: 'edge'; id: number } | null;
 
 /** A memory recall test of one flowchart. setup: choose which steps to hide; testing: reveal and answer; done: summary. */
 type Recall = { flowchartId: number; phase: 'setup' | 'testing' | 'done'; states: Map<number, RecallNodeState> };
+
+/** How many Journal notes load at a time. */
+export const NOTES_PAGE = 60;
+
+/** The notes in a, then those in b it doesn't already have (by id). */
+const SIDEBAR_HIDDEN_KEY = 'semanticStudy.sidebarHidden';
+
+function mergeNotes(a: Note[], b: Note[]): Note[] {
+  const seen = new Set(a.map((item) => item.id));
+  return [...a, ...b.filter((item) => !seen.has(item.id))];
+}
+
+/** A journal note's preset name: its date and the time it was started, on the 24-hour clock ("11/4/2026 19:36"). */
+export const timedName = (when: Date) => `${dayLabel(when)} ${clockTime(when.getHours(), when.getMinutes())}`;
+const clockTime = (hour: number, minute: number) => `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 
 /** The flowchart to show first: the requested one, else the oldest top-level (not a "detail") flowchart. */
 export function pickInitialFlowchart(flowcharts: Flowchart[], requestedId: number | null): Flowchart | null {
@@ -55,11 +81,14 @@ export function FlowchartPage({
   onEntriesChanged,
   workspaceTools,
   searchTarget,
+  startInJournal = false,
 }: Props) {
   const ownViewStates = useRef(createViewStateStore());
   const viewStates = externalViewStates ?? ownViewStates.current;
 
   const [flowcharts, setFlowcharts] = useState<Flowchart[]>([]);
+  // Bumped each time the open note saves, so a flowchart drawn in it follows the text.
+  const [noteSaves, setNoteSaves] = useState(0);
   const [concepts, setConcepts] = useState<Concept[]>([]);
   const [relationships, setRelationships] = useState<Relationship[]>([]);
   const [listLoaded, setListLoaded] = useState(false);
@@ -81,6 +110,45 @@ export function FlowchartPage({
   const recallEnabled = useRecallEnabled();
   const [recall, setRecall] = useState<Recall | null>(null);
   const [recallMenuOpen, setRecallMenuOpen] = useState(false);
+  // Nothing moves out of the way by itself. Ctrl+B hides the sidebar and brings it back (remembered on this computer);
+  // the top bar can be pulled up, and comes back when the mouse goes to the top edge of the window.
+  const [sidebarHidden, setSidebarHidden] = useState(() => { try { return localStorage.getItem(SIDEBAR_HIDDEN_KEY) === 'true'; } catch { return false; } });
+  const showSidebar = useCallback((show: boolean) => {
+    setSidebarHidden(!show);
+    try { localStorage.setItem(SIDEBAR_HIDDEN_KEY, String(!show)); } catch { /* Storage is optional. */ }
+  }, []);
+  const [topBarHidden, setTopBarHidden] = useState(false);
+  const lineFormatTarget = useLineFormat();
+  // After the top bar goes away, the edge only brings it back once the mouse has been away from the edge first
+  // (otherwise pulling it up to the top of the window would bring it straight back).
+  const edgeArmed = useRef(true);
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (!isSidebarShortcut(event) || (event.target as HTMLElement | null)?.closest?.('[role="dialog"]')) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      showSidebar(sidebarHidden);
+      if (!sidebarHidden) emitWorkspaceChange({ changes: { entries: false, flowcharts: false, diagram_ids: [] }, notice: `Sidebar hidden · ${SIDEBAR_SHORTCUT} brings it back` });
+    }
+    function move(event: MouseEvent) {
+      if (event.clientY > 40) edgeArmed.current = true;
+      else if (event.clientY <= 10 && edgeArmed.current) setTopBarHidden(false);
+    }
+    window.addEventListener('keydown', key);
+    window.addEventListener('mousemove', move);
+    return () => { window.removeEventListener('keydown', key); window.removeEventListener('mousemove', move); };
+  }, [sidebarHidden, showSidebar]);
+  /** Pulling the top bar up (from anywhere that isn't a control) hides it. */
+  function pullTopBar(event: ReactPointerEvent<HTMLElement>) {
+    if ((event.target as HTMLElement).closest('button,input,select,textarea,a,[role="menu"]')) return;
+    const start = event.clientY;
+    const move = (next: PointerEvent) => {
+      if (start - next.clientY > 18) { edgeArmed.current = false; setTopBarHidden(true); stop(); }
+    };
+    const stop = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', stop); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+  }
   const [reviewListOpen, setReviewListOpen] = useState(false);
   const [reviewItems, setReviewItems] = useState<RecallReviewItem[]>([]);
 
@@ -100,37 +168,88 @@ export function FlowchartPage({
   const [newNoteId, setNewNoteId] = useState<number | null>(null);
   /** Counts loads of the open note; the editor restarts from each freshly loaded copy (keyed on this). */
   const [noteLoad, setNoteLoad] = useState(0);
+  /** A bullet to reveal in the open note, and a step to centre in the open flowchart, e.g. from concept backlinks. */
+  const [noteHighlight, setNoteHighlight] = useState<{ blockId: string; requestId: number } | undefined>();
+  const [stepFocus, setStepFocus] = useState<{ nodeId: number; requestId: number } | undefined>();
   const liveNote = useRef(openNoteId);
   liveNote.current = openNoteId;
+  /** A concept's own page, open in place of the canvas (never together with a note). */
+  const [openConceptId, setOpenConceptId] = useState<number | null>(null);
+  const [conceptLoad, setConceptLoad] = useState(0);
+  /** Pages as fetched or saved here, each with the version it is. */
+  const [conceptPages, setConceptPages] = useState<ReadonlyMap<number, { blocks: NoteBlock[]; version?: string | null }>>(() => new Map());
+  useEffect(() => {
+    if (openConceptId === null || conceptPages.has(openConceptId)) return undefined;
+    const listed = concepts.find((item) => item.id === openConceptId);
+    if (!listed || listed.blocks !== null) return undefined; // already has its page (or isn't loaded yet)
+    let active = true;
+    api.concept(openConceptId)
+      .then((fresh) => { if (active) setConceptPages((pages) => new Map(pages).set(fresh.id, { blocks: fresh.blocks ?? [], version: fresh.version })); })
+      .catch((err) => { if (active) setError(err instanceof Error ? err.message : 'Could not open the concept'); });
+    return () => { active = false; };
+  }, [openConceptId, concepts, conceptPages]);
+  const [conceptHighlight, setConceptHighlight] = useState<{ blockId: string; requestId: number } | undefined>();
+  const liveConcept = useRef(openConceptId);
+  liveConcept.current = openConceptId;
 
+  // The Journal loads a page of notes at a time, newest first; scrolling to the end of the list loads the next.
+  const [notesMore, setNotesMore] = useState(false);
+  const notesLoaded = useRef(0);
+  const loadingNotes = useRef(false);
   useEffect(() => {
     let active = true;
-    api.notes().then((list) => active && setNotes(list)).catch(() => undefined);
+    api.notes({ offset: 0, limit: NOTES_PAGE }).then((list) => {
+      if (!active) return;
+      setNotes((current) => mergeNotes(list, current));
+      notesLoaded.current = list.length;
+      setNotesMore(list.length === NOTES_PAGE);
+    }).catch(() => undefined);
     return () => { active = false; };
   }, []);
+  function loadMoreNotes() {
+    if (!notesMore || loadingNotes.current) return;
+    loadingNotes.current = true;
+    api.notes({ offset: notesLoaded.current, limit: NOTES_PAGE }).then((list) => {
+      setNotes((current) => mergeNotes(current, list));
+      notesLoaded.current += list.length;
+      setNotesMore(list.length === NOTES_PAGE);
+    }).catch(() => undefined).finally(() => { loadingNotes.current = false; });
+  }
 
   useEffect(() => {
     if (openNoteId === null) { setNoteDetail(null); return undefined; }
     let active = true;
     api.note(openNoteId)
-      .then((next) => { if (active) { setNoteDetail(next); setNoteLoad((count) => count + 1); setError(null); } })
+      .then((next) => {
+        if (!active) return;
+        setNoteDetail(next);
+        setNoteLoad((count) => count + 1);
+        setError(null);
+        // An older note opened from search or a link joins the list even if its page isn't loaded yet.
+        const { blocks: _blocks, ...listed } = next;
+        setNotes((current) => (current.some((item) => item.id === next.id) ? current : [...current, listed]));
+      })
       .catch((err) => { if (active) { setOpenNoteId(null); setError(err instanceof Error ? err.message : 'Could not open the note'); } });
     return () => { active = false; };
   }, [openNoteId, noteRevision]);
 
   useEffect(() => subscribeWorkspaceChanges((change) => {
     if (!change.changes.notes && !change.changes.entries) return;
-    void api.notes().then((list) => {
-      setNotes(list);
+    // Refresh as much of the Journal as is loaded; a note open from further back is checked on its own.
+    void api.notes({ offset: 0, limit: Math.max(NOTES_PAGE, notesLoaded.current) }).then(async (list) => {
       const open = liveNote.current;
+      const extra = open !== null && !list.some((item) => item.id === open) ? await api.note(open).then(({ blocks: _blocks, ...listed }) => listed).catch(() => null) : null;
+      setNotes(extra ? [...list, extra] : list);
+      notesLoaded.current = list.length;
       if (open === null) return;
-      if (!list.some((item) => item.id === open)) { setOpenNoteId(null); return; }
+      if (!list.some((item) => item.id === open) && !extra) { setOpenNoteId(null); return; }
       if (change.changes.notes && change.replay) setNoteRevision((revision) => revision + 1);
       else setNoteDetail((current) => { const listed = list.find((item) => item.id === current?.id); return current && listed ? { ...current, ...listed } : current; });
     }).catch(() => undefined);
   }), []);
 
   function openNote(noteId: number) {
+    setOpenConceptId(null);
     setOpenNoteId(noteId);
     setSelection(null);
     setConceptId(null);
@@ -138,9 +257,151 @@ export function FlowchartPage({
     setEditingNodeId(null);
   }
 
-  async function createNote(folderId: number | null) {
+  function openConcept(conceptId: number, blockId?: string) {
+    setOpenNoteId(null);
+    setOpenConceptId(conceptId);
+    // Always fetched as it is now: lines may have been added to it (from the Journal, or in another tab) since last time.
+    setConceptPages((pages) => { const rest = new Map(pages); rest.delete(conceptId); return rest; });
+    setConceptLoad((count) => count + 1);
+    setConceptHighlight(blockId ? { blockId, requestId: Date.now() } : undefined);
+    setSelection(null);
+    setConceptId(null);
+    setRecall(null);
+    setEditingNodeId(null);
+  }
+
+  // Del moves whatever you're looking at to Trash: the selected step or arrow, else the open note, concept page or
+  // flowchart. Ctrl+Z (anywhere outside a text field) brings it back.
+  const removeShown = useRef<() => void>(() => undefined);
+  removeShown.current = () => {
+    if (selection?.kind === 'node') { void deleteNode(selection.id).catch((err) => setError(err.message)); return; }
+    if (selection?.kind === 'edge') { void deleteEdge(selection.id).catch((err) => setError(err.message)); return; }
+    if (writtenOn && openNoteId === null && openConceptId === null) {
+      // Built from its text, so it goes when its text does.
+      emitWorkspaceChange({ changes: { entries: false, flowcharts: false, diagram_ids: [] }, notice: `This flowchart is written in “${writtenOn.name}”. Delete its lines there to remove it.` });
+      return;
+    }
+    const shown = openNoteId !== null ? { name: noteDetail?.name ?? 'Note', trash: () => api.trashNote(openNoteId) }
+      : openConceptId !== null ? { name: concepts.find((item) => item.id === openConceptId)?.name ?? 'Concept', trash: () => api.trashConcept(openConceptId) }
+        : currentId !== null ? { name: detail?.flowchart.name ?? 'Flowchart', trash: () => api.deleteFlowchart(currentId) } : null;
+    if (!shown) return;
+    void shown.trash()
+      .then(() => emitWorkspaceChange({ changes: { entries: false, flowcharts: false, diagram_ids: [] }, notice: `Moved “${shown.name}” to Trash · Ctrl+Z to undo` }))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Could not move it to Trash'));
+  };
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (event.key !== 'Delete' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('input,textarea,select,[contenteditable="true"],[role="dialog"],[role="menu"]')) return;
+      event.preventDefault();
+      removeShown.current();
+    }
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+
+  // Alt+N, from anywhere but a dialog: a new general note in the journal, its title ready to type over.
+  const newNote = useRef<() => void>(() => undefined);
+  newNote.current = () => void createNote(null);
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (!isNewNoteShortcut(event)) return;
+      if ((event.target as HTMLElement | null)?.closest?.('[role="dialog"]')) return;
+      event.preventDefault();
+      newNote.current();
+    }
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+
+  // Opening something marks it as seen: its green dot and its folders' +n go.
+  useEffect(() => {
+    if (openNoteId !== null && notes.some((item) => item.id === openNoteId && item.is_new)) {
+      setNotes((current) => current.map((item) => (item.id === openNoteId ? { ...item, is_new: false } : item)));
+      void api.seen('note', openNoteId).catch(() => undefined);
+    }
+  }, [openNoteId, notes]);
+  useEffect(() => {
+    if (openConceptId === null) return;
+    const files = entries.filter((entry) => entry.concept_id === openConceptId && entry.is_new);
+    if (!files.length) return;
+    onEntriesChanged?.(files.map((entry) => ({ ...entry, is_new: false })));
+    void api.seen('concept', openConceptId).catch(() => undefined);
+  }, [openConceptId, entries]);
+  useEffect(() => {
+    if (currentId === null || openNoteId !== null || openConceptId !== null) return;
+    if (!flowcharts.some((item) => item.id === currentId && item.is_new)) return;
+    setFlowcharts((current) => current.map((item) => (item.id === currentId ? { ...item, is_new: false } : item)));
+    void api.seen('flowchart', currentId).catch(() => undefined);
+  }, [currentId, openNoteId, openConceptId, flowcharts]);
+
+  /** Citing [[a new name]] in a note or concept page creates the concept (with whatever details were given). */
+  async function createConcept(details: NewConcept): Promise<Concept> {
+    const created = await api.createWorkspaceConcept(details);
+    setConcepts((current) => [...current.filter((item) => item.id !== created.id), { ...created, blocks: null }].sort((a, b) => a.name.localeCompare(b.name)));
+    if (details.blocks.length) api.relationships().then(setRelationships).catch(() => undefined);
+    return created;
+  }
+
+  /** Saving a concept page also changes its description and relationships, so both lists are refreshed. */
+  async function saveConceptPage(conceptId: number, blocks: NoteBlock[], group?: number, base?: string) {
+    const saved = await (base ? api.updateConceptPage(conceptId, blocks, group, base) : api.updateConceptPage(conceptId, blocks, group));
+    setConcepts((current) => current.map((item) => (item.id === saved.id ? { ...saved, blocks: null } : item)));
+    // (Only while its page is loaded: one being opened again waits for its own fetch.)
+    setConceptPages((pages) => (pages.has(saved.id) || liveConcept.current !== saved.id ? new Map(pages).set(saved.id, { blocks: saved.blocks ?? blocks, version: saved.version }) : pages));
+    api.relationships().then(setRelationships).catch(() => undefined);
+    // A /flowchart block builds its flowchart as the page saves: pick up new ones (and their ids) for the drawings.
+    api.flowcharts().then(setFlowcharts).catch(() => undefined);
+    return saved;
+  }
+
+  // Undo / redo of a concept edit: show the page as saved now (or close it if the concept went to Trash).
+  useEffect(() => subscribeWorkspaceChanges((change) => {
+    const open = liveConcept.current;
+    if (!change.changes.concepts || !change.replay || open === null) return;
+    void api.concept(open)
+      .then((fresh) => { setConcepts((current) => current.map((item) => (item.id === fresh.id ? { ...fresh, blocks: null } : item))); setConceptPages((pages) => new Map(pages).set(fresh.id, { blocks: fresh.blocks ?? [], version: fresh.version })); setConceptLoad((count) => count + 1); })
+      .catch(() => setOpenConceptId(null));
+  }), []);
+
+  /** Today's daily note, by the browser's local date; created on first use. */
+  async function openToday() {
+    const now = new Date();
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     try {
-      const note = await api.createNote({ name: 'Untitled note', folder_id: folderId });
+      // A new daily note is named like any new note: the date and the time it was started.
+      const note = await api.journalToday(day, timedName(now));
+      setNotes((current) => (current.some((item) => item.id === note.id) ? current : [...current, note]));
+      openNote(note.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open today's note");
+    }
+  }
+
+  /** Sends a special bullet's branch into the file system, then shows the note as it is now. */
+  /** Sends a ◇ or + line's branch into the file system. The editor swaps in the link left behind itself, so you keep
+   * writing where you are; a notice says where it went. */
+  async function promoteBullet(noteId: number, blockId: string, request: Omit<PromoteRequest, 'block_id'>) {
+    const result = await api.promote(noteId, { ...request, block_id: blockId });
+    setNotes((current) => current.map((item) => (item.id === result.note.id ? { ...item, send_count: result.note.send_count, updated_at: result.note.updated_at } : item)));
+    const folder = entries.find((entry) => entry.id === result.folder_id)?.name;
+    const said = result.kind === 'concept_addition' ? `Added to “${result.item_name}”` : `Sent “${result.item_name}”${folder ? ` to ${folder}` : ''}`;
+    emitWorkspaceChange({ changes: { entries: false, flowcharts: false, diagram_ids: [] }, notice: `${result.notice ? `${result.notice}. ` : ''}${said} · Ctrl+Z to undo` });
+    return result.note;
+  }
+
+  const itemNames = useMemo(() => ({
+    notes: new Map(notes.map((item) => [item.id, item.name])),
+    flowcharts: new Map(flowcharts.map((item) => [item.id, item.name])),
+  }), [notes, flowcharts]);
+
+  async function createNote(folderId: number | null) {
+    // A general note is named by when it was started, so several on one day stay apart; its title opens selected.
+    const now = new Date();
+    const name = folderId === null ? timedName(now) : 'Untitled note';
+    try {
+      const note = await api.createNote({ name, folder_id: folderId });
       setNotes((current) => [...current, note]);
       setNewNoteId(note.id);
       openNote(note.id);
@@ -151,11 +412,13 @@ export function FlowchartPage({
 
   useEffect(() => {
     if (searchTarget?.noteId) openNote(searchTarget.noteId);
+    if (searchTarget?.conceptId) openConcept(searchTarget.conceptId);
   }, [searchTarget]);
 
   useEffect(() => {
     if (!searchTarget?.flowchartId) return;
     setOpenNoteId(null);
+    setOpenConceptId(null);
     setPath([searchTarget.flowchartId]);
     setSelection(searchTarget.nodeId ? { kind: 'node', id: searchTarget.nodeId } : null);
     setConceptId(null);
@@ -165,14 +428,19 @@ export function FlowchartPage({
     let active = true;
     let revision = 0;
     const unsubscribe = subscribeWorkspaceChanges((change) => {
+      // A notice alone changes nothing here, and must not cancel a refresh already under way.
+      const { entries: entriesChanged, flowcharts: chartsChanged, concepts: conceptsChanged, notes: notesChanged, diagram_ids: diagrams } = change.changes;
+      if (!change.replay && !entriesChanged && !chartsChanged && !conceptsChanged && !notesChanged && !diagrams.length) return;
       const run = ++revision;
       void (async () => {
         const current = live.current;
         const cached = current.currentId !== null ? viewStates.get(current.currentId) : undefined;
         if (change.changes.concepts) {
-          const [nextConcepts, nextRelationships] = await Promise.all([api.concepts(), api.relationships()]);
+          const [nextConcepts, nextRelationships] = await Promise.all([api.concepts({ pages: false }), api.relationships()]);
           if (!active || run !== revision) return;
           setConcepts(nextConcepts); setRelationships(nextRelationships);
+          // A concept page closes when its concept went to Trash.
+          if (liveConcept.current !== null && !nextConcepts.some((item) => item.id === liveConcept.current)) setOpenConceptId(null);
         }
         const list = change.changes.flowcharts ? await api.flowcharts() : current.flowcharts;
         if (!active || run !== revision) return;
@@ -223,8 +491,10 @@ export function FlowchartPage({
       const requested = Number(new URLSearchParams(window.location.search).get('flowchart')) || null;
       const first = pickInitialFlowchart(list, requested);
       if (first) setPath((current) => (current.length ? current : [first.id]));
+      // Journal first: start on today's note unless a link or search result asked for something else.
+      if (startInJournal && requested === null && !searchTarget) void openToday();
     });
-    api.concepts().then((list) => active && setConcepts(list)).catch(() => undefined);
+    api.concepts({ pages: false }).then((list) => active && setConcepts(list)).catch(() => undefined);
     api.relationships().then((list) => active && setRelationships(list)).catch(() => undefined);
     return () => {
       active = false;
@@ -309,6 +579,7 @@ export function FlowchartPage({
 
   const navigateTo = (nextPath: number[]) => {
     setOpenNoteId(null);
+    setOpenConceptId(null);
     if (currentId !== null) selections.current.set(currentId, selection);
     const target = nextPath.length ? nextPath[nextPath.length - 1] : null;
     setSelection(target !== null ? selections.current.get(target) ?? null : null);
@@ -316,6 +587,11 @@ export function FlowchartPage({
     setPath(nextPath);
   };
   const openFlowchart = (flowchartId: number) => navigateTo([flowchartId]);
+  // A flowchart written on a concept page or in a note: drawn from its lines there, so it's only changed there.
+  const writtenOn: { name: string; open: () => void } | null = !detail ? null
+    : detail.flowchart.concept_id != null ? { name: concepts.find((item) => item.id === detail.flowchart.concept_id)?.name ?? 'its concept', open: () => openConcept(detail.flowchart.concept_id!, detail.flowchart.source_block_id ? stepLine(detail.flowchart.source_block_id) : undefined) }
+      : detail.flowchart.note_id != null ? { name: notes.find((item) => item.id === detail.flowchart.note_id)?.name ?? 'its note', open: () => { openNote(detail.flowchart.note_id!); if (detail.flowchart.source_block_id) setNoteHighlight({ blockId: stepLine(detail.flowchart.source_block_id), requestId: Date.now() }); } }
+        : null;
   const enterChild = (flowchartId: number) => navigateTo([...path, flowchartId]);
   const goBack = () => {
     if (path.length > 1) navigateTo(path.slice(0, -1));
@@ -476,7 +752,13 @@ export function FlowchartPage({
     name: names.get(id) ?? (detail?.flowchart.id === id ? detail.flowchart.name : `Flowchart ${id}`),
   }));
   const noteOpen = openNoteId !== null;
-  const emptyWorkspace = listLoaded && flowcharts.length === 0 && currentId === null && !noteOpen;
+  // The concept list comes without pages; an open concept's page is fetched (and kept) when it opens.
+  const listedConcept = openConceptId !== null ? concepts.find((item) => item.id === openConceptId) ?? null : null;
+  const loadedPage = openConceptId !== null ? conceptPages.get(openConceptId) ?? (listedConcept?.blocks ? { blocks: listedConcept.blocks, version: listedConcept.version } : null) : null;
+  const conceptPage = listedConcept && loadedPage ? { ...listedConcept, ...loadedPage } : null;
+  /** A note or concept page is showing in place of the flowchart canvas. */
+  const pageOpen = noteOpen || openConceptId !== null;
+  const emptyWorkspace = listLoaded && flowcharts.length === 0 && currentId === null && !pageOpen;
 
   async function handleFlowchartCreated(flowchart: Flowchart) {
     await loadFlowcharts();
@@ -582,8 +864,9 @@ export function FlowchartPage({
 
   return (
     <div className="proto-app flow-app" data-testid="flowchart-page">
-      <header className="proto-topbar flow-topbar">
-        {crumbs.length > 1 && !noteOpen ? <nav className="proto-breadcrumb" aria-label="Flowchart breadcrumb" data-testid="flow-breadcrumb">
+      <header className={`proto-topbar flow-topbar${topBarHidden ? ' flow-topbar-hidden' : ''}`} aria-hidden={topBarHidden || undefined} onPointerDown={pullTopBar}>
+        <NotebookBar />
+        {crumbs.length > 1 && !pageOpen ? <nav className="proto-breadcrumb" aria-label="Flowchart breadcrumb" data-testid="flow-breadcrumb">
           {crumbs.map((crumb, index) => (
             <span key={`${crumb.id}-${index}`} className="proto-breadcrumb-segment">
               {index > 0 && <span className="proto-breadcrumb-separator">{'›'}</span>}
@@ -599,14 +882,25 @@ export function FlowchartPage({
           ))}
         </nav> : <div className="flow-topbar-spacer" data-testid="flow-breadcrumb" />}
         <div className="flow-toolbar">
+          {pageOpen && (
+            <div className="flow-align" role="group" aria-label="Align the line">
+              {([['left', AlignLeft, 'Align left'], ['center', AlignCenter, 'Center'], ['right', AlignRight, 'Align right']] as [Align, typeof AlignLeft, string][]).map(([align, Icon, label]) => (
+                <button key={align} type="button" className="flow-icon-btn" aria-label={label} title={lineFormatTarget ? label : `${label} (click into a line first)`}
+                  aria-pressed={lineFormatTarget?.align === align} disabled={!lineFormatTarget}
+                  onMouseDown={(event) => event.preventDefault()} onClick={() => lineFormatTarget?.apply(align)}>
+                  <Icon size={16} />
+                </button>
+              ))}
+            </div>
+          )}
           {workspaceTools}
           {(loading || error) && <span className={`flow-status${error ? ' flow-status-error' : ''}`}>{error ?? 'Loading…'}</span>}
-          {path.length > 1 && !noteOpen && (
+          {path.length > 1 && !pageOpen && (
             <button type="button" className="flow-tool-btn" onClick={goBack} aria-label="Back to parent flowchart" title="Back to parent flowchart">
               <ArrowLeft size={15} />
             </button>
           )}
-          {recallEnabled && !noteOpen && (
+          {recallEnabled && !pageOpen && (
             <div className="flow-recall-anchor">
               <button type="button" className="flow-tool-btn" onClick={() => setRecallMenuOpen((open) => !open)} aria-expanded={recallMenuOpen} aria-haspopup="true" title="Memory recall">
                 <Brain size={15} /> Recall
@@ -627,10 +921,17 @@ export function FlowchartPage({
               )}
             </div>
           )}
-          {!noteOpen && <>
-            <button type="button" className="flow-tool-btn" onClick={() => detail && void addStep(detail.flowchart.id)} disabled={!detail || Boolean(recall)}>
-              <Plus size={15} /> Add step
+          {!pageOpen && writtenOn && (
+            <button type="button" className="flow-tool-btn" onClick={writtenOn.open} title="This flowchart is written as text: edit its lines there">
+              Edit in {writtenOn.name}
             </button>
+          )}
+          {!pageOpen && <>
+            {!writtenOn && (
+              <button type="button" className="flow-tool-btn" onClick={() => detail && void addStep(detail.flowchart.id)} disabled={!detail || Boolean(recall)}>
+                <Plus size={15} /> Add step
+              </button>
+            )}
             <button type="button" className="flow-tool-btn" onClick={() => void reorganize()} disabled={!detail || Boolean(recall)} title="Run the automatic layout again">
               <RefreshCw size={15} /> Reorganize
             </button>
@@ -641,21 +942,23 @@ export function FlowchartPage({
       <div className="flow-body">
         <FlowNavigator
           entries={entries}
-          flowcharts={flowcharts}
+          flowcharts={flowcharts.filter((chart) => chart.concept_id == null && chart.note_id == null)}
           concepts={concepts}
-          currentFlowchartId={noteOpen ? null : currentId}
-          currentFolderId={noteOpen ? noteDetail?.folder_id ?? null : detail?.flowchart.folder_id ?? null}
+          currentFlowchartId={pageOpen ? null : currentId}
+          currentFolderId={noteOpen ? noteDetail?.folder_id ?? null : openConceptId !== null ? null : detail?.flowchart.folder_id ?? null}
           notes={notes}
           currentNoteId={openNoteId}
           onOpenNote={openNote}
           onCreateNote={(folderId) => void createNote(folderId)}
+          onOpenToday={() => void openToday()}
+          hasMoreNotes={notesMore}
+          onLoadMoreNotes={loadMoreNotes}
+          hidden={sidebarHidden}
+          onShow={() => showSidebar(true)}
           creationRequest={creationRequest}
           onRequestCreation={setCreationRequest}
           onOpenFlowchart={openFlowchart}
-          onSelectConcept={(id) => {
-            setSelection(null);
-            setConceptId(id);
-          }}
+          onSelectConcept={(id) => openConcept(id)}
           onEntryCreated={(entry) => onEntryCreated?.(entry)}
           onFlowchartCreated={(flowchart) => void handleFlowchartCreated(flowchart)}
           onAddStep={(flowchartId) => void addStep(flowchartId)}
@@ -683,12 +986,52 @@ export function FlowchartPage({
               note={noteDetail}
               concepts={concepts}
               focusTitle={newNoteId === noteDetail.id}
+              highlight={noteHighlight}
               onRename={async (name) => { await api.renameNote(noteDetail.id, name); }}
               onOpenConcept={(id) => setConceptId(id)}
+              createConcept={createConcept}
               onError={setError}
+              header={<OriginLine kind="note" itemId={noteDetail.id} onOpen={(noteId, blockId) => { openNote(noteId); setNoteHighlight({ blockId, requestId: Date.now() }); }} />}
+              onPromote={(blockId, request) => promoteBullet(noteDetail.id, blockId, request)}
+              renderFlowchart={(lineId, editLine) => (
+                <FlowchartBox
+                  flowchartId={flowcharts.find((chart) => chart.note_id === noteDetail.id && chart.source_block_id === lineId)?.id ?? null}
+                  lineId={lineId}
+                  revision={`${noteSaves}-${flowcharts.length}`}
+                  onEditLine={editLine}
+                  onOpen={openFlowchart}
+                />
+              )}
+              onReload={() => setNoteRevision((revision) => revision + 1)}
+              onSaved={() => { setNoteSaves((count) => count + 1); api.flowcharts().then(setFlowcharts).catch(() => undefined); }}
+              freeText
+              entries={entries}
+              items={itemNames}
+              onOpenItem={(item, id) => { if (item === 'note') openNote(id); else openFlowchart(id); }}
             />
           ) : <p className="flow-status">Loading…</p>)}
-          {detail && !noteOpen && (
+          {openConceptId !== null && (conceptPage ? (
+            <ConceptPage
+              key={`${conceptPage.id}-${conceptLoad}`}
+              concept={conceptPage}
+              concepts={concepts}
+              entries={entries}
+              relationships={relationships}
+              save={(blocks, group, base) => saveConceptPage(conceptPage.id, blocks, group, base)}
+              onReload={() => openConcept(conceptPage.id)}
+              createConcept={createConcept}
+              onRename={async (name) => { await api.renameConcept(conceptPage.id, name); }}
+              onPreviewConcept={(id) => setConceptId(id)}
+              onError={setError}
+              highlight={conceptHighlight}
+              onOpenNote={(noteId, blockId) => { openNote(noteId); setNoteHighlight({ blockId, requestId: Date.now() }); }}
+              onOpenStep={(flowchartId, nodeId) => { openFlowchart(flowchartId); setSelection({ kind: 'node', id: nodeId }); setStepFocus({ nodeId, requestId: Date.now() }); }}
+              onOpenConceptPage={(id, blockId) => openConcept(id, blockId)}
+              flowcharts={flowcharts.filter((chart) => chart.concept_id === conceptPage.id)}
+              onOpenFlowchart={openFlowchart}
+            />
+          ) : <p className="flow-status">Loading…</p>)}
+          {detail && !pageOpen && (
             <FlowchartCanvas
               detail={detail}
               viewStates={viewStates}
@@ -697,15 +1040,20 @@ export function FlowchartPage({
               selectedEdgeId={selection?.kind === 'edge' ? selection.id : null}
               editingNodeId={editingNodeId}
               restoreRequest={restoreRequest}
-              focusRequest={searchTarget?.nodeId && searchTarget.flowchartId === detail.flowchart.id ? { nodeId: searchTarget.nodeId, requestId: searchTarget.requestId } : undefined}
+              focusRequest={[
+                searchTarget?.nodeId && searchTarget.flowchartId === detail.flowchart.id ? { nodeId: searchTarget.nodeId, requestId: searchTarget.requestId } : undefined,
+                stepFocus && detail.nodes.some((node) => node.id === stepFocus.nodeId) ? stepFocus : undefined,
+              ].filter((item) => item !== undefined).sort((a, b) => b.requestId - a.requestId)[0]}
               onSelectNode={(id) => {
                 if (recall) { clickRecallNode(id); return; }
+                logView(id);
+                // Written on a concept page, a step is changed there: selecting one shows the concept it links.
+                if (writtenOn) { setSelection(null); setConceptId(nodesById.get(id)?.concept_id ?? null); return; }
                 setConceptId(null);
                 setSelection({ kind: 'node', id });
-                logView(id);
               }}
               onSelectEdge={(id) => {
-                if (recall) return;
+                if (recall || writtenOn) return;
                 setConceptId(null);
                 setSelection({ kind: 'edge', id });
               }}
@@ -722,6 +1070,7 @@ export function FlowchartPage({
               onConnect={(source, target) => void connect(source, target)}
               onRenameNode={(nodeId, label) => void renameNode(nodeId, label)}
               onCancelEditNode={cancelEditNode}
+              readOnly={Boolean(writtenOn)}
               recall={recall?.states}
               onRecallAnswer={answerRecall}
             />
@@ -752,7 +1101,7 @@ export function FlowchartPage({
               </button>
             </div>
           )}
-          {detail && !noteOpen && detail.nodes.length === 0 && !loading && (
+          {detail && !pageOpen && detail.nodes.length === 0 && !loading && (
             <div className="flow-empty">
               <button type="button" className="flow-btn flow-btn-primary" onClick={() => void addStep(detail.flowchart.id)}>
                 <Plus size={15} /> Add the first step
@@ -773,6 +1122,8 @@ export function FlowchartPage({
               onDelete={deleteNode}
               onOpenDetail={(node) => void openDetail(node)}
               onClose={() => setSelection(null)}
+              onPreviewConcept={(id) => { setSelection(null); setConceptId(id); }}
+              createConcept={(name) => createConcept({ name, blocks: [] })}
             />
           )}
           {selectedEdge && !recall && (
@@ -792,8 +1143,18 @@ export function FlowchartPage({
               concepts={concepts}
               relationships={relationships}
               onClose={() => setConceptId(null)}
+              onOpenPage={() => openConcept(conceptCard.id)}
+              onOpenConceptPage={(id, blockId) => openConcept(id, blockId)}
+              onOpenNote={(noteId, blockId) => { openNote(noteId); setNoteHighlight({ blockId, requestId: Date.now() }); }}
+              onOpenStep={(flowchartId, nodeId) => {
+                if (flowchartId !== currentId || pageOpen) openFlowchart(flowchartId);
+                setConceptId(null);
+                setSelection({ kind: 'node', id: nodeId });
+                setStepFocus({ nodeId, requestId: Date.now() });
+              }}
             />
           )}
+          <ConceptHover concepts={concepts} relationships={relationships} except={conceptId} />
         </main>
       </div>
       {reviewListOpen && (

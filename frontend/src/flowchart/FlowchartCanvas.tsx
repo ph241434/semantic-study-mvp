@@ -9,7 +9,6 @@ import {
   type OnMoveEnd,
 } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { Maximize, Minus, Plus } from 'lucide-react';
 
 import type { FlowchartDetail } from '../types';
 import { FlowEdgeView } from './FlowEdgeView';
@@ -59,6 +58,9 @@ type Props = {
   /** Present while a memory recall test runs: the steps taking part, by node id. Editing gestures are switched off. */
   recall?: ReadonlyMap<number, RecallNodeState>;
   onRecallAnswer?: (nodeId: number, knew: boolean) => void;
+  /** Built from text (a flowchart on a concept page): drawn only — no dragging, connecting or moving steps, and the
+   * mouse wheel scrolls the page rather than zooming. */
+  readOnly?: boolean;
 };
 
 /**
@@ -96,31 +98,52 @@ function ViewportEffects({ containerRef }: { containerRef: RefObject<HTMLElement
   return null;
 }
 
-function ZoomControls({ containerRef }: { containerRef: RefObject<HTMLDivElement | null> }) {
+const ZOOM_STEP = 1.2;
+
+/**
+ * Keyboard zoom instead of on-screen buttons: Ctrl/⌘ + and Ctrl/⌘ − zoom in and out around the mouse pointer (or the
+ * middle of the canvas when the pointer is elsewhere), Ctrl/⌘ 0 fits the whole diagram. Ctrl + scroll also zooms at
+ * the pointer (React Flow's own wheel zoom). The browser's page zoom is suppressed while a flowchart is open.
+ */
+function KeyboardZoom({ containerRef }: { containerRef: RefObject<HTMLDivElement | null> }) {
   const rf = useReactFlow();
-  const store = useStoreApi();
-  const input = useRef<HTMLInputElement>(null);
+  const pointer = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => {
-    const update = () => { if (input.current && document.activeElement !== input.current) input.current.value = String(Math.round(store.getState().transform[2] * 100)); };
-    update();
-    return store.subscribe((state, previous) => { if (state.transform[2] !== previous.transform[2]) update(); });
-  }, [store]);
-  function zoom(value: number) {
-    const previous = rf.getViewport();
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const next = Math.max(0.1, Math.min(2.2, value));
-    const ratio = next / previous.zoom;
-    void rf.setViewport({ x: rect.width / 2 - (rect.width / 2 - previous.x) * ratio, y: rect.height / 2 - (rect.height / 2 - previous.y) * ratio, zoom: next });
-    if (input.current) input.current.value = String(Math.round(next * 100));
-  }
-  return <div className="flow-zoom" role="group" aria-label="Diagram zoom">
-    <button type="button" title="Zoom out" aria-label="Zoom out" onClick={() => zoom(rf.getViewport().zoom / 1.2)}><Minus size={16} /></button>
-    <label className="flow-zoom-value"><input ref={input} type="number" min={10} max={220} step={10} defaultValue="100" aria-label="Zoom percentage" onBlur={(event) => zoom((Number(event.currentTarget.value) || 100) / 100)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.currentTarget.value = String(Math.round(rf.getViewport().zoom * 100)); event.currentTarget.blur(); } }} /><span>%</span></label>
-    <button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => zoom(rf.getViewport().zoom * 1.2)}><Plus size={16} /></button>
-    <button type="button" title="Fit diagram" aria-label="Fit diagram" onClick={() => void rf.fitView({ ...FIT_OPTIONS, minZoom: 0.1, maxZoom: 2.2 })}><Maximize size={16} /></button>
-    <button type="button" title="100%" aria-label="100%" onClick={() => zoom(1)}>100%</button>
-  </div>;
+    const container = containerRef.current;
+    if (!container) return undefined;
+    const track = (event: MouseEvent) => {
+      const rect = container.getBoundingClientRect();
+      pointer.current = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    };
+    const forget = () => { pointer.current = null; };
+    function zoomTo(value: number) {
+      const rect = container!.getBoundingClientRect();
+      const previous = rf.getViewport();
+      const next = Math.max(0.1, Math.min(2.2, value));
+      const ratio = next / previous.zoom;
+      const anchor = pointer.current ?? { x: rect.width / 2, y: rect.height / 2 };
+      void rf.setViewport({ x: anchor.x - (anchor.x - previous.x) * ratio, y: anchor.y - (anchor.y - previous.y) * ratio, zoom: next });
+    }
+    function key(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const zoomIn = event.key === '=' || event.key === '+' || event.code === 'NumpadAdd';
+      const zoomOut = event.key === '-' || event.key === '_' || event.code === 'NumpadSubtract';
+      const fit = event.key === '0' || event.code === 'Numpad0';
+      if (!zoomIn && !zoomOut && !fit) return;
+      event.preventDefault();
+      if (fit) void rf.fitView({ ...FIT_OPTIONS, minZoom: 0.1, maxZoom: 2.2 });
+      else zoomTo(rf.getViewport().zoom * (zoomIn ? ZOOM_STEP : 1 / ZOOM_STEP));
+    }
+    container.addEventListener('mousemove', track);
+    container.addEventListener('mouseleave', forget);
+    window.addEventListener('keydown', key);
+    return () => {
+      container.removeEventListener('mousemove', track);
+      container.removeEventListener('mouseleave', forget);
+      window.removeEventListener('keydown', key);
+    };
+  }, [containerRef, rf]);
+  return null;
 }
 
 export function FlowchartCanvas(props: Props) {
@@ -151,6 +174,7 @@ function FlowchartCanvasInner({
   restoreRequest,
   recall,
   onRecallAnswer,
+  readOnly = false,
 }: Props) {
   const flowchartId = detail.flowchart.id;
   const rf = useReactFlow();
@@ -374,7 +398,7 @@ function FlowchartCanvasInner({
           event.preventDefault(); event.stopPropagation();
           if (element.classList.contains('react-flow__node') && nodeId !== null) callbacks.current.onSelectNode(nodeId);
           else if (edgeId !== null) callbacks.current.onSelectEdge(edgeId);
-        } else if (!recall && element.classList.contains('react-flow__node') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+        } else if (!recall && !readOnly && element.classList.contains('react-flow__node') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
           event.preventDefault(); event.stopPropagation();
           const node = nodesRef.current.find((item) => item.id === element.dataset.id);
           if (!node) return;
@@ -420,8 +444,10 @@ function FlowchartCanvasInner({
           if (id !== null) callbacks.current.onNodeMoved(id, { ...node.position });
         }}
         onConnect={onConnectNodes}
-        nodesDraggable={!recall}
-        nodesConnectable={!recall}
+        nodesDraggable={!recall && !readOnly}
+        nodesConnectable={!recall && !readOnly}
+        zoomOnScroll={!readOnly}
+        preventScrolling={!readOnly}
         onMoveEnd={onMoveEnd}
         onInit={() => {
           if (!initial) viewportRef.current = rf.getViewport();
@@ -442,7 +468,7 @@ function FlowchartCanvasInner({
       >
         <ViewportEffects containerRef={containerRef} />
       </ReactFlow>
-      <ZoomControls containerRef={containerRef} />
+      <KeyboardZoom containerRef={containerRef} />
     </div>
   );
 }

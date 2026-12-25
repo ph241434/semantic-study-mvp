@@ -8,6 +8,34 @@ beforeEach(async () => { vi.resetModules(); ({ api } = await import('./client'))
 afterEach(() => vi.unstubAllGlobals());
 
 describe('workspace response metadata', () => {
+  it('uses IPv4 loopback and explains a stopped local backend without creating history', async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(api.knowledge()).rejects.toThrow('Cannot reach the local API at http://127.0.0.1:8000');
+    expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:8000/knowledge', expect.any(Object));
+    expect(history.historyStore.getSnapshot().undo).toEqual([]);
+  });
+
+  it('preserves cancellation instead of reporting a connection failure', async () => {
+    const controller = new AbortController(); controller.abort();
+    const aborted = new DOMException('Aborted', 'AbortError');
+    vi.mocked(fetch).mockRejectedValueOnce(aborted);
+    await expect(api.workspaceSearch('Old search', controller.signal)).rejects.toBe(aborted);
+  });
+  it('saves an outline so it finishes after the tab closes, and opens notes only once their saves are in', async () => {
+    let finish!: (value: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; })).mockResolvedValueOnce(response({ id: 3, version: 'v2' }));
+    const save = api.updateNote(3, { blocks: [], base: 'v1' }, 5);
+    const open = api.note(3);
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetch).mock.calls[0][1]).toMatchObject({ method: 'PATCH', keepalive: true, body: JSON.stringify({ blocks: [], base: 'v1' }), headers: { 'X-Workspace-Group': '5' } });
+    finish(response({ id: 3, version: 'v2' }));
+    await save;
+    expect(await open).toMatchObject({ version: 'v2' });
+    vi.mocked(fetch).mockResolvedValueOnce(response({ id: 3 }));
+    await api.updateNote(3, { blocks: [{ id: 'a', text: 'x'.repeat(70_000), depth: 0, collapsed: false }] });
+    expect(vi.mocked(fetch).mock.calls.at(-1)![1]!.keepalive).toBe(false); // browsers refuse larger ones
+  });
   it('sends a browser-session id, groups inline naming with creation, and does not record failures', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(response({ id: 12 }, 7)).mockResolvedValueOnce(response({ id: 12, label: 'Named' }, 7)).mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Rejected' }), { status: 409 }));
     await api.createFlowNode(1, { label: 'New step' });

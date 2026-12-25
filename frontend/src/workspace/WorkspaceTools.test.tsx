@@ -37,12 +37,43 @@ describe('workspace search and accessible dialogs', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it('puts journal notes on the left and everything in the files on the right, and arrows move between them', async () => {
+    vi.useFakeTimers();
+    const daily: WorkspaceSearchResult = { id: 3, kind: 'note', title: '11/4/2026', path: [], note_id: 3, journal: true, journal_date: '2026-11-04' };
+    const general: WorkspaceSearchResult = { id: 4, kind: 'note', title: '11/4/2026 3:42 PM', path: [], note_id: 4, journal: true, journal_date: null };
+    const filed: WorkspaceSearchResult = { id: 6, kind: 'note', title: 'Filed', path: [{ id: 1, name: 'Security' }], note_id: 6, journal: false };
+    vi.mocked(api.workspaceSearch).mockResolvedValue([filed, daily, result('A step'), general]);
+    const onSelect = vi.fn();
+    render(<WorkspaceSearch onSelect={onSelect} onClose={vi.fn()} />);
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: '11' } });
+    await act(async () => vi.advanceTimersByTime(200));
+    const journal = screen.getByRole('group', { name: 'Journal' });
+    const files = screen.getByRole('group', { name: 'Files' });
+    expect(within(journal).getAllByRole('option').map((item) => item.textContent)).toEqual(['11/4/2026Daily note', '11/4/2026 3:42 PMGeneral note']);
+    expect(within(files).getAllByRole('option').map((item) => item.querySelector('strong')?.textContent)).toEqual(['Filed', 'A step']);
+    expect(within(journal).getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(within(journal).getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true');
+    (input as HTMLInputElement).setSelectionRange(2, 2);
+    fireEvent.keyDown(input, { key: 'ArrowRight' });
+    expect(within(files).getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(input, { key: 'ArrowLeft' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith(daily);
+  });
+
   it('opens search globally and leaves text undo to the browser', () => {
     const onSearch = vi.fn();
-    render(<><WorkspaceToolbar onSearch={onSearch} onTrash={vi.fn()} /><input aria-label="Editing" /></>);
+    render(<><WorkspaceToolbar onSearch={onSearch} /><input aria-label="Editing" /></>);
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
     expect(onSearch).toHaveBeenCalledTimes(2);
+    // The shortcut is shown on the search button itself.
+    const search = screen.getByRole('button', { name: 'Search workspace' });
+    expect(search).toHaveAttribute('title', 'Search everything (Ctrl K)');
+    expect(search).toHaveTextContent('Ctrl K');
     const input = screen.getByLabelText('Editing');
     expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(true);
     expect(api.replayWorkspace).not.toHaveBeenCalled();

@@ -28,11 +28,17 @@ vi.mock('./api/client', () => ({
     concepts: vi.fn(),
     relationships: vi.fn(),
     workspaceSearch: vi.fn(),
+    conceptMentions: vi.fn(),
+    vaults: vi.fn(),
+    journalToday: vi.fn(),
+    origin: vi.fn(),
+    note: vi.fn(),
   },
 }));
 
 import { api } from './api/client';
 import App from './App';
+import { emitWorkspaceChange } from './workspace/history';
 import { HELP_STORAGE_KEY } from './workspace/WorkspaceHelp';
 
 const entries = [
@@ -91,6 +97,15 @@ async function openKnowledgeBrowser() {
 }
 
 describe('App top-level navigation', () => {
+  it('lets a failed initial API connection be retried without reloading the page', async () => {
+    vi.mocked(api.knowledge).mockRejectedValueOnce(new Error('Local API unavailable'));
+    render(<App />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Local API unavailable');
+    expect(api.knowledge).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }));
+    expect(await screen.findByTestId('flowchart-page')).toBeInTheDocument();
+    expect(api.knowledge).toHaveBeenCalledTimes(2);
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.setItem(HELP_STORAGE_KEY, JSON.stringify({ seen: true, showOnStartup: false }));
@@ -102,6 +117,10 @@ describe('App top-level navigation', () => {
     vi.mocked(api.concepts).mockResolvedValue([]);
     vi.mocked(api.relationships).mockResolvedValue([]);
     vi.mocked(api.notes).mockResolvedValue([]);
+    vi.mocked(api.vaults).mockResolvedValue([{ id: 1, name: 'My vault', sort_order: 0 }]);
+    // The app starts on today's note; most tests here are about the canvas, so that request fails quietly.
+    vi.mocked(api.journalToday).mockRejectedValue(new Error('offline'));
+    vi.mocked(api.origin).mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -116,9 +135,40 @@ describe('App top-level navigation', () => {
     expect(await screen.findByTestId('mock-flowchart-canvas')).toHaveAttribute('data-flowchart-id', '5');
     expect(screen.getByTestId('flow-breadcrumb')).toBeEmptyDOMElement();
     expect(screen.queryByRole('button', { name: 'Knowledge browser' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Help' })).toBeInTheDocument();
+    // Trash and Help live in Settings now.
+    expect(screen.queryByRole('button', { name: 'Help' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open Trash' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const settings = screen.getByRole('dialog', { name: 'Settings' });
+    expect(within(settings).getByRole('button', { name: 'Open Trash' })).toBeInTheDocument();
+    expect(within(settings).getByRole('button', { name: 'Help' })).toBeInTheDocument();
+    // Every / command and shortcut, from Settings.
+    fireEvent.click(within(settings).getByRole('button', { name: 'Commands and shortcuts' }));
+    const guide = screen.getByRole('dialog', { name: 'Commands and shortcuts' });
+    for (const text of ['/new', '/add', '/link', '/question: …', '/uses: [[Heap]]', 'Settings › Attributes', 'Alt N', 'Ctrl K', 'F2']) expect(guide).toHaveTextContent(text);
+    fireEvent.keyDown(guide, { key: 'Escape' });
     expect(screen.queryByTestId('knowledge-list')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mock-graph-canvas')).not.toBeInTheDocument();
+  });
+
+  it("opens on today's journal note", async () => {
+    const today = { id: 11, name: 'Wed 4 Nov 2026', folder_id: null, sort_order: 0, created_at: '', updated_at: '', journal_date: '2026-11-04', blocks: [] };
+    vi.mocked(api.journalToday).mockResolvedValue(today);
+    vi.mocked(api.note).mockResolvedValue(today);
+    render(<App />);
+    const editor = await screen.findByTestId('note-editor');
+    expect(within(editor).getByRole('textbox', { name: 'Note title' })).toHaveValue('Wed 4 Nov 2026');
+    expect(api.journalToday).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), expect.stringMatching(/ \d{1,2}:\d{2}/));
+  });
+
+  it('takes a message down once an undo may have undone what it says', async () => {
+    render(<App />);
+    await screen.findByRole('group', { name: 'Workspace actions' });
+    const nothing = { entries: false, flowcharts: false, diagram_ids: [] };
+    act(() => emitWorkspaceChange({ changes: nothing, notice: 'Created “Prim” in Graphs' }));
+    expect(screen.getByText('Created “Prim” in Graphs')).toBeInTheDocument();
+    act(() => emitWorkspaceChange({ changes: nothing, replay: true }));
+    expect(screen.queryByText('Created “Prim” in Graphs')).not.toBeInTheDocument();
   });
 
   it('preserves legacy knowledge history links and the way back without a workspace entry point', async () => {
@@ -145,17 +195,17 @@ describe('App top-level navigation', () => {
     render(<App />);
     await screen.findByTestId('mock-flowchart-canvas');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    const trigger = screen.getByRole('button', { name: 'Help' });
-    trigger.focus(); fireEvent.click(trigger);
-    fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Settings' })).getByRole('button', { name: 'Help' }));
+    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Help' }), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
   });
 
   it('remembers the startup preference across visits, including an empty workspace', async () => {
     vi.mocked(api.flowcharts).mockResolvedValue([]);
     const first = render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Help' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Settings' })).getByRole('button', { name: 'Help' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Help on startup' }));
     first.unmount();
     const next = render(<App />);
@@ -216,16 +266,22 @@ describe('App top-level navigation', () => {
     vi.mocked(api.workspaceSearch).mockResolvedValue([result]);
     vi.mocked(api.flowcharts).mockResolvedValue([flowchartSummary, targetChart]);
     vi.mocked(api.flowchart).mockImplementation(async (id) => ({ flowchart: id === 6 ? targetChart : flowchartSummary, nodes: [], edges: [] }));
+    const targetConcept = { id: 101, name: 'Target result', description: 'The summary.', concept_type: 'concept' as const, mastery_score: 0, confidence: 0.3, created_at: '', updated_at: '', last_reviewed_at: null, next_review_at: null, review_interval_days: 1, blocks: [{ id: 'a', text: 'The summary.', depth: 0, collapsed: false }] };
+    vi.mocked(api.concepts).mockResolvedValue([targetConcept]);
+    vi.mocked(api.conceptMentions).mockResolvedValue({ concept_id: 101, notes: [], steps: [], pages: [] });
     render(<App />); await openKnowledgeBrowser();
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Target' } });
     fireEvent.click(await screen.findByRole('option', { name: /Target result/ }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     if (kind === 'concept') {
-      expect(await screen.findByTestId('graph-breadcrumb')).toHaveTextContent('Target result');
-      expect(api.graph).toHaveBeenCalledWith(101, 1);
+      // A concept opens its own page in the workspace, not the old graph screen.
+      const page = await screen.findByTestId('concept-page');
+      expect(within(page).getByRole('textbox', { name: 'Concept name' })).toHaveValue('Target result');
+      expect(page).toHaveTextContent('The summary.');
+      expect(api.graph).not.toHaveBeenCalled();
     } else if (kind === 'folder') {
-      expect(await screen.findByRole('treeitem', { name: 'Cryptography' })).toHaveAttribute('aria-expanded', 'true');
+      expect(await screen.findByRole('heading', { name: 'Cryptography' })).toBeInTheDocument(); // the folder is open
     } else {
       await waitFor(() => expect(screen.getByTestId('mock-flowchart-canvas')).toHaveAttribute('data-flowchart-id', '6'));
       expect(screen.getByTestId('mock-flowchart-canvas')).toHaveAttribute('data-selected-node', kind === 'node' ? '12' : '');

@@ -1,7 +1,16 @@
-from datetime import datetime
-from typing import Literal
+from datetime import date, datetime as _datetime, timezone
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_serializer
+
+
+def _utc(value: _datetime) -> _datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+# Times are stored in UTC, and SQLite gives them back without saying so. Every time sent out names its zone: without
+# it a browser reads a time as local, which puts an evening's note on the next day.
+datetime = Annotated[_datetime, AfterValidator(_utc)]
 
 
 CONCEPT_TYPES = {
@@ -45,6 +54,47 @@ ReviewRating = Literal["AGAIN", "HARD", "GOOD", "EASY"]
 
 def normalize_relationship_type(value: str) -> str:
     return value.strip().upper().replace(" ", "_").replace("-", "_")
+
+
+MAX_NOTE_DEPTH = 12
+
+
+INBOX_NAME = "Inbox"
+
+
+class NoteBlock(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    text: str = Field(default="", max_length=10_000)
+    depth: int = Field(default=0, ge=0)
+    collapsed: bool = False
+    # A journal line waiting to be sent into the file system: "send" (◇) makes a new concept from it, "add" (+) adds
+    # the lines under it to an existing concept.
+    kind: Literal["send", "add"] | None = None
+    # A journal note's line can be plain text or a heading instead of a bullet.
+    style: Literal["text", "heading"] | None = None
+    # Left is the default; a line can be centered or put on the right.
+    align: Literal["center", "right"] | None = None
+
+    @model_serializer(mode="wrap")
+    def drop_plain_kind(self, handler):
+        # Ordinary bullets are stored and sent without a kind or style, exactly as before either existed.
+        data = handler(self)
+        if isinstance(data, dict):
+            for key in ("kind", "style", "align"):
+                if data.get(key) is None:
+                    data.pop(key, None)
+        return data
+
+
+def _normalize_blocks(blocks: list[NoteBlock]) -> list[NoteBlock]:
+    """An outline can only indent one level below the bullet above it; deeper values are pulled back."""
+    previous = -1
+    for block in blocks:
+        block.depth = max(0, min(block.depth, previous + 1, MAX_NOTE_DEPTH))
+        previous = block.depth
+    if len({block.id for block in blocks}) != len(blocks):
+        raise ValueError("Bullet ids must be unique")
+    return blocks
 
 
 class ConceptBase(BaseModel):
@@ -101,10 +151,94 @@ class WorkspaceConceptRename(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class WorkspaceConceptRelation(BaseModel):
+    type: str = Field(min_length=1, max_length=60)
+    target_id: int = Field(ge=1)
+
+    @field_validator("type")
+    @classmethod
+    def clean_type(cls, value: str) -> str:
+        normalized = normalize_relationship_type(value)
+        if not normalized:
+            raise ValueError("type cannot be blank")
+        return normalized
+
+
+class WorkspaceConceptCreate(BaseModel):
+    """A concept created by citing it: only the name is needed, everything else is optional."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=140)
+    concept_type: str = "concept"
+    description: str = Field(default="", max_length=10_000)
+    relation: WorkspaceConceptRelation | None = None
+    # Concepts cited near it in the note it was cited from: they help decide which folder it is filed in.
+    near: list[int] = Field(default_factory=list, max_length=200)
+    # Its page as written up in the note (summary, kind, what it uses, anything else); used instead of description
+    # and relation.
+    blocks: list[NoteBlock] = Field(default_factory=list, max_length=2000)
+    # The folder chosen for it, by name or path (a new one when there is none); without it, filed automatically.
+    folder_name: str | None = Field(default=None, max_length=280)
+
+    @field_validator("blocks")
+    @classmethod
+    def normalize_blocks(cls, value: list[NoteBlock]) -> list[NoteBlock]:
+        return _normalize_blocks(value)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("concept_type")
+    @classmethod
+    def validate_concept_type(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in CONCEPT_TYPES:
+            raise ValueError(f"concept_type must be one of: {', '.join(sorted(CONCEPT_TYPES))}")
+        return normalized
+
+
+class WorkspaceConceptUpdate(BaseModel):
+    """PATCH body for a concept page. Fields that are present are applied."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=140)
+    concept_type: str | None = None
+    blocks: list[NoteBlock] | None = Field(default=None, max_length=5_000)
+    # The version these blocks were edited from: refused if the page has changed since. Without it, they just replace it.
+    base: str | None = None
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: str | None) -> str | None:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("concept_type")
+    @classmethod
+    def validate_concept_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        normalized = value.strip().lower()
+        if normalized not in CONCEPT_TYPES:
+            raise ValueError(f"concept_type must be one of: {', '.join(sorted(CONCEPT_TYPES))}")
+        return normalized
+
+    @field_validator("blocks")
+    @classmethod
+    def normalize_blocks(cls, value: list[NoteBlock] | None) -> list[NoteBlock] | None:
+        return _normalize_blocks(value) if value is not None else value
+
+
 class WorkspaceConceptMove(BaseModel):
     model_config = ConfigDict(extra="forbid")
     folder_id: int | None = Field(default=None, ge=1)
     entry_id: int | None = Field(default=None, ge=1)
+
+
+class ConceptAttribute(BaseModel):
+    label: str
+    value: str
 
 
 class ConceptRead(ConceptBase):
@@ -118,6 +252,13 @@ class ConceptRead(ConceptBase):
     last_reviewed_at: datetime | None
     next_review_at: datetime | None
     review_interval_days: int
+    # Which version of the page this is; sent back when saving it (see page_version).
+    version: str | None = None
+    # The concept's own page (see concept_service); description is derived from it. None in a list loaded without
+    # pages (?pages=false): the page is fetched when the concept is opened.
+    blocks: list[NoteBlock] | None = []
+    # The attributes on its page ("question:: …"), also in a list loaded without pages: the app offers their names again.
+    attributes: list[ConceptAttribute] = []
 
 
 class RelationshipBase(BaseModel):
@@ -227,6 +368,8 @@ class KnowledgeEntryRead(BaseModel):
     entry_type: Literal["folder", "concept"]
     concept_id: int | None
     sort_order: int
+    created_at: datetime | None = None
+    is_new: bool = False
 
 
 class KnowledgeEntryCreate(BaseModel):
@@ -413,8 +556,13 @@ class FlowchartRead(FlowchartBase):
     edge_count: int = 0
     # How many nodes open this flowchart as their detailed flowchart. 0 means it is a top-level flowchart.
     used_by_count: int = 0
+    # Written on this concept's page, or in this note (on the line source_block_id); reached through it.
+    concept_id: int | None = None
+    note_id: int | None = None
+    source_block_id: str | None = None
     created_at: datetime
     updated_at: datetime
+    is_new: bool = False
 
 
 class FlowNodeCreate(BaseModel):
@@ -464,6 +612,8 @@ class FlowNodeRead(BaseModel):
     child_flowchart_deleted: bool = False
     x: float | None
     y: float | None
+    # Written on a concept page: the line this step is written on.
+    source_block_id: str | None = None
 
 
 class FlowEdgeCreate(BaseModel):
@@ -498,27 +648,6 @@ class FlowchartDetail(BaseModel):
     edges: list[FlowEdgeRead]
 
 
-MAX_NOTE_DEPTH = 12
-
-
-class NoteBlock(BaseModel):
-    id: str = Field(min_length=1, max_length=40)
-    text: str = Field(default="", max_length=10_000)
-    depth: int = Field(default=0, ge=0)
-    collapsed: bool = False
-
-
-def _normalize_blocks(blocks: list[NoteBlock]) -> list[NoteBlock]:
-    """An outline can only indent one level below the bullet above it; deeper values are pulled back."""
-    previous = -1
-    for block in blocks:
-        block.depth = max(0, min(block.depth, previous + 1, MAX_NOTE_DEPTH))
-        previous = block.depth
-    if len({block.id for block in blocks}) != len(blocks):
-        raise ValueError("Bullet ids must be unique")
-    return blocks
-
-
 class NoteCreate(BaseModel):
     name: str = Field(min_length=1, max_length=140)
     folder_id: int | None = None
@@ -534,6 +663,8 @@ class NoteUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=140)
     blocks: list[NoteBlock] | None = Field(default=None, max_length=5_000)
+    # The version these blocks were edited from: refused if the note has changed since. Without it, they just replace it.
+    base: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -562,10 +693,129 @@ class NoteRead(BaseModel):
     sort_order: int
     created_at: datetime
     updated_at: datetime
+    journal_date: date | None = None
+    send_count: int = 0
+    is_new: bool = False
 
 
 class NoteDetail(NoteRead):
     blocks: list[NoteBlock]
+    # Which version of the outline this is; sent back when saving it (see page_version).
+    version: str | None = None
+
+
+class JournalToday(BaseModel):
+    """The browser's local date, so "today" matches the person's day rather than the server's; and the name a new
+    daily note gets, with the browser's local time in it (like "11/4/2026 09:12")."""
+
+    date: date
+    name: str | None = Field(default=None, max_length=140)
+
+
+PromoteKind = Literal["concept", "note", "concept_addition", "flowchart"]
+
+
+class PromoteRequest(BaseModel):
+    block_id: str = Field(min_length=1, max_length=40)
+    kind: PromoteKind
+    name: str | None = Field(default=None, max_length=140)
+    folder_id: int | None = None
+    concept_id: int | None = None
+    # Without a folder: True files it automatically (by its connections), False puts it in the Inbox.
+    auto: bool = True
+    # A new concept's folder by name, as written in "concept{…}": an existing folder (by name or path), else a new
+    # top-level folder with that name.
+    folder_name: str | None = Field(default=None, max_length=280)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else value
+
+
+class Seen(BaseModel):
+    """Something was opened: it is no longer new."""
+
+    kind: Literal["note", "flowchart", "concept"]
+    id: int
+
+
+class PromoteResult(BaseModel):
+    note: NoteDetail
+    kind: PromoteKind
+    item_id: int
+    item_name: str
+    folder_id: int | None
+    notice: str | None = None
+
+
+class PromoteSuggestion(BaseModel):
+    """Where a promoted branch probably belongs; inbox means no better folder was found."""
+
+    folder_id: int | None
+    folder_name: str
+    inbox: bool
+    # What filing a new concept automatically would do: a folder's name, "New folder “X”", or "Inbox".
+    concept_place: str = INBOX_NAME
+
+
+class PromotionOrigin(BaseModel):
+    kind: PromoteKind
+    source_note_id: int
+    source_note_name: str
+    source_block_id: str
+    journal_date: date | None
+    created_at: datetime
+
+
+class NoteMention(BaseModel):
+    note_id: int
+    note_name: str
+    block_id: str
+    # The bullet's text with concept links shown by name.
+    text: str
+    # The lines written under it, as (depth below it, text), so the mention reads in full.
+    under: list[tuple[int, str]] = []
+
+
+class StepMention(BaseModel):
+    node_id: int
+    flowchart_id: int
+    flowchart_name: str
+    label: str
+
+
+class ConceptPageMention(BaseModel):
+    concept_id: int
+    concept_name: str
+    block_id: str
+    text: str
+    under: list[tuple[int, str]] = []
+
+
+class FlowchartMention(BaseModel):
+    """A flowchart written in a note or on a concept page that cites the concept: shown as its drawing and the
+    /flowchart lines that build it."""
+
+    flowchart_id: int | None
+    name: str
+    owner: Literal["note", "concept"]
+    owner_id: int
+    owner_name: str
+    # The /flowchart line.
+    block_id: str
+    # Its lines as written ("/flowchart Name", then the steps), as (depth below the /flowchart line, text).
+    lines: list[tuple[int, str]]
+
+
+class ConceptMentions(BaseModel):
+    concept_id: int
+    notes: list[NoteMention]
+    steps: list[StepMention]
+    # Bullets on other concepts' pages that cite it (relationship bullets excluded).
+    pages: list[ConceptPageMention] = []
+    # Flowcharts written in notes or on pages that cite it, each once (instead of a line for each step that does).
+    flowcharts: list[FlowchartMention] = []
 
 
 class RecallViews(BaseModel):

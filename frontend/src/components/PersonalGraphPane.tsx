@@ -42,7 +42,7 @@ function nodeStyle(nodeType: GraphViewNodeType): CSSProperties {
     borderRadius: 8,
     border: `1.5px solid ${accent}`,
     background: fill,
-    color: '#f8f7f2',
+    color: 'var(--text)',
     fontSize: 12.5,
     fontWeight: 600,
     padding: '8px 10px',
@@ -65,9 +65,9 @@ function toFlowEdge(edge: GraphViewDetail['edges'][number]): Edge {
     source: String(edge.source_view_node_id),
     target: String(edge.target_view_node_id),
     label: edge.label ?? edge.relationship_type ?? undefined,
-    style: { stroke: 'rgba(248,247,242,0.35)' },
-    labelStyle: { fill: '#f8f7f2', fontSize: 11, fontWeight: 700 },
-    labelBgStyle: { fill: '#0d0f13' },
+    style: { stroke: 'rgb(var(--rgb-f7) / 0.35)' },
+    labelStyle: { fill: 'var(--text)', fontSize: 11, fontWeight: 700 },
+    labelBgStyle: { fill: 'var(--g-0f)' },
   };
 }
 

@@ -1,24 +1,50 @@
 from datetime import datetime, timezone
+import hashlib
+import json
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Column,
+    Date,
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import relationship as orm_relationship
 
-from .database import Base
+from .database import Base, current_vault
 
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class Vault(Base):
+    """A separate notebook: its own folders, flowcharts, notes and concepts. One is shown at a time."""
+
+    __tablename__ = "vaults"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(140), nullable=False)
+    sort_order = Column(Integer, nullable=False, default=0, server_default="0")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+    # The names of the attributes a new concept starts with, chosen by the notebook's owner. None until they choose any.
+    attributes = Column(JSON, nullable=True)
+
+
+class VaultScoped:
+    """Rows that belong to one vault. New rows join the vault of the current request (see database.current_vault);
+    reads are limited to it by the session listener in database.py."""
+
+    vault_id = Column(Integer, ForeignKey("vaults.id"), nullable=False, index=True, default=lambda: current_vault.get(), server_default="1")
 
 
 class Trashable:
@@ -26,11 +52,13 @@ class Trashable:
     trash_batch_id = Column(Integer, ForeignKey("workspace_trash.id"), nullable=True, index=True)
 
 
-class Concept(Trashable, Base):
+class Concept(VaultScoped, Trashable, Base):
     __tablename__ = "concepts"
+    # Concept names are unique within a vault (two vaults may each have a "Hashing"), among the concepts not in Trash.
+    __table_args__ = (Index("ix_concepts_vault_name", "vault_id", "name", unique=True, sqlite_where=text("deleted_at IS NULL")),)
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(140), nullable=False, unique=True, index=True)
+    name = Column(String(140), nullable=False, index=True)
     description = Column(Text, nullable=False, default="")
     concept_type = Column(String(40), nullable=False, default="concept", index=True)
     mastery_score = Column(Float, nullable=False, default=0.0)
@@ -40,6 +68,20 @@ class Concept(Trashable, Base):
     last_reviewed_at = Column(DateTime(timezone=True), nullable=True)
     next_review_at = Column(DateTime(timezone=True), nullable=True, index=True)
     review_interval_days = Column(Integer, nullable=False, default=1)
+    # The concept's own page: an outline in the same format as Note.blocks. Bullets like "uses:: [[c:12]]" are its
+    # outgoing relationships (kept in sync by concept_service), and description is derived from the first bullet.
+    blocks = Column(JSON, nullable=False, default=list)
+
+    @property
+    def version(self) -> str:
+        return page_version(self.blocks)
+
+    @property
+    def attributes(self) -> list[dict]:
+        """What its page records under a name of the user's own ("question:: …"), in order."""
+        from .concept_service import page_attributes
+
+        return page_attributes(self.blocks)
 
     outgoing_relationships = orm_relationship(
         "Relationship",
@@ -87,7 +129,7 @@ class Relationship(Base):
     review_attempts = orm_relationship("ReviewAttempt", back_populates="relationship")
 
 
-class KnowledgeEntry(Trashable, Base):
+class KnowledgeEntry(VaultScoped, Trashable, Base):
     __tablename__ = "knowledge_entries"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -96,6 +138,8 @@ class KnowledgeEntry(Trashable, Base):
     entry_type = Column(String(20), nullable=False)
     concept_id = Column(Integer, ForeignKey("concepts.id"), nullable=True, index=True)
     sort_order = Column(Integer, nullable=False, default=0)
+    # Arrived without being opened yet (sent from the journal or filed automatically); cleared when opened.
+    is_new = Column(Boolean, nullable=False, default=False, server_default="0")
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     parent = orm_relationship("KnowledgeEntry", remote_side=[id], back_populates="children")
@@ -212,7 +256,7 @@ class GraphViewEdge(Base):
     )
 
 
-class Flowchart(Trashable, Base):
+class Flowchart(VaultScoped, Trashable, Base):
     """One directed process graph. Any node may open another Flowchart via FlowNode.child_flowchart_id."""
 
     __tablename__ = "flowcharts"
@@ -226,6 +270,14 @@ class Flowchart(Trashable, Base):
     sort_order = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+    # Arrived without being opened yet (sent from the journal or filed automatically); cleared when opened.
+    is_new = Column(Boolean, nullable=False, default=False, server_default="0")
+    # Written on a concept page: the concept, and the line it's built from (the /flowchart line, or for a detailed
+    # flowchart the step it's written under). The text is the only source; see flowchart_text.
+    concept_id = Column(Integer, ForeignKey("concepts.id"), nullable=True, index=True)
+    # Or written in a note (a /flowchart block in it), drawn there.
+    note_id = Column(Integer, ForeignKey("notes.id"), nullable=True, index=True)
+    source_block_id = Column(String(40), nullable=True)
 
     folder = orm_relationship("KnowledgeEntry")
     nodes = orm_relationship(
@@ -260,6 +312,8 @@ class FlowNode(Trashable, Base):
     node_type = Column(String(20), nullable=False, default="process")
     # Deliberately not unique: several nodes may open the same reusable detail flowchart.
     child_flowchart_id = Column(Integer, ForeignKey("flowcharts.id"), nullable=True, index=True)
+    # The line on the concept page this step is written on (so it keeps its recall history across edits).
+    source_block_id = Column(String(40), nullable=True)
     # Manual position override only. NULL means "use the automatic layout".
     x = Column(Float, nullable=True)
     y = Column(Float, nullable=True)
@@ -304,7 +358,13 @@ class FlowEdge(Trashable, Base):
     target_node = orm_relationship("FlowNode", back_populates="incoming_edges", foreign_keys=[target_node_id])
 
 
-class Note(Trashable, Base):
+def page_version(blocks: list[dict] | None) -> str:
+    """Names an outline by its content. A save sends back the version it was edited from, so one made from an outline
+    that has changed since (in another tab, say) is refused instead of replacing it."""
+    return hashlib.sha256(json.dumps(blocks or [], sort_keys=True).encode()).hexdigest()[:20]
+
+
+class Note(VaultScoped, Trashable, Base):
     """An outline note: a sidebar file whose content is a flat list of bullets, each with an indent depth.
 
     blocks is [{"id": str, "text": str, "depth": int, "collapsed": bool}, ...]. Concept links inside text are stored
@@ -312,16 +372,45 @@ class Note(Trashable, Base):
     """
 
     __tablename__ = "notes"
+    # One daily note per day in each vault. Notes without a date (general notes, filed notes) are not limited.
+    __table_args__ = (Index("ix_notes_vault_journal_date", "vault_id", "journal_date", unique=True),)
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(140), nullable=False, index=True)
     folder_id = Column(Integer, ForeignKey("knowledge_entries.id"), nullable=True, index=True)
     sort_order = Column(Integer, nullable=False, default=0, server_default="0")
     blocks = Column(JSON, nullable=False, default=list)
+    # Arrived without being opened yet (sent from the journal or filed automatically); cleared when opened.
+    is_new = Column(Boolean, nullable=False, default=False, server_default="0")
+    # Set for a daily note: the journal day it belongs to.
+    journal_date = Column(Date, nullable=True, index=True)
+
+    @property
+    def version(self) -> str:
+        return page_version(self.blocks)
+
+    @property
+    def send_count(self) -> int:
+        """Special bullets still waiting to be sent into the file system."""
+        return sum(1 for block in self.blocks or [] if block.get("kind") in ("send", "add"))
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
     folder = orm_relationship("KnowledgeEntry")
+
+
+class Promotion(VaultScoped, Base):
+    """Where something in the file system came from: a bullet promoted out of a journal (or any) note."""
+
+    __tablename__ = "promotions"
+
+    id = Column(Integer, primary_key=True)
+    # concept, note, concept_addition or flowchart; item_id is the concept, note or flowchart it went to.
+    kind = Column(String(20), nullable=False)
+    item_id = Column(Integer, nullable=False, index=True)
+    source_note_id = Column(Integer, ForeignKey("notes.id"), nullable=False, index=True)
+    source_block_id = Column(String(40), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
 class FlowNodeMemory(Base):

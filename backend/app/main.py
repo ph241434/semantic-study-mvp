@@ -11,8 +11,11 @@ from .routers import (
     flowcharts,
     graph,
     graph_views,
+    journal,
+    seen,
     knowledge,
     notes,
+    vaults,
     questions,
     recall,
     relationships,
@@ -53,7 +56,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Workspace-Action", "X-Workspace-Label", "X-Workspace-Changes"],
+    expose_headers=["X-Workspace-Action", "X-Workspace-Label", "X-Workspace-Changes", "X-Workspace-Notice"],
 )
 
 
@@ -63,7 +66,11 @@ async def workspace_metadata(request, call_next):
     import json
     from .workspace_service import current_request
 
+    from .database import current_vault
+
     token = current_request.set(request)
+    raw_vault = request.headers.get("X-Vault", "")
+    vault_token = current_vault.set(int(raw_vault) if raw_vault.isdigit() and int(raw_vault) > 0 else 1)
     try:
         response = await call_next(request)
         metadata = getattr(request.state, "workspace_action", None)
@@ -72,8 +79,12 @@ async def workspace_metadata(request, call_next):
             response.headers["X-Workspace-Action"] = str(action_id)
             response.headers["X-Workspace-Label"] = quote(label)
             response.headers["X-Workspace-Changes"] = json.dumps(changes)
+        notice = getattr(request.state, "workspace_notice", None)
+        if notice and response.status_code < 400:
+            response.headers["X-Workspace-Notice"] = quote(notice)
         return response
     finally:
+        current_vault.reset(vault_token)
         current_request.reset(token)
 
 app.include_router(concepts.router)
@@ -82,7 +93,10 @@ app.include_router(graph.router)
 app.include_router(graph_views.router)
 app.include_router(flowcharts.router)
 app.include_router(knowledge.router)
+app.include_router(journal.router)
+app.include_router(seen.router)
 app.include_router(notes.router)
+app.include_router(vaults.router)
 app.include_router(questions.router)
 app.include_router(study.router)
 app.include_router(recall.router)

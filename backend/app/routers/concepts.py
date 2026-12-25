@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -10,8 +10,12 @@ router = APIRouter(prefix="/concepts", tags=["concepts"])
 
 
 @router.get("", response_model=list[schemas.ConceptRead])
-def get_concepts(db: Session = Depends(get_db)):
-    return crud.list_concepts(db)
+def get_concepts(pages: bool = Query(default=True), db: Session = Depends(get_db)):
+    """Every concept; without pages (pages=false) the list leaves out each concept's page, to stay light."""
+    concepts = crud.list_concepts(db)
+    if pages:
+        return concepts
+    return [schemas.ConceptRead.model_validate(concept).model_copy(update={"blocks": None}) for concept in concepts]
 
 
 @router.post("", response_model=schemas.ConceptRead, status_code=status.HTTP_201_CREATED)

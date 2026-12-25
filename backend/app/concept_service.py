@@ -11,7 +11,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from . import models, schemas
-from .note_service import CONCEPT_LINK, blocks_plain_text
+from .note_service import CONCEPT_LINK, blocks_plain_text, require_base
 
 
 RELATION = re.compile(r"^\s*([A-Za-z][A-Za-z0-9 _-]{0,58}?)\s*::(.*)$", re.S)
@@ -156,7 +156,9 @@ def update_concept(db: Session, concept: models.Concept, payload: schemas.Worksp
     if payload.concept_type is not None:
         concept.concept_type = payload.concept_type
     if payload.blocks is not None:
-        apply_page(db, concept, [item.model_dump() for item in payload.blocks])
+        blocks = [item.model_dump() for item in payload.blocks]
+        require_base(concept.blocks, blocks, payload.base)
+        apply_page(db, concept, blocks)
     db.flush()
     return concept
 

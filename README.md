@@ -89,9 +89,21 @@ semantic-study-mvp/
 
 - Python 3.12+
 - Node.js 20+
-- pnpm 9+
+- npm (included with Node.js), or pnpm 9+
 
 The application runs locally and does not require Docker, authentication, cloud services, or an external database.
+
+## Start an Already Set Up Project (Windows)
+
+From the project root in PowerShell:
+
+```powershell
+.\start-local.ps1
+```
+
+This uses the installed `backend/.venv` and `frontend/node_modules`, starts both servers on `127.0.0.1`, and verifies that they respond. It never installs dependencies. Open [the app](http://127.0.0.1:5173/); the API health check is [here](http://127.0.0.1:8000/health). Logs from this command go in the ignored `.runtime` folder. Running it again reuses this project's servers; an occupied port belonging to another process produces an error instead of silently choosing a different port.
+
+The servers must be started again after Windows restarts. Use `.\start-local.ps1 -CheckOnly` to check existing services without starting anything. For development with automatic backend reloading, use the separate terminal commands below instead. Restart the backend after changing Python files when using the startup script.
 
 ## Backend Setup
 
@@ -117,8 +129,8 @@ Open a second terminal:
 
 ```powershell
 cd .\frontend
-pnpm install
-pnpm dev
+npm install
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
 Then open:
@@ -130,7 +142,7 @@ http://127.0.0.1:5173
 The frontend connects to:
 
 ```text
-http://localhost:8000
+http://127.0.0.1:8000
 ```
 
 by default.

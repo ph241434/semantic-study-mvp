@@ -51,6 +51,11 @@ function renderNav(overrides: Partial<ComponentProps<typeof FlowNavigator>> = {}
 describe('journalDays', () => {
   const note = (id: number, name: string, journal: string | null, created: string) => ({ id, name, folder_id: null, sort_order: 0, created_at: created, updated_at: '', journal_date: journal });
 
+  it('lists an evening note under the day it was written here, not the next day it already was in UTC', () => {
+    const evening = new Date(2026, 11, 24, 19, 17);
+    expect(journalDays([note(1, '12/24/2026 7:17 P', null, evening.toISOString())]).map((day) => day.label)).toEqual(['12/24/2026']);
+  });
+
   it('lists each exact date, newest first, with every note of that day under it', () => {
     const days = journalDays([
       note(1, '12/30/2025 9:00 AM', '2025-12-30', '2025-12-30T09:00:00'),

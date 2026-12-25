@@ -96,6 +96,15 @@ async function openKnowledgeBrowser() {
 }
 
 describe('App top-level navigation', () => {
+  it('lets a failed initial API connection be retried without reloading the page', async () => {
+    vi.mocked(api.knowledge).mockRejectedValueOnce(new Error('Local API unavailable'));
+    render(<App />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Local API unavailable');
+    expect(api.knowledge).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }));
+    expect(await screen.findByTestId('flowchart-page')).toBeInTheDocument();
+    expect(api.knowledge).toHaveBeenCalledTimes(2);
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.setItem(HELP_STORAGE_KEY, JSON.stringify({ seen: true, showOnStartup: false }));

@@ -1,34 +1,39 @@
-"""Flowcharts written on a concept page.
+"""Flowcharts written as text, in a note or on a concept page.
 
-A line "/flowchart Name" (stored as "flowchart:: Name") starts one. The lines indented under it are its steps, top
-to bottom, each pointing to the next:
+A line "/flowchart Name" (stored as "flowchart:: Name") starts one. The lines indented under it are its steps:
 
-    /flowchart Dijkstra's algorithm
-        Set every distance to infinity, the source to 0
-        Pop the closest vertex from the [[Priority Queue]]
-        Relax each edge out of it
-        Any vertex left?
-            yes: Pop the closest vertex from the Priority Queue
-            no: Done
+    /flowchart Binary search
+        Set low and high to the ends -> Look at the middle
+        Is it the target?
+            yes -> Found it
+            no -> Target smaller?
+                yes -> Move high below the middle -> back to middle
+                no -> Move low above the middle -> back to middle
 
-- A step ending in "?" is a decision. Lines under a step like "yes: <step>" (or "→ <step>") are its arrows instead of
-  the arrow to the next step: they point at the step with that text, or at a new step when none has it. The words
-  yes, no, success, failure and retry give the arrow that kind; "PASS (success): <step>" gives a label and a kind,
-  "(retry): <step>" a kind without a label.
-- "/stop" under a step: no arrow out of it.
-- Other lines under a step are a more detailed flowchart opened from that step, written the same way.
+- Steps run top to bottom, and "->" chains them on one line: each points to the next.
+- A step ending in "?" is a question. Its branches go indented under it, "label -> step -> step…"; a branch can
+  branch again (indent under it). The words yes, no, success, failure and retry give the arrow that kind;
+  "PASS (success) -> …" gives a label and a kind.
+- "back to <words>" points back at an earlier step: a few words of its name are enough.
+- A step written exactly like another one is that step (paths join there).
+- "-> <step>" under any step is an arrow from it instead of the arrow to the next line; "/stop" under it: no arrow.
+- Other lines under a step (not a question) are a more detailed flowchart opened from it, written the same way.
 - A step can start with its kind: /start, /end, /process, /decision, /io, /data, /external, /sub. Otherwise the first
-  step is the start, a step nothing leaves is an end, and "?" or two or more arrows make a decision.
+  step is the start, a step nothing leaves is an end, and "?" or two or more branches make a question.
 - "Step — explanation" gives the step an explanation; [[Concept]] links the step to a concept, and "Step · [[Concept]]"
   links it without putting the name in the step.
+- The first way of writing them still reads the same: "yes: <step>" / "→ <step>" under a step.
 
-The text is the only source: saving the page rebuilds the flowchart, keeping each step (and its recall history and
-position) by the line it was written on.
+The text is the only source: saving rebuilds the flowchart, keeping each step's record (its recall history and
+position) by its name, and by the line it's on when it was reworded (see match_steps).
 """
 
 import re
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import models
@@ -36,6 +41,10 @@ from . import models
 FLOWCHART_LINE = re.compile(r"^\s*flowchart::\s*(.*?)\s*$", re.I)
 STEP_TYPE = re.compile(r"^/(start|end|process|decision|io|data|external|sub)(?:\s+|$)(.*)$", re.I | re.S)
 ARROW = re.compile(r"^(?:→|->)\s*(.+)$")
+CHAIN = re.compile(r"\s*(?:->|→)\s*")
+BACK = re.compile(r"^back\s+to\s+(.+)$", re.I)
+# Under a question: "yes -> …", "PASS (success) -> …".
+LABELLED = re.compile(r"^([^:\[\]→>]{1,40}?)\s*(?:->|→)\s*(.+)$")
 BRANCH = re.compile(r"^([^:\[\]/→]{1,40}):\s+(.+)$")
 STOP = re.compile(r"^/stop\s*$", re.I)
 ATTACHED = re.compile(r"\s+·\s+\[\[c:(\d+)\]\]\s*$")
@@ -73,21 +82,22 @@ def flowchart_name(text: str) -> str | None:
 
 
 @dataclass
-class Branch:
-    block_id: str
-    label: str | None
-    edge_type: str
-    target: str
+class Node:
+    """A step: kept by key, the line it's written on (with "#n" for the nth step of a chain on that line)."""
+
+    key: str
+    text: str
+    kind: str | None = None
+    branches: int = 0
+    stop: bool = False
+    detail: "Graph | None" = None
 
 
 @dataclass
-class Step:
-    block_id: str
-    text: str
-    kind: str | None = None
-    branches: list[Branch] = field(default_factory=list)
-    stop: bool = False
-    detail: list["Step"] = field(default_factory=list)
+class Graph:
+    nodes: list[Node] = field(default_factory=list)
+    # (from, to, edge type, label), by index into nodes.
+    edges: list[tuple[int, int, str, str | None]] = field(default_factory=list)
 
 
 def _groups(blocks: list[dict], depth: int) -> list[tuple[dict, list[dict]]]:
@@ -102,45 +112,129 @@ def _groups(blocks: list[dict], depth: int) -> list[tuple[dict, list[dict]]]:
     return groups
 
 
-def parse_steps(blocks: list[dict], depth: int) -> list[Step]:
-    """The steps written at depth (with what's under each), as parsed from a flowchart's lines."""
-    steps = []
-    for block, under in _groups(blocks, depth):
-        text = (block.get("text") or "").strip()
-        if not text:
-            continue
+def _is_question(node: Node) -> bool:
+    return node.kind == "decision" or node.text.rstrip().endswith("?")
+
+
+def parse_graph(blocks: list[dict], depth: int, plain=lambda text: text) -> Graph:
+    """The flowchart written in these lines (its steps at depth). plain turns a step's text into its name, for
+    matching "back to …" and steps written twice."""
+    graph = Graph()
+
+    def add(key: str, text: str) -> int:
         kind = None
         typed = STEP_TYPE.match(text)
         if typed:
             kind, text = TYPE_FOR_WORD[typed.group(1).lower()], typed.group(2).strip()
-        step = Step(block_id=block["id"], text=text, kind=kind)
-        detail_lines: list[dict] = []
-        for child, child_under in _groups(under, depth + 1):
+        graph.nodes.append(Node(key, text, kind))
+        return len(graph.nodes) - 1
+
+    def name(index: int) -> str:
+        return plain(graph.nodes[index].text).casefold()
+
+    def exact(text: str) -> int | None:
+        wanted = plain(STEP_TYPE.sub(lambda match: match.group(2), text.strip())).casefold()
+        return next((index for index in range(len(graph.nodes)) if name(index) == wanted), None)
+
+    def loose(text: str) -> int | None:
+        """"back to middle": the step with that name, else the first whose name starts with or contains the words."""
+        found = exact(text)
+        if found is not None:
+            return found
+        wanted = plain(text.strip()).casefold()
+        if len(wanted) < 3:
+            return None
+        for test in (lambda item: item.startswith(wanted), lambda item: wanted in item):
+            found = next((index for index in range(len(graph.nodes)) if test(name(index))), None)
+            if found is not None:
+                return found
+        return None
+
+    def link(source: int | None, target: int, edge_type: str = "normal", label: str | None = None) -> None:
+        if source is not None and source != target:
+            graph.edges.append((source, target, edge_type, label))
+
+    def branch(source: int, key: str, label: str | None, edge_type: str, rest: str, under: list[dict], level: int, old: bool) -> None:
+        """An arrow out of source, then the steps chained after it, then what's indented under the last of them."""
+        graph.nodes[source].branches += 1
+        current: int | None = source
+        for position, part in enumerate(item for item in CHAIN.split(rest) if item.strip()):
+            back = BACK.match(part)
+            target = loose(back.group(1)) if back else loose(part) if old and position == 0 else exact(part)
+            if target is None:
+                target = add(key if position == 0 else f"{key}#{position}", back.group(1) if back else part)
+            link(current, target, edge_type, label)
+            edge_type, label = "normal", None
+            current = None if back else target
+            if back:
+                break
+        if current is not None and under:
+            children(current, under, level + 1)
+
+    def children(owner: int, under: list[dict], level: int) -> None:
+        """What's written under a step: its branches, /stop, or (anything else) a more detailed flowchart."""
+        detail: list[dict] = []
+        for child, child_under in _groups(under, level):
             line = (child.get("text") or "").strip()
             if not line:
                 continue
             if STOP.match(line):
-                step.stop = True
+                graph.nodes[owner].stop = True
                 continue
             if not STEP_TYPE.match(line):
-                arrow, branch = ARROW.match(line), BRANCH.match(line)
-                if arrow or branch:
-                    label, edge_type = arrow_parts(branch.group(1).strip() if branch and not arrow else None)
-                    target = (arrow.group(1) if arrow else branch.group(2)).strip()
-                    step.branches.append(Branch(child["id"], label, edge_type, target))
+                lead, old, labelled = ARROW.match(line), BRANCH.match(line), LABELLED.match(line)
+                if lead:
+                    branch(owner, child["id"], None, "normal", lead.group(1), child_under, level, old=True)
                     continue
-            detail_lines += [child, *child_under]
-        step.detail = parse_steps(detail_lines, depth + 1)
-        steps.append(step)
-    return steps
+                if old and not labelled:
+                    label, edge_type = arrow_parts(old.group(1).strip())
+                    branch(owner, child["id"], label, edge_type, old.group(2), child_under, level, old=True)
+                    continue
+                if labelled and _is_question(graph.nodes[owner]):
+                    label, edge_type = arrow_parts(labelled.group(1).strip())
+                    branch(owner, child["id"], label, edge_type, labelled.group(2), child_under, level, old=False)
+                    continue
+            detail += [child, *child_under]
+        if detail:
+            graph.nodes[owner].detail = parse_graph(detail, level, plain)
+
+    # First every step written on the lines themselves (so a branch can point at one written further down)...
+    rows = []
+    for block, under in _groups(blocks, depth):
+        text = (block.get("text") or "").strip()
+        if not text:
+            continue
+        parts: list[int | str] = []
+        for position, part in enumerate(item for item in CHAIN.split(text) if item.strip()):
+            back = BACK.match(part)
+            if back:
+                parts.append(back.group(1))  # a step's name to point back at
+                break
+            parts.append(add(block["id"] if position == 0 else f"{block['id']}#{position}", part))
+        rows.append((under, parts))
+    # ...then the arrows: line to line, along each chain, and the branches under each line.
+    previous: int | None = None
+    for under, parts in rows:
+        current = previous
+        for part in parts:
+            target = loose(part) if isinstance(part, str) else part
+            if target is None:
+                continue
+            link(current, target)
+            current = None if isinstance(part, str) else target
+        if current is not None and under:
+            children(current, under, depth + 1)
+        node = graph.nodes[current] if current is not None else None
+        previous = current if node is not None and not node.branches and not node.stop else None
+    return graph
 
 
-def parse_page(blocks: list[dict]) -> list[tuple[str, str, list[Step]]]:
-    """Every flowchart on a page: (its line's block id, its name, its steps)."""
+def parse_page(blocks: list[dict], plain=lambda text: text) -> list[tuple[str, str, Graph]]:
+    """Every flowchart on a page: (its line's block id, its name, its steps and arrows)."""
     found = []
     for index, block in enumerate(blocks):
-        name = flowchart_name(block.get("text", ""))
-        if name is None:
+        title = flowchart_name(block.get("text", ""))
+        if title is None:
             continue
         depth = block.get("depth", 0)
         under = []
@@ -148,7 +242,7 @@ def parse_page(blocks: list[dict]) -> list[tuple[str, str, list[Step]]]:
             if later.get("depth", 0) <= depth:
                 break
             under.append(later)
-        found.append((block["id"], name, parse_steps(under, depth + 1)))
+        found.append((block["id"], title, parse_graph(under, depth + 1, plain)))
     return found
 
 
@@ -192,19 +286,6 @@ def _plain(db: Session, text: str) -> str:
     return step_fields(db, STEP_TYPE.sub(lambda match: match.group(2), text.strip()))[0]
 
 
-def _resolve(target: str, labels: list[tuple[str, int]]) -> int | None:
-    """The step a branch points at: the one with that text, else the first that starts with it."""
-    wanted = target.strip().casefold()
-    for label, index in labels:
-        if label.casefold() == wanted:
-            return index
-    if len(wanted) >= 3:
-        for label, index in labels:
-            if label.casefold().startswith(wanted):
-                return index
-    return None
-
-
 @dataclass
 class Owner:
     """What a flowchart is written in: a concept page (column "concept_id") or a note ("note_id")."""
@@ -214,61 +295,142 @@ class Owner:
     name: str
 
 
-def _sync_chart(db: Session, owner: Owner, block_id: str, name: str, steps: list[Step], folder_id: int | None, kept: set[int], detail: bool = False) -> models.Flowchart:
-    chart = db.query(models.Flowchart).filter(getattr(models.Flowchart, owner.column) == owner.id, models.Flowchart.source_block_id == block_id).first()
+def line_of(key: str) -> str:
+    """The line a step is written on, from its key ("line#2": the third step chained on it)."""
+    return key.split("#", 1)[0]
+
+
+def match_steps(existing: list[tuple[str, str]], steps: list[tuple[str, str]]) -> dict[int, int]:
+    """Which existing step (key, label) each written step (key, label) is, by index. A step is the one with its name:
+    in the same place, else on the same line, else on another line (it was moved). What's left on a line was reworded:
+    in order when as many steps are left as were there, else the most alike."""
+    found: dict[int, int] = {}
+    free = list(range(len(existing)))
+
+    def take(same) -> None:
+        for index, step in enumerate(steps):
+            if index not in found:
+                old = next((item for item in free if same(existing[item], step)), None)
+                if old is not None:
+                    found[index] = old
+                    free.remove(old)
+
+    def named(old, new) -> bool:
+        return old[1].casefold() == new[1].casefold()
+
+    take(lambda old, new: named(old, new) and old[0] == new[0])
+    take(lambda old, new: named(old, new) and line_of(old[0]) == line_of(new[0]))
+    take(named)
+    for line in dict.fromkeys(line_of(key) for key, _label in steps):
+        written = [index for index, step in enumerate(steps) if index not in found and line_of(step[0]) == line]
+        before = [item for item in free if line_of(existing[item][0]) == line]
+        if len(written) == len(before):
+            pairs = list(zip(written, before))
+        else:
+            alike = sorted(
+                ((SequenceMatcher(None, existing[old][1].casefold(), steps[new][1].casefold()).ratio(), new, old) for new in written for old in before),
+                key=lambda item: -item[0],
+            )
+            pairs, used = [], set()
+            for ratio, new, old in alike:
+                if ratio >= 0.5 and ("new", new) not in used and ("old", old) not in used:
+                    pairs.append((new, old))
+                    used |= {("new", new), ("old", old)}
+        for new, old in pairs:
+            found[new] = old
+            free.remove(old)
+    return found
+
+
+def _next_id(db: Session, table, *references) -> int:
+    """An id no row has and nothing refers to: SQLite hands out a deleted step's id again, and its recall history
+    with it."""
+    highest = [db.execute(select(func.max(column))).scalar() for column in (table.c.id, *references)]
+    return max((value for value in highest if value is not None), default=0) + 1
+
+
+def _revive(db: Session, chart: models.Flowchart) -> None:
+    """Takes a flowchart whose text is still there back out of Trash (with the steps and arrows trashed with it)."""
+    batch = chart.trash_batch_id
+    chart.deleted_at, chart.trash_batch_id = None, None
+    for model in (models.FlowNode, models.FlowEdge):
+        for row in db.query(model).execution_options(include_deleted=True).filter(model.flowchart_id == chart.id, model.trash_batch_id == batch):
+            row.deleted_at, row.trash_batch_id = None, None
+    db.flush()
+    db.expire(chart)
+
+
+def _sync_chart(db: Session, owner: Owner, block_id: str, name: str, graph: Graph, folder_id: int | None, kept: set[int], detail_of: models.FlowNode | None = None) -> models.Flowchart:
+    """Builds one flowchart from its text. detail_of: the step it's the detailed flowchart of (None: a /flowchart line)."""
+    written_here = db.query(models.Flowchart).execution_options(include_deleted=True).filter(getattr(models.Flowchart, owner.column) == owner.id)
+    if detail_of is None:
+        written_here = written_here.filter(models.Flowchart.source_block_id == block_id)
+    else:
+        written_here = written_here.filter(models.Flowchart.id == detail_of.child_flowchart_id)
+    found = [item for item in written_here.order_by(models.Flowchart.id) if item.id not in kept]
+    chart = next((item for item in found if item.deleted_at is None), found[0] if found else None)
     if chart is None:
-        chart = models.Flowchart(name=name[:140] or owner.name, description="", folder_id=folder_id, source_block_id=block_id, **{owner.column: owner.id})
+        chart = models.Flowchart(
+            id=_next_id(db, models.Flowchart.__table__, models.RecallFlowchart.__table__.c.flowchart_id),
+            name=name[:140] or owner.name, description="", folder_id=folder_id, source_block_id=block_id, **{owner.column: owner.id},
+        )
         db.add(chart)
         db.flush()
     else:
+        if chart.deleted_at is not None:
+            _revive(db, chart)
         # A /flowchart line names its flowchart; a detailed one keeps the name it was given (its step's, at first).
-        chart.folder_id = folder_id
-        if not detail:
+        chart.folder_id, chart.source_block_id = folder_id, block_id
+        if detail_of is None:
             chart.name = name[:140] or owner.name
     kept.add(chart.id)
 
-    # The steps, then the new steps that branches point at; each kept by the line it's written on.
-    specs: list[tuple[str, str, str | None]] = [(step.block_id, step.text, step.kind) for step in steps]
-    labels = [(step_fields(db, step.text)[0], index) for index, step in enumerate(steps)]
-    arrows: list[tuple[int, int, str, str | None]] = []
-    for index, step in enumerate(steps):
-        for branch in step.branches:
-            target = _resolve(_plain(db, branch.target), labels)
-            if target is None:
-                typed = STEP_TYPE.match(branch.target)
-                specs.append((branch.block_id, typed.group(2) if typed else branch.target, TYPE_FOR_WORD[typed.group(1).lower()] if typed else None))
-                target = len(specs) - 1
-                labels.append((_plain(db, branch.target), target))
-            if target != index:
-                arrows.append((index, target, branch.edge_type, branch.label))
-        if not step.branches and not step.stop and index + 1 < len(steps):
-            arrows.append((index, index + 1, "normal", None))
-
-    existing = {node.source_block_id: node for node in chart.nodes if node.source_block_id}
+    fields = [step_fields(db, step.text) for step in graph.nodes]
+    before = [node for node in chart.nodes if node.source_block_id]
+    matched = match_steps([(node.source_block_id, node.label) for node in before], [(step.key, label) for step, (label, _why, _concept) in zip(graph.nodes, fields)])
+    existing = {index: before[old] for index, old in matched.items()}
+    staying = {node.id for node in existing.values()}
     for node in list(chart.nodes):
-        if node.source_block_id not in {spec[0] for spec in specs}:
+        if node.id not in staying:
             db.delete(node)
-    for edge in list(chart.edges):
-        db.delete(edge)
     db.flush()
+
+    # Keep unchanged arrows: their IDs are part of the frontend's layout signature.
+    from sqlalchemy import inspect
+
+    existing_edges = defaultdict(deque)
+    for edge in chart.edges:
+        if not inspect(edge).deleted:
+            existing_edges[(edge.source_node_id, edge.target_node_id, edge.edge_type, edge.label)].append(edge)
+    outgoing = Counter(source for source, _target, _kind, _label in graph.edges)
 
     nodes: list[models.FlowNode] = []
-    for index, (source, text, kind) in enumerate(specs):
-        label, explanation, concept_id = step_fields(db, text)
-        written = len(steps[index].branches) if index < len(steps) else 0
-        out = sum(1 for arrow in arrows if arrow[0] == index)
-        node_type = kind or infer_kind(label, index, written, out)
-        node = existing.get(source)
+    for index, step in enumerate(graph.nodes):
+        label, explanation, concept_id = fields[index]
+        out = outgoing[index]
+        node_type = step.kind or infer_kind(label, index, step.branches, out)
+        node = existing.get(index)
         if node is None:
-            node = models.FlowNode(flowchart_id=chart.id, label=label, source_block_id=source)
+            node = models.FlowNode(
+                id=_next_id(db, models.FlowNode.__table__, models.FlowNodeMemory.__table__.c.node_id, models.FlowNodeMemoryEvent.__table__.c.node_id),
+                flowchart_id=chart.id, label=label, source_block_id=step.key, node_type=node_type,
+            )
             db.add(node)
+            db.flush()
+        node.source_block_id = step.key
         node.label, node.description, node.concept_id, node.node_type = label, explanation, concept_id, node_type
-        detail = steps[index].detail if index < len(steps) else []
-        node.child_flowchart_id = _sync_chart(db, owner, source, label, detail, folder_id, kept, detail=True).id if detail else None
+        node.child_flowchart_id = _sync_chart(db, owner, step.key, label, step.detail, folder_id, kept, detail_of=node).id if step.detail and step.detail.nodes else None
         nodes.append(node)
     db.flush()
-    for source, target, edge_type, label in arrows:
-        db.add(models.FlowEdge(flowchart_id=chart.id, source_node_id=nodes[source].id, target_node_id=nodes[target].id, edge_type=edge_type, label=label))
+    for source, target, edge_type, label in graph.edges:
+        key = (nodes[source].id, nodes[target].id, edge_type, label)
+        if existing_edges[key]:
+            existing_edges[key].popleft()
+        else:
+            db.add(models.FlowEdge(flowchart_id=chart.id, source_node_id=key[0], target_node_id=key[1], edge_type=edge_type, label=label))
+    for remaining in existing_edges.values():
+        for edge in remaining:
+            db.delete(edge)
     db.flush()
     return chart
 
@@ -277,8 +439,8 @@ def _sync_owner(db: Session, owner: Owner, blocks: list[dict], folder_id: int | 
     """Makes the flowcharts written in a page or note match its /flowchart blocks: new ones made, changed ones
     rebuilt, ones whose lines are gone deleted (undo brings them back)."""
     kept: set[int] = set()
-    for block_id, name, steps in parse_page(blocks):
-        _sync_chart(db, owner, block_id, name, steps, folder_id, kept)
+    for block_id, name, graph in parse_page(blocks, lambda text: _plain(db, text)):
+        _sync_chart(db, owner, block_id, name, graph, folder_id, kept)
     for chart in db.query(models.Flowchart).filter(getattr(models.Flowchart, owner.column) == owner.id).all():
         if chart.id not in kept:
             db.query(models.FlowNode).filter(models.FlowNode.child_flowchart_id == chart.id).update({"child_flowchart_id": None}, synchronize_session=False)

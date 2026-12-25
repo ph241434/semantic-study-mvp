@@ -167,6 +167,9 @@ export function flowchartLine(text: string): string | null {
   return STORED_FLOWCHART.test(text) ? text.replace(STORED_FLOWCHART, '').trim() : null;
 }
 
+/** The line a flowchart step is written on, from its key ("line#2" is the third step chained on it). */
+export const stepLine = (key: string) => key.split('#', 1)[0];
+
 /** The index of the flowchart line a line is written under (its steps, arrows, details), or null. */
 export function flowchartOwner(blocks: readonly NoteBlock[], index: number): number | null {
   let depth = blocks[index]?.depth ?? 0;
@@ -420,4 +423,66 @@ export function plainName(text: string, byId: ReadonlyMap<number, Concept>): str
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 140);
+}
+
+
+/**
+ * A flowchart line split for colouring, the way a code editor colours syntax: the branch label of a question's branch
+ * ("yes ->", "FAIL (failure) ->", or the older "yes:"), each arrow, and "back to …" with the step it points at.
+ * branch: the line is a branch of a question (its parent line ends in "?"), so a leading "label ->" is a label.
+ */
+export type FlowToken =
+  | { kind: 'text'; text: string }
+  | { kind: 'arrow'; text: string }
+  | { kind: 'label'; text: string; tone: 'yes' | 'no' | 'retry' | 'other' }
+  | { kind: 'back'; text: string; target: string };
+
+const FLOW_ARROW = /(\s*(?:->|→)\s*)/;
+const BRANCH_LABEL = /^([^:[\]→>]{1,40}?)(\s*(?:->|→)\s*|:\s+)/;
+const ARROW_KIND = /\((yes|no|success|failure|retry|normal)\)\s*$/i;
+
+function tone(label: string): 'yes' | 'no' | 'retry' | 'other' {
+  const word = (ARROW_KIND.exec(label)?.[1] ?? label).trim().toLowerCase();
+  return word === 'yes' || word === 'success' ? 'yes' : word === 'no' || word === 'failure' ? 'no' : word === 'retry' ? 'retry' : 'other';
+}
+
+export function flowTokens(text: string, branch: boolean): FlowToken[] {
+  const tokens: FlowToken[] = [];
+  let rest = text;
+  const label = branch ? BRANCH_LABEL.exec(rest) : null;
+  if (label) {
+    tokens.push({ kind: 'label', text: label[1], tone: tone(label[1]) });
+    tokens.push(/:\s+$/.test(label[2]) ? { kind: 'text', text: label[2] } : { kind: 'arrow', text: label[2] });
+    rest = rest.slice(label[0].length);
+  }
+  for (const part of rest.split(FLOW_ARROW)) {
+    if (!part) continue;
+    if (FLOW_ARROW.test(part) && /^\s*(?:->|→)\s*$/.test(part)) { tokens.push({ kind: 'arrow', text: part }); continue; }
+    const back = /^(\s*)(back\s+to)(\s+)(.+)$/i.exec(part);
+    if (back) {
+      if (back[1]) tokens.push({ kind: 'text', text: back[1] });
+      tokens.push({ kind: 'back', text: `${back[2]}${back[3]}`, target: back[4] });
+    } else tokens.push({ kind: 'text', text: part });
+  }
+  return tokens;
+}
+
+/** The names of the steps written in a flowchart's lines (for checking that each "back to …" finds one). */
+export function flowStepNames(texts: string[]): string[] {
+  const names: string[] = [];
+  for (const text of texts) {
+    for (const token of flowTokens(text, true)) {
+      if (token.kind === 'text' && token.text.trim() && !/^\s*:\s*$/.test(token.text)) {
+        names.push(token.text.replace(/^\/(start|end|process|decision|io|data|external|sub)\s+/i, '').replace(/\[\[|\]\]/g, '').replace(/\s+—\s+.*$/, '').trim().toLowerCase());
+      }
+    }
+  }
+  return names.filter(Boolean);
+}
+
+/** Whether "back to <words>" finds a step: one with that name, or whose name starts with or contains the words. */
+export function findsStep(words: string, names: string[]): boolean {
+  const wanted = words.replace(/\[\[|\]\]/g, '').trim().toLowerCase();
+  if (names.includes(wanted)) return true;
+  return wanted.length >= 3 && names.some((name) => name.startsWith(wanted) || name.includes(wanted));
 }

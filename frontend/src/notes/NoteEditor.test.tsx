@@ -30,6 +30,43 @@ function type(value: string) {
 }
 
 describe('NoteEditor', () => {
+  it('saves outlines in order when an earlier request is slow, even after leaving the editor', async () => {
+    let finishFirst!: () => void;
+    let finishSecond!: () => void;
+    vi.mocked(api.updateNote).mockImplementationOnce(() => new Promise((resolve) => { finishFirst = () => resolve(note()); }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = () => resolve(note()); }));
+    const { unmount } = setup([block('a', 'Original')]);
+    fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!);
+    type('First change'); await flush();
+    type('Newest change'); await flush();
+    expect(api.updateNote).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => { finishFirst(); });
+    expect(api.updateNote).toHaveBeenCalledTimes(2);
+    expect(savedBlocks()?.[0].text).toBe('Newest change');
+    await act(async () => { finishSecond(); });
+  });
+
+  it('does not promote a branch when flushing its note fails, and can retry the save later', async () => {
+    vi.mocked(api.updateNote).mockRejectedValue(new Error('Backend disconnected'));
+    const onPromote = vi.fn();
+    const { props } = setup([
+      { ...block('a', 'Queue concept{}'), kind: 'send', style: 'text' },
+      { ...block('b', 'Stores the next work', 1), style: 'text' },
+      { ...block('c', 'Another line'), style: 'text' },
+    ], { freeText: true, onPromote });
+    fireEvent.mouseDown(bullets()[1].querySelector('.note-text')!);
+    type('A changed explanation');
+    await act(async () => { fireEvent.mouseDown(bullets()[2].querySelector('.note-text')!); });
+    expect(onPromote).not.toHaveBeenCalled();
+    expect(props.onError).toHaveBeenCalledWith('Backend disconnected');
+    vi.mocked(api.updateNote).mockResolvedValue(note());
+    type('A later edit');
+    await flush();
+    expect(savedBlocks()?.[1].text).toBe('A changed explanation');
+    expect(savedBlocks()?.[2].text).toBe('A later edit');
+    expect(props.onError).toHaveBeenLastCalledWith(null);
+  });
   beforeEach(() => {
     vi.useFakeTimers();
     vi.mocked(api.updateNote).mockImplementation(async () => note());
@@ -479,6 +516,63 @@ describe('NoteEditor', () => {
     });
   });
 
+  describe('not losing what you write', () => {
+    const elsewhere = () => Object.assign(new Error('Changed'), { status: 409, detail: { code: 'changed_elsewhere' } });
+    const startTyping = (value: string) => { fireEvent.mouseDown(bullets()[0].querySelector('.note-text')!); type(value); };
+    const closing = () => { const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; };
+
+    it('saves at once when the tab closes or is hidden, asking first only when that save may not make it', async () => {
+      setup([block('a', 'Before')]);
+      startTyping('Last words');
+      expect(closing()).toBe(false);
+      expect(savedBlocks()).toEqual([block('a', 'Last words')]);
+      await flush();
+      expect(api.updateNote).toHaveBeenCalledTimes(1); // the usual pause has nothing left to save
+
+      type('Then this');
+      window.dispatchEvent(new Event('pagehide'));
+      expect(savedBlocks()).toEqual([block('a', 'Then this')]);
+      type('And this'); // while that save is still on its way
+      expect(closing()).toBe(true);
+      await flush();
+      expect(savedBlocks()).toEqual([block('a', 'And this')]);
+
+      vi.mocked(api.updateNote).mockRejectedValue(new Error('Cannot reach the local API'));
+      type('Offline');
+      await flush();
+      expect(closing()).toBe(true); // it couldn't be saved
+    });
+
+    it('sends the version it was edited from, and lets you choose when the note changed somewhere else', async () => {
+      const onReload = vi.fn();
+      const onError = vi.fn();
+      vi.mocked(api.updateNote).mockResolvedValueOnce({ ...note(), version: 'v2' });
+      const { unmount } = setup([], { note: { ...note([block('a', 'Before')]), version: 'v1' } as never, onReload, onError });
+      startTyping('First');
+      await flush();
+      type('Second');
+      vi.mocked(api.updateNote).mockRejectedValueOnce(elsewhere());
+      await flush();
+      expect(vi.mocked(api.updateNote).mock.calls.map((call) => call[1].base)).toEqual(['v1', 'v2']);
+      expect(screen.getByRole('alert')).toHaveTextContent('changed somewhere else');
+      expect(onError).not.toHaveBeenCalledWith(expect.any(String));
+      expect(input()).toHaveValue('Second'); // nothing you wrote is gone
+
+      type('Second, and more');
+      await flush();
+      expect(api.updateNote).toHaveBeenCalledTimes(2); // it waits for your choice
+      fireEvent.click(screen.getByRole('button', { name: 'Show the other one' }));
+      expect(onReload).toHaveBeenCalledTimes(1);
+
+      vi.mocked(api.updateNote).mockResolvedValueOnce({ ...note(), version: 'v4' });
+      fireEvent.click(screen.getByRole('button', { name: 'Keep this one' }));
+      await flush();
+      expect(vi.mocked(api.updateNote).mock.calls.at(-1)?.[1]).toEqual({ blocks: [block('a', 'Second, and more')] }); // replaces it
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      unmount();
+    });
+  });
+
   describe('the / menu', () => {
     const menu = () => screen.queryByRole('listbox', { name: 'Commands' });
 
@@ -521,6 +615,21 @@ describe('NoteEditor', () => {
       expect(input()).not.toHaveClass('note-input-overlaid');
       type('Runs on a /li');
       expect(pending()).toBe('/li');
+    });
+
+    it('colours a flowchart like code, shows -> as →, marks a back to that finds nothing, and indents after a question', () => {
+      setup([{ ...block('f', 'flowchart:: Search'), style: 'text' }, { ...block('a', 'Look at the middle', 1), style: 'text' }, { ...block('q', 'Is it the target?', 1), style: 'text' },
+        { ...block('y', 'yes -> Found it', 2), style: 'text' }, { ...block('n', 'no -> Step left -> back to nowhere', 2), style: 'text' }],
+      { freeText: true, renderFlowchart: (_lineId, editLine) => <button type="button" data-testid="drawing" onClick={() => editLine('q')} /> });
+      fireEvent.click(screen.getByTestId('drawing'));
+      const yes = bullets()[3];
+      expect(yes.querySelector('.flow-token-label.flow-token-yes')).toHaveTextContent('yes');
+      expect(yes.querySelector('.flow-token-arrow')).toHaveTextContent('→');
+      expect(bullets()[4].querySelector('.flow-token-missing')).toHaveTextContent('nowhere'); // lint: no such step
+      expect(yes).toHaveClass('note-block-flow');
+      // Enter at the end of the question: the new line goes one level in, for its branches.
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      expect(bullets()[3]).toHaveAttribute('aria-level', '3');
     });
 
     it('draws a flowchart in place of its step lines while none of them is edited', () => {

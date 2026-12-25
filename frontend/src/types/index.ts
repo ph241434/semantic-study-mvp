@@ -24,6 +24,8 @@ export type Concept = {
   review_interval_days: number;
   /** The concept's own page; description is derived from its first bullet. */
   blocks?: NoteBlock[] | null;
+  /** Which version of the page this is; sent back when saving it. */
+  version?: string | null;
 };
 
 export type Relationship = {
@@ -318,7 +320,8 @@ export type Note = {
   is_new?: boolean;
 };
 
-export type NoteDetail = Note & { blocks: NoteBlock[] };
+/** version: which version of the outline this is; sent back when saving it. */
+export type NoteDetail = Note & { blocks: NoteBlock[]; version?: string | null };
 
 export type PromoteKind = 'concept' | 'note' | 'concept_addition' | 'flowchart';
 /** Without a folder, auto files it by its connections (the default); auto false means the Inbox. */

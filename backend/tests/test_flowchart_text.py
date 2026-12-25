@@ -176,3 +176,42 @@ def test_a_flowchart_written_in_a_note_is_built_there_and_mentions_list_it_once(
     # Removing the block removes the flowchart.
     client.patch(f"/notes/{note['id']}", json={"blocks": [line("s", "Shortest paths today")]}, headers=OWNER)
     assert [item for item in client.get("/flowcharts").json() if item["note_id"] == note["id"]] == []
+
+
+def test_chains_nested_branches_and_back_to(client: TestClient):
+    page = concept(client, "Binary search")
+    save(client, page["id"], [
+        line("f", "flowchart:: Binary search"),
+        line("a", "Set low and high to the ends -> Look at the middle", 1),
+        line("q", "Is it the target?", 1),
+        line("y", "yes -> Found it", 2),
+        line("n", "no -> Target smaller?", 2),
+        line("ny", "yes -> Move high below the middle -> back to middle", 3),
+        line("nn", "no -> Move low above the middle -> back to middle", 3),
+    ])
+    [chart] = charts_of(client, page["id"])
+    nodes, edges = shape(detail(client, chart["id"]))
+    assert nodes == sorted([
+        ("Set low and high to the ends", "start"), ("Look at the middle", "process"), ("Is it the target?", "decision"),
+        ("Found it", "end"), ("Target smaller?", "decision"), ("Move high below the middle", "process"), ("Move low above the middle", "process"),
+    ])
+    assert sorted(edges) == sorted([
+        ("Set low and high to the ends", "Look at the middle", "normal", None),
+        ("Look at the middle", "Is it the target?", "normal", None),
+        ("Is it the target?", "Found it", "yes", "yes"),
+        ("Is it the target?", "Target smaller?", "no", "no"),
+        ("Target smaller?", "Move high below the middle", "yes", "yes"),
+        ("Target smaller?", "Move low above the middle", "no", "no"),
+        ("Move high below the middle", "Look at the middle", "normal", None),  # back to middle
+        ("Move low above the middle", "Look at the middle", "normal", None),
+    ])
+    # Rewording a chain keeps its steps (recall history) by the line and the place in it.
+    ids = {node["label"]: node["id"] for node in detail(client, chart["id"])["nodes"]}
+    save(client, page["id"], [
+        line("f", "flowchart:: Binary search"),
+        line("a", "Set low and high to the ends -> Look in the middle", 1),
+        line("q", "Is it the target?", 1),
+        line("y", "yes -> Found it", 2),
+    ])
+    after = {node["label"]: node["id"] for node in detail(client, chart["id"])["nodes"]}
+    assert after["Look in the middle"] == ids["Look at the middle"]

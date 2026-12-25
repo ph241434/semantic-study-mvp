@@ -269,6 +269,11 @@ def trash(db, kind: str, item_id: int):
     db.flush()
     records = [item]
     chart_ids = {item_id} if kind == "flowchart" else set()
+    if kind in ("note", "concept"):
+        # The flowcharts written in it go with it, and come back with it.
+        written = db.query(models.Flowchart).filter((models.Flowchart.note_id if kind == "note" else models.Flowchart.concept_id) == item_id).all()
+        records.extend(written)
+        chart_ids = {chart.id for chart in written}
     if kind == "folder":
         entries = db.query(models.KnowledgeEntry).execution_options(include_deleted=True).filter(models.KnowledgeEntry.deleted_at.is_(None)).all()
         ids = {item_id}
@@ -279,6 +284,10 @@ def trash(db, kind: str, item_id: int):
             ids.update(children)
         records = [entry for entry in entries if entry.id in ids]
         charts = db.query(models.Flowchart).filter(models.Flowchart.folder_id.in_(ids)).all()
+        for chart in charts:
+            if chart.concept_id is not None or chart.note_id is not None:
+                chart.folder_id = None  # written on a page that isn't going to Trash: it stays with its text
+        charts = [chart for chart in charts if chart.concept_id is None and chart.note_id is None]
         records.extend(charts)
         records.extend(db.query(models.Note).filter(models.Note.folder_id.in_(ids)).all())
         chart_ids = {chart.id for chart in charts}

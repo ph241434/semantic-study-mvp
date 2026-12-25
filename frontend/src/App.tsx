@@ -23,6 +23,7 @@ const INITIAL_SCREEN: Screen = { mode: 'flowchart' };
 function App() {
   const [entries, setEntries] = useState<KnowledgeEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [screen, setScreen] = useState<Screen>(INITIAL_SCREEN);
   const [dialog, setDialog] = useState<'search' | 'trash' | 'help' | 'settings' | 'commands' | null>(() => shouldOpenHelp() ? 'help' : null);
   const [searchTarget, setSearchTarget] = useState<{ flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; conceptId?: number; requestId: number }>();
@@ -43,7 +44,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [connectionAttempt]);
 
   useEffect(() => {
     let active = true;
@@ -117,7 +118,10 @@ function App() {
   }
 
   if (error) {
-    return <p className="proto-status proto-status-error">{error}</p>;
+    return <main className="connection-error" role="alert">
+      <p className="proto-status proto-status-error">{error}</p>
+      <button type="button" className="flow-btn" onClick={() => { setError(null); setConnectionAttempt((attempt) => attempt + 1); }}>Retry connection</button>
+    </main>;
   }
 
   if (!entries) {

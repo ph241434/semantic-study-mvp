@@ -1,7 +1,16 @@
-from datetime import date, datetime
-from typing import Literal
+from datetime import date, datetime as _datetime, timezone
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_serializer
+
+
+def _utc(value: _datetime) -> _datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+# Times are stored in UTC, and SQLite gives them back without saying so. Every time sent out names its zone: without
+# it a browser reads a time as local, which puts an evening's note on the next day.
+datetime = Annotated[_datetime, AfterValidator(_utc)]
 
 
 CONCEPT_TYPES = {
@@ -187,6 +196,8 @@ class WorkspaceConceptUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=140)
     concept_type: str | None = None
     blocks: list[NoteBlock] | None = Field(default=None, max_length=5_000)
+    # The version these blocks were edited from: refused if the page has changed since. Without it, they just replace it.
+    base: str | None = None
 
     @field_validator("name", mode="before")
     @classmethod
@@ -226,6 +237,8 @@ class ConceptRead(ConceptBase):
     last_reviewed_at: datetime | None
     next_review_at: datetime | None
     review_interval_days: int
+    # Which version of the page this is; sent back when saving it (see page_version).
+    version: str | None = None
     # The concept's own page (see concept_service); description is derived from it. None in a list loaded without
     # pages (?pages=false): the page is fetched when the concept is opened.
     blocks: list[NoteBlock] | None = []
@@ -633,6 +646,8 @@ class NoteUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=140)
     blocks: list[NoteBlock] | None = Field(default=None, max_length=5_000)
+    # The version these blocks were edited from: refused if the note has changed since. Without it, they just replace it.
+    base: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -668,6 +683,8 @@ class NoteRead(BaseModel):
 
 class NoteDetail(NoteRead):
     blocks: list[NoteBlock]
+    # Which version of the outline this is; sent back when saving it (see page_version).
+    version: str | None = None
 
 
 class JournalToday(BaseModel):

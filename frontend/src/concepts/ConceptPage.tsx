@@ -11,7 +11,9 @@ type Props = {
   concept: Concept;
   concepts: Concept[];
   relationships: Relationship[];
-  save: (blocks: NoteBlock[], group?: number) => Promise<unknown>;
+  save: (blocks: NoteBlock[], group?: number, base?: string) => Promise<unknown>;
+  /** Opens the page again as it is saved now (it was changed somewhere else). */
+  onReload?: () => void;
   createConcept: (concept: NewConcept) => Promise<Concept>;
   onRename: (name: string) => Promise<void>;
   /** A chip inside the page: previews that concept. */
@@ -28,14 +30,15 @@ type Props = {
  * "/uses [[Priority queue]]" is a relationship and "/algorithm" says what kind of concept it is. Below what's written:
  * its kind and where it came from, what other concepts say about it, and every note, page and step that mentions it.
  */
-export function ConceptPage({ concept, concepts, relationships, save, createConcept, onRename, onPreviewConcept, onError, highlight, onOpenNote, onOpenStep, onOpenConceptPage, flowcharts = [], onOpenFlowchart }: Props) {
+export function ConceptPage({ concept, concepts, relationships, save, createConcept, onRename, onPreviewConcept, onError, highlight, onOpenNote, onOpenStep, onOpenConceptPage, flowcharts = [], onOpenFlowchart, onReload }: Props) {
   const nameOf = (id: number) => concepts.find((item) => item.id === id)?.name ?? `#${id}`;
   const incoming = relationships.filter((item) => item.target_concept_id === concept.id && item.source_concept_id !== concept.id);
 
   return (
     <div className="concept-page" data-testid="concept-page">
       <NoteEditor
-        note={{ id: concept.id, name: concept.name, blocks: concept.blocks ?? [] }}
+        note={{ id: concept.id, name: concept.name, blocks: concept.blocks ?? [], version: concept.version }}
+        onReload={onReload}
         concepts={concepts}
         save={save}
         createConcept={createConcept}

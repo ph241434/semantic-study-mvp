@@ -251,7 +251,8 @@ GENERAL_NOTES = [  # days back, hour, minute, name (None: named by date and time
 # --- building it ---------------------------------------------------------------------------------------------------
 
 def _at(day: date, hour: int = 20, minute: int = 0) -> datetime:
-    return datetime.combine(day, time(hour, minute), tzinfo=timezone.utc)
+    """That time of that day here, as stored (UTC)."""
+    return datetime.combine(day, time(hour, minute)).astimezone(timezone.utc)
 
 
 class _Ids:
@@ -493,17 +494,12 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
     lines = [
         ("Practising [[Topological Sort]] by hand for the exam.", 0),
         ("flowchart:: Kahn's algorithm", 0),
-        ("Count each vertex's incoming edges", 1),
-        ("Queue every vertex with none", 1),
+        ("Count each vertex's incoming edges -> Queue every vertex with none", 1),
         ("Queue empty?", 1),
-        ("no: Pop a vertex and output it", 2),
-        ("yes: Output has every vertex?", 2),
-        ("Pop a vertex and output it", 1),
-        ("Remove its edges; queue any that reach zero", 1),
-        ("(retry): Queue empty?", 2),
-        ("Output has every vertex?", 1),
-        ("yes: It's a valid order", 2),
-        ("no: There's a cycle", 2),
+        ("no -> Pop a vertex and output it -> Remove its edges; queue any that reach zero -> back to queue empty", 2),
+        ("yes -> Output has every vertex?", 2),
+        ("yes -> It's a valid order", 3),
+        ("no -> There's a cycle", 3),
         ("Same idea as [[Depth-First Search]] finish times, but no recursion.", 0),
     ]
     blocks = []
@@ -527,20 +523,15 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
     knapsack = concepts["Knapsack Problem"]
     table = [
         ("flowchart:: Filling the table", 0),
-        ("For each item i", 1),
-        ("For each capacity w", 1),
+        ("For each item i -> For each capacity w", 1),
         ("Item fits (its weight ≤ w)?", 1),
-        ("yes: Take the better of skipping it or taking it", 2),
-        ("no: Copy the value from the row above", 2),
-        ("Take the better of skipping it or taking it — max(V[i−1][w], v_i + V[i−1][w − w_i])", 1),
-        ("→ More capacities?", 2),
-        ("Copy the value from the row above — V[i][w] = V[i−1][w]", 1),
+        ("yes -> Take the better of skipping it or taking it — max(V[i−1][w], v_i + V[i−1][w − w_i]) -> More capacities?", 2),
+        ("no -> Copy the value from the row above — V[i][w] = V[i−1][w] -> More capacities?", 2),
         ("More capacities?", 1),
-        ("yes: For each capacity w", 2),
-        ("no: More items?", 2),
-        ("More items?", 1),
-        ("yes: For each item i", 2),
-        ("no: The answer is V[n][W]", 2),
+        ("yes -> back to capacity", 2),
+        ("no -> More items?", 2),
+        ("yes -> back to each item", 3),
+        ("no -> The answer is V[n][W]", 3),
     ]
     apply_page(db, knapsack, list(knapsack.blocks or []) + [_line(ids, text, depth) for text, depth in table])
     db.flush()

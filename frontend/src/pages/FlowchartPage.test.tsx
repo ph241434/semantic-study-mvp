@@ -525,7 +525,20 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(screen.queryByTestId('concept-page')).not.toBeInTheDocument();
       expect(canvas()).toHaveAttribute('data-flowchart-id', '9');
       expect(screen.queryByRole('button', { name: /Add step/ })).not.toBeInTheDocument(); // changed only through its text
+      // Del doesn't trash it on its own: its text would only build it again.
+      const changes = vi.fn();
+      const unsubscribe = subscribeWorkspaceChanges(changes);
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      unsubscribe();
+      expect(api.deleteFlowchart).not.toHaveBeenCalled();
+      expect(changes).toHaveBeenCalledWith(expect.objectContaining({ notice: 'This flowchart is written in “AES-GCM”. Delete its lines there to remove it.' }));
+
+      // Opened again, the page is fetched again: lines may have been added to it since.
+      vi.mocked(api.concept).mockClear();
+      vi.mocked(api.concept).mockResolvedValue({ ...aesGcm, blocks: [line('s', 'Authenticated encryption mode.'), line('n', 'Added from the Journal')] });
       fireEvent.click(screen.getByRole('button', { name: 'Edit in AES-GCM' }));
+      expect(await screen.findByText('Added from the Journal')).toBeInTheDocument();
+      expect(api.concept).toHaveBeenCalledTimes(1);
       expect(await screen.findByTestId('concept-page')).toBeInTheDocument();
     });
 

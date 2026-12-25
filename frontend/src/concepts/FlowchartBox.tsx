@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
 import { FlowchartCanvas } from '../flowchart/FlowchartCanvas';
 import { createViewStateStore } from '../flowchart/viewStateStore';
+import { stepLine } from '../notes/outline';
 import type { FlowchartDetail } from '../types';
 
 const noop = () => {};
@@ -21,27 +22,38 @@ export function FlowchartBox({ flowchartId, lineId, revision, onEditLine, onOpen
   onOpen?: (flowchartId: number) => void;
 }) {
   const [detail, setDetail] = useState<FlowchartDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const viewStates = useMemo(() => createViewStateStore(), []);
   useEffect(() => {
-    if (flowchartId === null) { setDetail(null); return undefined; }
+    setError(null);
+    if (flowchartId === null) { setDetail(null); setLoading(false); return undefined; }
     let active = true;
-    api.flowchart(flowchartId).then((next) => { if (active) setDetail(next); }).catch(() => undefined);
+    setLoading(true);
+    api.flowchart(flowchartId)
+      .then((next) => { if (active) setDetail(next); })
+      .catch((err) => { if (active) setError(err instanceof Error ? err.message : 'Could not load the flowchart'); })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [flowchartId, revision]);
-  const steps = detail?.nodes.length ?? 0;
+  }, [flowchartId, revision, attempt]);
+  // A response from the previous chart must never appear under this chart's text.
+  const current = detail?.flowchart.id === flowchartId ? detail : null;
+  const steps = current?.nodes.length ?? 0;
   return (
     // Taller for more steps, so the drawing stays readable without zooming.
-    <div className="flow-box" role="listitem" aria-label={detail ? `Flowchart: ${detail.flowchart.name}` : 'Flowchart'} data-testid="flowchart-box"
+    <div className="flow-box" role="listitem" aria-label={current ? `Flowchart: ${current.flowchart.name}` : 'Flowchart'} data-testid="flowchart-box"
       style={{ height: steps ? Math.min(640, Math.max(240, 140 + steps * 62)) : 72 }}>
-      {detail && steps > 0 ? (
+      {error ? <div className="flow-box-empty" role="alert"><span>{error}</span><button type="button" className="flow-btn" onClick={() => setAttempt((value) => value + 1)}>Retry flowchart</button></div>
+      : current && steps > 0 ? (
         <FlowchartCanvas
-          detail={detail}
+          detail={current}
           viewStates={viewStates}
           layoutRevision={0}
           selectedNodeId={null}
           selectedEdgeId={null}
           editingNodeId={null}
-          onSelectNode={(nodeId) => onEditLine(detail.nodes.find((node) => node.id === nodeId)?.source_block_id ?? lineId)}
+          onSelectNode={(nodeId) => onEditLine(stepLine(current.nodes.find((node) => node.id === nodeId)?.source_block_id ?? lineId))}
           onSelectEdge={() => onEditLine(lineId)}
           onClearSelection={() => onEditLine(lineId)}
           onOpenDetail={noop}
@@ -51,11 +63,11 @@ export function FlowchartBox({ flowchartId, lineId, revision, onEditLine, onOpen
           onCancelEditNode={noop}
           readOnly
         />
-      ) : (
+      ) : loading ? <div className="flow-box-empty" role="status">Loading flowchart…</div> : (
         <button type="button" className="flow-box-empty" onClick={() => onEditLine(lineId)}>No steps yet</button>
       )}
-      {detail && steps > 0 && onOpen && (
-        <button type="button" className="flow-box-open" onClick={() => onOpen(detail.flowchart.id)}>Open</button>
+      {!error && current && steps > 0 && onOpen && (
+        <button type="button" className="flow-box-open" onClick={() => onOpen(current.flowchart.id)}>Open</button>
       )}
     </div>
   );

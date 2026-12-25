@@ -1,4 +1,6 @@
 from datetime import datetime, timezone
+import hashlib
+import json
 
 from sqlalchemy import (
     Boolean,
@@ -66,6 +68,10 @@ class Concept(VaultScoped, Trashable, Base):
     # The concept's own page: an outline in the same format as Note.blocks. Bullets like "uses:: [[c:12]]" are its
     # outgoing relationships (kept in sync by concept_service), and description is derived from the first bullet.
     blocks = Column(JSON, nullable=False, default=list)
+
+    @property
+    def version(self) -> str:
+        return page_version(self.blocks)
 
     outgoing_relationships = orm_relationship(
         "Relationship",
@@ -342,6 +348,12 @@ class FlowEdge(Trashable, Base):
     target_node = orm_relationship("FlowNode", back_populates="incoming_edges", foreign_keys=[target_node_id])
 
 
+def page_version(blocks: list[dict] | None) -> str:
+    """Names an outline by its content. A save sends back the version it was edited from, so one made from an outline
+    that has changed since (in another tab, say) is refused instead of replacing it."""
+    return hashlib.sha256(json.dumps(blocks or [], sort_keys=True).encode()).hexdigest()[:20]
+
+
 class Note(VaultScoped, Trashable, Base):
     """An outline note: a sidebar file whose content is a flat list of bullets, each with an indent depth.
 
@@ -362,6 +374,10 @@ class Note(VaultScoped, Trashable, Base):
     is_new = Column(Boolean, nullable=False, default=False, server_default="0")
     # Set for a daily note: the journal day it belongs to.
     journal_date = Column(Date, nullable=True, index=True)
+
+    @property
+    def version(self) -> str:
+        return page_version(self.blocks)
 
     @property
     def send_count(self) -> int:

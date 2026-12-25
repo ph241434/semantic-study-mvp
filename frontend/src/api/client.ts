@@ -1,25 +1,47 @@
 import type { Concept, ConceptMentions, ConceptType, Dashboard, Flowchart, FlowchartDetail, FlowEdge, FlowEdgeType, FlowNode, FlowNodeMemory, FlowNodeType, GraphResponse, GraphView, GraphViewDetail, GraphViewEdge, GraphViewNode, GraphViewNodeType, KnowledgeEntry, Note, NoteBlock, NoteDetail, PromoteRequest, PromoteResult, PromoteSuggestion, PromotionOrigin, Question, Rating, RecallPlan, RecallRecommendation, RecallReviewItem, ReconstructionResponse, Relationship, ReviewResponse, TrashItem, Vault, WorkspaceSearchResult } from '../types';
+import { survivesClosing } from './keepalive';
 import { currentVaultId } from '../workspace/vaultSetting';
 import { beginWorkspaceEdit, captureHistoryContext, emitWorkspaceChange, historyStore, recordHistory, workspaceSession, type WorkspaceChanges } from '../workspace/history';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
 const creationActions = new Map<number, number>();
+
+/** Outlines being saved right now. Opening one waits for them, so it never shows the text from before a save. */
+const outlineSaves = new Set<Promise<unknown>>();
+function saveOutline<T>(path: string, payload: object, group?: number): Promise<T> {
+  const body = JSON.stringify(payload);
+  const sent = request<T>(path, { method: 'PATCH', body, keepalive: survivesClosing(body), ...(group ? { headers: { 'X-Workspace-Group': String(group) } } : {}) });
+  outlineSaves.add(sent);
+  const done = () => { outlineSaves.delete(sent); };
+  sent.then(done, done);
+  return sent;
+}
+async function afterSaves<T>(load: () => Promise<T>): Promise<T> {
+  if (outlineSaves.size) await Promise.allSettled([...outlineSaves]);
+  return load();
+}
 
 async function request<T>(path: string, options: RequestInit = {}, notify = false): Promise<T> {
   const editing = Boolean(options.method && options.method !== 'GET' && /^\/(knowledge|flowcharts|flow-nodes|flow-edges|notes|journal|workspace\/trash|workspace\/concepts)(\/|$)/.test(path));
   const finish = editing ? beginWorkspaceEdit() : undefined;
   try {
     const before = options.method && options.method !== 'GET' ? captureHistoryContext() : undefined;
-    const response = await fetch(`${API_BASE}${path}`, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Workspace-Session': workspaceSession,
-        'X-Vault': String(currentVaultId()),
-        ...options.headers,
-      },
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Workspace-Session': workspaceSession,
+          'X-Vault': String(currentVaultId()),
+          ...options.headers,
+        },
+      });
+    } catch (error) {
+      if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+      throw new Error(`Cannot reach the local API at ${API_BASE}. Start the backend, then try again.`);
+    }
 
     if (!response.ok) {
       const body = await response.json().catch(() => ({ detail: response.statusText }));
@@ -52,7 +74,7 @@ async function request<T>(path: string, options: RequestInit = {}, notify = fals
 export const api = {
   /** Every concept; with pages false, without each one's page (fetch it with concept(id) when it opens). */
   concepts: (options: { pages?: boolean } = {}) => request<Concept[]>(options.pages === false ? '/concepts?pages=false' : '/concepts'),
-  concept: (id: number) => request<Concept>(`/concepts/${id}`),
+  concept: (id: number) => afterSaves(() => request<Concept>(`/concepts/${id}`)),
   createConcept: (payload: { name: string; description: string; concept_type: ConceptType }) =>
     request<Concept>('/concepts', { method: 'POST', body: JSON.stringify(payload) }),
   updateConcept: (id: number, payload: Partial<{ name: string; description: string; concept_type: ConceptType }>) =>
@@ -196,12 +218,13 @@ export const api = {
   recallReviewList: () => request<RecallReviewItem[]>('/recall/review-list'),
   /** Every note; or one page of the Journal, newest first (to load it as you scroll). */
   notes: (page?: { offset: number; limit: number }) => request<Note[]>(page ? `/notes?offset=${page.offset}&limit=${page.limit}` : '/notes'),
-  note: (id: number) => request<NoteDetail>(`/notes/${id}`),
+  note: (id: number) => afterSaves(() => request<NoteDetail>(`/notes/${id}`)),
   createNote: (payload: { name: string; folder_id: number | null }) =>
     request<NoteDetail>('/notes', { method: 'POST', body: JSON.stringify(payload) }),
-  /** group: an earlier action id to fold this save into, so one Undo reverts a whole editing session. */
-  updateNote: (id: number, payload: Partial<{ name: string; blocks: NoteBlock[] }>, group?: number) =>
-    request<NoteDetail>(`/notes/${id}`, { method: 'PATCH', body: JSON.stringify(payload), ...(group ? { headers: { 'X-Workspace-Group': String(group) } } : {}) }),
+  /** group: an earlier action id to fold this save into, so one Undo reverts a whole editing session. base: the version
+   * the blocks were edited from; refused (409, changed_elsewhere) if the note has changed since. */
+  updateNote: (id: number, payload: Partial<{ name: string; blocks: NoteBlock[]; base: string }>, group?: number) =>
+    saveOutline<NoteDetail>(`/notes/${id}`, payload, group),
   renameNote: (id: number, name: string) => request<NoteDetail>(`/notes/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }, true),
   moveNote: (id: number, payload: { folder_id: number | null; position: number | null }) =>
     request<Note>(`/notes/${id}/move`, { method: 'POST', body: JSON.stringify(payload) }, true),
@@ -223,9 +246,9 @@ export const api = {
     request<Concept>('/workspace/concepts', { method: 'POST', body: JSON.stringify(payload) }, true),
   /** Opened: no longer marked new. Not an edit, so not in undo history. */
   seen: (kind: 'note' | 'flowchart' | 'concept', id: number) => request<void>('/seen', { method: 'POST', body: JSON.stringify({ kind, id }) }),
-  /** Saves a concept's page; its description and outgoing relationships follow from it. */
-  updateConceptPage: (id: number, blocks: NoteBlock[], group?: number) =>
-    request<Concept>(`/workspace/concepts/${id}`, { method: 'PATCH', body: JSON.stringify({ blocks }), ...(group ? { headers: { 'X-Workspace-Group': String(group) } } : {}) }),
+  /** Saves a concept's page; its description and outgoing relationships follow from it. base: as for updateNote. */
+  updateConceptPage: (id: number, blocks: NoteBlock[], group?: number, base?: string) =>
+    saveOutline<Concept>(`/workspace/concepts/${id}`, { blocks, ...(base ? { base } : {}) }, group),
   setConceptType: (id: number, conceptType: ConceptType) =>
     request<Concept>(`/workspace/concepts/${id}`, { method: 'PATCH', body: JSON.stringify({ concept_type: conceptType }) }, true),
   addToRecall: (flowchartId: number) => request<void>(`/recall/flowcharts/${flowchartId}`, { method: 'POST' }),

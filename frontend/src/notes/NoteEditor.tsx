@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 
 import { api } from '../api/client';
+import { survivesClosing } from '../api/keepalive';
 import type { Concept, KnowledgeEntry, NoteBlock, NoteDetail, PromoteRequest } from '../types';
 import { historyStore } from '../workspace/history';
 import { ConceptDraft, type DraftDetails, type NewConcept } from './ConceptDraft';
@@ -27,6 +28,10 @@ import {
   flowchartEnd,
   flowchartLine,
   flowchartOwner,
+  flowTokens,
+  flowStepNames,
+  findsStep,
+  type FlowToken,
   lineShortcut,
   withStyle,
   isBullet,
@@ -43,13 +48,16 @@ import {
 const SAVE_DELAY_MS = 600;
 
 /** Anything edited as an outline: a note, or a concept's own page. */
-export type OutlineDocument = { id: number; name: string; blocks: NoteBlock[] };
+export type OutlineDocument = { id: number; name: string; blocks: NoteBlock[]; version?: string | null };
 
 type Props = {
   note: OutlineDocument;
   concepts: Concept[];
-  /** Saves the outline; group folds the save into an earlier Undo step. Defaults to saving a note. */
-  save?: (blocks: NoteBlock[], group?: number) => Promise<unknown>;
+  /** Saves the outline; group folds the save into an earlier Undo step, base is the version it was edited from.
+   * Defaults to saving a note. Resolves to what was saved (with its new version). */
+  save?: (blocks: NoteBlock[], group?: number, base?: string) => Promise<unknown>;
+  /** Opens this again as it is saved now, dropping what's on screen (it was changed somewhere else). */
+  onReload?: () => void;
   /** Creates a concept cited as [[name]]. Without it, unknown names simply stay unlinked text. */
   createConcept?: (concept: NewConcept) => Promise<Concept>;
   titleLabel?: string;
@@ -94,7 +102,7 @@ const payloadOf = (blocks: NoteBlock[]) => (blocks.length === 1 && !blocks[0].te
  * plain textarea with the raw text, so formatting and [[links]] stay simple to type. Changes save on their own a
  * moment after typing stops, and every save until focus leaves the note joins one Undo step.
  */
-export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, titleLabel = 'Note title', header, children, focusTitle, onRename, onOpenConcept, onError, highlight, onPromote, entries = [], items, onOpenItem, freeText = false, renderFlowchart, onSaved }: Props) {
+export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, titleLabel = 'Note title', header, children, focusTitle, onRename, onOpenConcept, onError, highlight, onPromote, entries = [], items, onOpenItem, freeText = false, renderFlowchart, onSaved, onReload }: Props) {
   const [blocks, setBlocks] = useState<NoteBlock[]>(() => (note.blocks.length ? note.blocks : [freeText ? withStyle(emptyBlock(), 'text') : emptyBlock()]));
   const [title, setTitle] = useState(note.name);
   const [editing, setEditing] = useState<string | null>(null);
@@ -125,9 +133,15 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   const latest = useRef(blocks);
   latest.current = blocks;
   const saved = useRef(JSON.stringify(note.blocks));
+  const queued = useRef<string | null>(null);
+  const pendingWrites = useRef(0);
+  const saveFailure = useRef<unknown>(null);
+  /** The saved version this outline was edited from, and whether it turned out to have changed somewhere else. */
+  const version = useRef(note.version ?? undefined);
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
+  const stopped = useRef(false);
   const timer = useRef<number | undefined>(undefined);
-  const group = useRef<number | undefined>(undefined);
-  const session = useRef(0);
+  const group = useRef<{ id?: number }>({});
   const callbacks = useRef({ onError, saveBlocks, onSaved });
   callbacks.current = { onError, saveBlocks, onSaved };
 
@@ -139,30 +153,82 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   function save() {
     window.clearTimeout(timer.current);
     timer.current = undefined;
+    if (stopped.current) return; // waiting for you to pick a version
     const payload = payloadOf(latest.current);
     const serialized = JSON.stringify(payload);
-    if (serialized === saved.current) return;
-    saved.current = serialized;
-    const started = session.current;
-    const write = callbacks.current.saveBlocks ?? ((next: NoteBlock[], joined?: number) => api.updateNote(note.id, { blocks: next }, joined));
-    inflight.current = write(payload, group.current)
-      .then(() => {
-        if (session.current === started) group.current ??= historyStore.getSnapshot().undo.at(-1)?.id;
+    if (serialized === queued.current || (queued.current === null && serialized === saved.current)) return;
+    queued.current = serialized;
+    const editingGroup = group.current;
+    const write = (next: NoteBlock[], joined?: number): Promise<unknown> => {
+      const base = version.current;
+      const own = callbacks.current.saveBlocks;
+      if (own) return base ? own(next, joined, base) : own(next, joined);
+      return api.updateNote(note.id, { blocks: next, ...(base ? { base } : {}) }, joined);
+    };
+    // A slower earlier request must finish before a newer outline is sent to the server.
+    const writeNext = async () => {
+      try {
+        if (stopped.current) throw saveFailure.current;
+        const result = await write(payload, editingGroup.id) as { version?: string | null } | undefined;
+        version.current = result?.version ?? undefined;
+        saved.current = serialized;
+        saveFailure.current = null;
+        editingGroup.id ??= historyStore.getSnapshot().undo.at(-1)?.id;
         callbacks.current.onError(null);
         callbacks.current.onSaved?.();
-      })
-      .catch((err) => {
-        saved.current = '';
-        callbacks.current.onError(err instanceof Error ? err.message : 'Could not save the note');
-      });
+      } catch (err) {
+        saveFailure.current = err;
+        if ((err as { detail?: { code?: string } } | null)?.detail?.code === 'changed_elsewhere') {
+          stopped.current = true;
+          setChangedElsewhere(true);
+        } else callbacks.current.onError(err instanceof Error ? err.message : 'Could not save the note');
+      } finally {
+        pendingWrites.current -= 1;
+        if (pendingWrites.current === 0) queued.current = null;
+      }
+    };
+    const waiting = pendingWrites.current++ > 0;
+    inflight.current = waiting ? inflight.current.then(writeNext) : writeNext();
   }
   const saveRef = useRef(save);
   saveRef.current = save;
+
+  /** Keeps what's on screen over the version saved somewhere else. */
+  function keepThis() {
+    stopped.current = false;
+    saveFailure.current = null;
+    version.current = undefined;
+    saved.current = '';
+    setChangedElsewhere(false);
+    save();
+  }
+
+  // Leaving the page doesn't wait for the pause in typing: what's written goes out right away (and finishes after the
+  // tab is gone). The browser asks before closing only when that can't work: the last save failed, or one is queued.
+  useEffect(() => {
+    const leave = () => saveRef.current();
+    const hidden = () => { if (document.visibilityState === 'hidden') leave(); };
+    const closing = (event: BeforeUnloadEvent) => {
+      leave();
+      const text = JSON.stringify(payloadOf(latest.current));
+      const unsaved = pendingWrites.current > 0 || text !== saved.current;
+      if (unsaved && (stopped.current || saveFailure.current !== null || pendingWrites.current !== 1 || !survivesClosing(text))) event.preventDefault();
+    };
+    document.addEventListener('visibilitychange', hidden);
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('beforeunload', closing);
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('beforeunload', closing);
+    };
+  }, []);
 
   /** Saves anything pending and waits for every save to land, so the server sees the outline as shown. */
   async function flush() {
     save();
     await inflight.current;
+    if (saveFailure.current) throw saveFailure.current;
   }
 
   // A special bullet asks where it goes once you've written its branch: when editing moves out of it.
@@ -245,6 +311,7 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
         const at = current.findIndex((item) => item.id === blockId);
         if (at >= 0) {
           saved.current = JSON.stringify(sent.blocks);
+          version.current = sent.version ?? undefined;
           update([...current.slice(0, at), link, ...current.slice(subtreeEnd(current, at))]);
         }
       }
@@ -400,7 +467,9 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   // Arriving at a bullet: it flashes briefly.
   useEffect(() => {
     if (!highlight) return undefined;
-    setFlash(highlight.blockId);
+    const at = latest.current.findIndex((item) => item.id === highlight.blockId);
+    const owner = renderFlowchart && at >= 0 ? flowchartOwner(latest.current, at) : null;
+    setFlash(owner !== null ? latest.current[owner].id : highlight.blockId);
     const timeout = window.setTimeout(() => setFlash(null), 1800);
     return () => window.clearTimeout(timeout);
   }, [highlight?.blockId, highlight?.requestId]);
@@ -470,8 +539,7 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
   function leaveEditor(event: FocusEvent<HTMLDivElement>) {
     if (root.current?.contains(event.relatedTarget as Node | null)) return;
     save();
-    session.current += 1;
-    group.current = undefined;
+    group.current = {};
   }
 
   async function commitTitle() {
@@ -690,6 +758,10 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
       const storedCaret = toStored(value.slice(0, caret), byName).length;
       const result = split(blocks, index, storedCaret);
       if (freeText) result.blocks[result.focus] = withStyle(result.blocks[result.focus], nextStyle);
+      // Like a code editor after a ":", Enter at the end of a question in a flowchart (or of the /flowchart line)
+      // indents the next line, ready for its branches (or its first step).
+      const opens = caret === value.length && (flowchartLine(block.text) !== null || (flowchartOwner(blocks, index) !== null && value.trimEnd().endsWith('?')));
+      if (opens) result.blocks[result.focus] = { ...result.blocks[result.focus], depth: block.depth + 1 };
       if (block.align) result.blocks[result.focus] = { ...result.blocks[result.focus], align: block.align };
       update(result.blocks);
       edit(result.blocks[result.focus].id, 0);
@@ -745,15 +817,19 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
 
   // Each flowchart's block (its /flowchart line and the lines under it), by every line in it, and whether one of
   // its lines is being edited (then they show as text, with the drawing after them).
-  const flowRegions = new Map<number, { start: number; end: number; open: boolean }>();
-  if (renderFlowchart) {
+  const flowRegions = useMemo(() => {
+    const regions = new Map<number, { start: number; end: number; open: boolean; names: string[] }>();
+    if (!renderFlowchart) return regions;
     for (let index = 0; index < blocks.length; index += 1) {
-      if (flowchartLine(blocks[index].text) === null || flowRegions.has(index)) continue;
+      if (flowchartLine(blocks[index].text) === null || regions.has(index)) continue;
       const end = flowchartEnd(blocks, index);
       const open = blocks.slice(index, end).some((item) => item.id === editing);
-      for (let at = index; at < end; at += 1) flowRegions.set(at, { start: index, end, open });
+      const names = flowStepNames(blocks.slice(index + 1, end).map((item) => toEditable(item.text, byId)));
+      const region = { start: index, end, open, names };
+      for (let at = index; at < end; at += 1) regions.set(at, region);
     }
-  }
+    return regions;
+  }, [blocks, editing, byId, renderFlowchart]);
 
   return (
     <div ref={root} className="note-editor" data-testid="note-editor" onBlur={leaveEditor} onMouseDown={clickEmptySpace}>
@@ -771,6 +847,13 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
           if (event.key === 'Escape') { setTitle(note.name); event.currentTarget.blur(); }
         }}
       />
+      {changedElsewhere && (
+        <div className="note-changed" role="alert">
+          <span>This was changed somewhere else since you opened it, so your last changes here aren't saved.</span>
+          <button type="button" className="flow-btn" onClick={keepThis}>Keep this one</button>
+          {onReload && <button type="button" className="flow-btn" onClick={onReload}>Show the other one</button>}
+        </div>
+      )}
       <div className="note-outline" role="list" aria-label="Outline">
         {shown.map((index) => {
           const block = blocks[index];
@@ -787,11 +870,23 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
           if (region && region.start !== index && !region.open) return null;
           // Inside a flowchart, a step written with its kind ("/io Read the order"): the kind shows as a command.
           const stepKind = !relation && region ? /^\/(start|end|process|decision|io|data|external|sub|stop)\b\s*/i.exec(block.text) : null;
+          // A step, branch or arrow line of a flowchart (not its /flowchart line): coloured like code.
+          const flowLine = Boolean(region) && region!.start !== index && !kind;
+          const parent = flowLine ? blocks.slice(0, index).reverse().find((item) => item.depth < block.depth) : undefined;
+          const parentText = parent ? toEditable(parent.text, byId).trim() : '';
+          const flowBranch = flowLine && (parentText.endsWith('?') || /^\/decision\b/i.test(parentText) || /(->|→)\s*[^>]*\?\s*$/.test(parentText));
+          const flowNames = flowLine ? region!.names : [];
+          const flowTokenView = (token: FlowToken, position: number, shown: boolean) => (
+            token.kind === 'arrow' ? <span key={position} className="flow-token-arrow">{shown ? ` ${token.text.includes('→') || token.text.includes('->') ? '→' : token.text} ` : token.text}</span>
+              : token.kind === 'label' ? <span key={position} className={`flow-token-label flow-token-${token.tone}`}>{token.text}</span>
+                : token.kind === 'back' ? <Fragment key={position}><span className="flow-token-back">{token.text}</span><span className={findsStep(token.target, flowNames) ? 'flow-token-target' : 'flow-token-target flow-token-missing'} title={findsStep(token.target, flowNames) ? undefined : `No step called “${token.target}”`}>{token.target}</span></Fragment>
+                  : <Fragment key={position}>{shown ? segments(token.text, byId, items).map((segment, at) => (segment.kind === 'concept' ? <span key={at} className="note-concept">{segment.name}</span> : segment.kind === 'math' ? <MathText key={at} tex={segment.tex} display={false} /> : <span key={at}>{'text' in segment ? segment.text : segment.name}</span>)) : token.text}</Fragment>
+          );
           const drawing = region && renderFlowchart && (region.open ? index === region.end - 1 : index === region.start)
             ? <Fragment key={`flowchart-${blocks[region.start].id}`}>{renderFlowchart(blocks[region.start].id, (id) => edit(id, 'end'))}</Fragment> : null;
           return (
             <Fragment key={block.id}>
-            <div className={`note-block${flash === block.id ? ' note-block-flash' : ''}${freeText && !isBullet(block) ? ' note-block-text' : ''}${isSendLine(block) ? ' note-block-send' : ''}`} role="listitem" aria-level={block.depth + 1} style={{ paddingLeft: block.depth * 22 }} data-testid="note-block" data-block-row={block.id}>
+            <div className={`note-block${flash === block.id ? ' note-block-flash' : ''}${freeText && !isBullet(block) ? ' note-block-text' : ''}${isSendLine(block) ? ' note-block-send' : ''}${flowLine ? ' note-block-flow' : ''}`} role="listitem" aria-level={block.depth + 1} style={{ paddingLeft: block.depth * 22, ...(flowLine ? { '--guides': `${block.depth * 22}px` } : {}) } as CSSProperties} data-testid="note-block" data-block-row={block.id}>
               <span className="note-toggle-space" />
               {isSendLine(block) ? (
                 <span className={`note-marker note-marker-${block.kind}`} role="img" aria-label={block.kind === 'send' ? 'New concept line' : 'Add-to-concept line'}>
@@ -802,6 +897,11 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
               ) : <span className="note-bullet" aria-hidden="true" />}
               {isEditing ? (
                 <div className="note-input-wrap">
+                  {!pending && flowLine && (
+                    <div className="note-ghost note-pending-line" style={block.align ? { textAlign: block.align } : undefined} aria-hidden="true">
+                      {flowTokens(editableText, flowBranch).map((token, position) => flowTokenView(token, position, false))}
+                    </div>
+                  )}
                   {pending && (
                     // The line drawn over its textarea (whose own text is hidden), so the unfinished command can differ.
                     <div className={`note-ghost note-pending-line${commandLine ? ' note-ghost-command' : ''}`} style={block.align ? { textAlign: block.align } : undefined} aria-hidden="true">
@@ -811,7 +911,7 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
                     </div>
                   )}
                   <textarea
-                    className={`note-input${commandLine ? ' note-input-command' : ''}${pending ? ' note-input-overlaid' : ''}`}
+                    className={`note-input${commandLine ? ' note-input-command' : ''}${pending || flowLine ? ' note-input-overlaid' : ''}`}
                     style={block.align ? { textAlign: block.align } : undefined}
                     data-block-id={block.id}
                     aria-label="Bullet text"
@@ -857,7 +957,8 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
                 >
                   {relation && <span className="note-relation">{relation.label}</span>}
                   {stepKind && <span className="note-slash">/{stepKind[1]}</span>}
-                  {block.text ? segments(relation ? relation.rest : stepKind ? block.text.slice(stepKind[0].length) : block.text, byId, items).map((segment, position) =>
+                  {block.text && flowLine && !stepKind ? flowTokens(toEditable(block.text, byId), flowBranch).map((token, position) => flowTokenView(token, position, true))
+                    : block.text ? segments(relation ? relation.rest : stepKind ? block.text.slice(stepKind[0].length) : block.text, byId, items).map((segment, position) =>
                     segment.kind === 'concept' ? (
                       <button key={position} type="button" tabIndex={-1} className="note-concept" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); onOpenConcept(segment.id); }}>{segment.name}</button>
                     ) : segment.kind === 'unlinked' ? (

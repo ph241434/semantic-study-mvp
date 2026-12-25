@@ -19,6 +19,7 @@ import { isNewNoteShortcut } from '../workspace/shortcuts';
 import { OriginLine } from '../notes/OriginLine';
 import { NoteEditor } from '../notes/NoteEditor';
 import type { NewConcept } from '../notes/ConceptDraft';
+import { stepLine } from '../notes/outline';
 import { ConceptPage } from '../concepts/ConceptPage';
 import { FlowchartBox } from '../concepts/FlowchartBox';
 
@@ -176,14 +177,15 @@ export function FlowchartPage({
   /** A concept's own page, open in place of the canvas (never together with a note). */
   const [openConceptId, setOpenConceptId] = useState<number | null>(null);
   const [conceptLoad, setConceptLoad] = useState(0);
-  const [conceptPages, setConceptPages] = useState<ReadonlyMap<number, NoteBlock[]>>(() => new Map());
+  /** Pages as fetched or saved here, each with the version it is. */
+  const [conceptPages, setConceptPages] = useState<ReadonlyMap<number, { blocks: NoteBlock[]; version?: string | null }>>(() => new Map());
   useEffect(() => {
     if (openConceptId === null || conceptPages.has(openConceptId)) return undefined;
     const listed = concepts.find((item) => item.id === openConceptId);
     if (!listed || listed.blocks !== null) return undefined; // already has its page (or isn't loaded yet)
     let active = true;
     api.concept(openConceptId)
-      .then((fresh) => { if (active) setConceptPages((pages) => new Map(pages).set(fresh.id, fresh.blocks ?? [])); })
+      .then((fresh) => { if (active) setConceptPages((pages) => new Map(pages).set(fresh.id, { blocks: fresh.blocks ?? [], version: fresh.version })); })
       .catch((err) => { if (active) setError(err instanceof Error ? err.message : 'Could not open the concept'); });
     return () => { active = false; };
   }, [openConceptId, concepts, conceptPages]);
@@ -259,6 +261,8 @@ export function FlowchartPage({
   function openConcept(conceptId: number, blockId?: string) {
     setOpenNoteId(null);
     setOpenConceptId(conceptId);
+    // Always fetched as it is now: lines may have been added to it (from the Journal, or in another tab) since last time.
+    setConceptPages((pages) => { const rest = new Map(pages); rest.delete(conceptId); return rest; });
     setConceptLoad((count) => count + 1);
     setConceptHighlight(blockId ? { blockId, requestId: Date.now() } : undefined);
     setSelection(null);
@@ -273,6 +277,11 @@ export function FlowchartPage({
   removeShown.current = () => {
     if (selection?.kind === 'node') { void deleteNode(selection.id).catch((err) => setError(err.message)); return; }
     if (selection?.kind === 'edge') { void deleteEdge(selection.id).catch((err) => setError(err.message)); return; }
+    if (writtenOn && openNoteId === null && openConceptId === null) {
+      // Built from its text, so it goes when its text does.
+      emitWorkspaceChange({ changes: { entries: false, flowcharts: false, diagram_ids: [] }, notice: `This flowchart is written in “${writtenOn.name}”. Delete its lines there to remove it.` });
+      return;
+    }
     const shown = openNoteId !== null ? { name: noteDetail?.name ?? 'Note', trash: () => api.trashNote(openNoteId) }
       : openConceptId !== null ? { name: concepts.find((item) => item.id === openConceptId)?.name ?? 'Concept', trash: () => api.trashConcept(openConceptId) }
         : currentId !== null ? { name: detail?.flowchart.name ?? 'Flowchart', trash: () => api.deleteFlowchart(currentId) } : null;
@@ -331,16 +340,17 @@ export function FlowchartPage({
   /** Citing [[a new name]] in a note or concept page creates the concept (with whatever details were given). */
   async function createConcept(details: NewConcept): Promise<Concept> {
     const created = await api.createWorkspaceConcept(details);
-    setConcepts((current) => [...current.filter((item) => item.id !== created.id), created].sort((a, b) => a.name.localeCompare(b.name)));
+    setConcepts((current) => [...current.filter((item) => item.id !== created.id), { ...created, blocks: null }].sort((a, b) => a.name.localeCompare(b.name)));
     if (details.relation) api.relationships().then(setRelationships).catch(() => undefined);
     return created;
   }
 
   /** Saving a concept page also changes its description and relationships, so both lists are refreshed. */
-  async function saveConceptPage(conceptId: number, blocks: NoteBlock[], group?: number) {
-    const saved = await api.updateConceptPage(conceptId, blocks, group);
-    setConcepts((current) => current.map((item) => (item.id === saved.id ? saved : item)));
-    setConceptPages((pages) => new Map(pages).set(saved.id, saved.blocks ?? blocks));
+  async function saveConceptPage(conceptId: number, blocks: NoteBlock[], group?: number, base?: string) {
+    const saved = await (base ? api.updateConceptPage(conceptId, blocks, group, base) : api.updateConceptPage(conceptId, blocks, group));
+    setConcepts((current) => current.map((item) => (item.id === saved.id ? { ...saved, blocks: null } : item)));
+    // (Only while its page is loaded: one being opened again waits for its own fetch.)
+    setConceptPages((pages) => (pages.has(saved.id) || liveConcept.current !== saved.id ? new Map(pages).set(saved.id, { blocks: saved.blocks ?? blocks, version: saved.version }) : pages));
     api.relationships().then(setRelationships).catch(() => undefined);
     // A /flowchart block builds its flowchart as the page saves: pick up new ones (and their ids) for the drawings.
     api.flowcharts().then(setFlowcharts).catch(() => undefined);
@@ -352,7 +362,7 @@ export function FlowchartPage({
     const open = liveConcept.current;
     if (!change.changes.concepts || !change.replay || open === null) return;
     void api.concept(open)
-      .then((fresh) => { setConcepts((current) => current.map((item) => (item.id === fresh.id ? fresh : item))); setConceptPages((pages) => new Map(pages).set(fresh.id, fresh.blocks ?? [])); setConceptLoad((count) => count + 1); })
+      .then((fresh) => { setConcepts((current) => current.map((item) => (item.id === fresh.id ? { ...fresh, blocks: null } : item))); setConceptPages((pages) => new Map(pages).set(fresh.id, { blocks: fresh.blocks ?? [], version: fresh.version })); setConceptLoad((count) => count + 1); })
       .catch(() => setOpenConceptId(null));
   }), []);
 
@@ -580,8 +590,8 @@ export function FlowchartPage({
   const openFlowchart = (flowchartId: number) => navigateTo([flowchartId]);
   // A flowchart written on a concept page or in a note: drawn from its lines there, so it's only changed there.
   const writtenOn: { name: string; open: () => void } | null = !detail ? null
-    : detail.flowchart.concept_id != null ? { name: concepts.find((item) => item.id === detail.flowchart.concept_id)?.name ?? 'its concept', open: () => openConcept(detail.flowchart.concept_id!, detail.flowchart.source_block_id ?? undefined) }
-      : detail.flowchart.note_id != null ? { name: notes.find((item) => item.id === detail.flowchart.note_id)?.name ?? 'its note', open: () => { openNote(detail.flowchart.note_id!); if (detail.flowchart.source_block_id) setNoteHighlight({ blockId: detail.flowchart.source_block_id, requestId: Date.now() }); } }
+    : detail.flowchart.concept_id != null ? { name: concepts.find((item) => item.id === detail.flowchart.concept_id)?.name ?? 'its concept', open: () => openConcept(detail.flowchart.concept_id!, detail.flowchart.source_block_id ? stepLine(detail.flowchart.source_block_id) : undefined) }
+      : detail.flowchart.note_id != null ? { name: notes.find((item) => item.id === detail.flowchart.note_id)?.name ?? 'its note', open: () => { openNote(detail.flowchart.note_id!); if (detail.flowchart.source_block_id) setNoteHighlight({ blockId: stepLine(detail.flowchart.source_block_id), requestId: Date.now() }); } }
         : null;
   const enterChild = (flowchartId: number) => navigateTo([...path, flowchartId]);
   const goBack = () => {
@@ -745,8 +755,8 @@ export function FlowchartPage({
   const noteOpen = openNoteId !== null;
   // The concept list comes without pages; an open concept's page is fetched (and kept) when it opens.
   const listedConcept = openConceptId !== null ? concepts.find((item) => item.id === openConceptId) ?? null : null;
-  const pageBlocks = openConceptId !== null ? conceptPages.get(openConceptId) ?? listedConcept?.blocks ?? null : null;
-  const conceptPage = listedConcept && pageBlocks ? { ...listedConcept, blocks: pageBlocks } : null;
+  const loadedPage = openConceptId !== null ? conceptPages.get(openConceptId) ?? (listedConcept?.blocks ? { blocks: listedConcept.blocks, version: listedConcept.version } : null) : null;
+  const conceptPage = listedConcept && loadedPage ? { ...listedConcept, ...loadedPage } : null;
   /** A note or concept page is showing in place of the flowchart canvas. */
   const pageOpen = noteOpen || openConceptId !== null;
   const emptyWorkspace = listLoaded && flowcharts.length === 0 && currentId === null && !pageOpen;
@@ -993,6 +1003,7 @@ export function FlowchartPage({
                   onOpen={openFlowchart}
                 />
               )}
+              onReload={() => setNoteRevision((revision) => revision + 1)}
               onSaved={() => { setNoteSaves((count) => count + 1); api.flowcharts().then(setFlowcharts).catch(() => undefined); }}
               freeText
               entries={entries}
@@ -1006,7 +1017,8 @@ export function FlowchartPage({
               concept={conceptPage}
               concepts={concepts}
               relationships={relationships}
-              save={(blocks, group) => saveConceptPage(conceptPage.id, blocks, group)}
+              save={(blocks, group, base) => saveConceptPage(conceptPage.id, blocks, group, base)}
+              onReload={() => openConcept(conceptPage.id)}
               createConcept={createConcept}
               onRename={async (name) => { await api.renameConcept(conceptPage.id, name); }}
               onPreviewConcept={(id) => setConceptId(id)}

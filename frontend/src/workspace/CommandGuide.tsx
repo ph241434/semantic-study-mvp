@@ -37,22 +37,24 @@ export function CommandGuide({ onClose }: { onClose: () => void }) {
       <section aria-labelledby="guide-flowcharts-text">
         <h3 id="guide-flowcharts-text">Flowcharts, written as text</h3>
         <p>A flowchart is written in a note or on a concept page, and lives there. Write <code>/flowchart Name</code>, then its steps on the lines indented under it, top to bottom; it's drawn in a box under the line, and a concept it links lists it under Mentioned in. Click a step in the drawing to edit its line; Open shows it full size (and recall works there).</p>
-        <pre className="command-guide-example">{`/flowchart Dijkstra's algorithm
-    Set every distance to infinity, the source to 0
-    Pop the closest vertex from the [[Priority Queue]]
-    Relax each edge out of it — dist[v] = min(dist[v], dist[u] + w)
-    Any vertex left?
-        yes: Pop the closest vertex
-        no: Done`}</pre>
+        <pre className="command-guide-example">{`/flowchart Binary search
+    Set low and high to the ends -> Look at the middle
+    Is it the target?
+        yes -> Found it
+        no -> Target smaller?
+            yes -> Move high below the middle -> back to middle
+            no -> Move low above the middle -> back to middle`}</pre>
         <Rows rows={[
-          ['Each step', 'Points to the next one. The first is where it starts; a step nothing leaves is an end.'],
-          [<code>Step?</code>, 'Ending in a question mark: a decision.'],
-          [<><code>yes: Step</code> <code>→ Step</code></>, 'Under a step: its arrows instead of the arrow to the next step. They point at the step with that text (a loop back), or make a new step at the end.'],
-          [<code>PASS (success): Step</code>, <>An arrow with a label and a kind; <code>(retry): Step</code> gives only the kind. The kinds: yes, no, success, failure, retry.</>],
+          [<code>A -&gt; B</code>, 'Steps run top to bottom, and -> chains them on one line. The first step is the start; a step nothing leaves is an end.'],
+          [<code>Step?</code>, 'Ending in a question mark: a question. Its branches go on the lines indented under it.'],
+          [<code>yes -&gt; Step</code>, <>A branch: a label, then the steps it leads to. <code>yes</code>, <code>no</code>, <code>success</code>, <code>failure</code> and <code>retry</code> colour the arrow; <code>FAIL (failure) -&gt; Step</code> gives a label and a kind. A branch can branch again, indented under it.</>],
+          [<code>back to words</code>, 'Points back at an earlier step: a few words of its name are enough. One that finds no step gets a wavy underline.'],
+          [<code>-&gt; Step</code>, 'Under any step: an arrow from it instead of the arrow to the next line. A step written exactly like another is that step, so paths join.'],
           [commands(STEP_COMMANDS.filter((item) => item.command !== 'stop')), 'At the start of a step: its kind (input/output, data, an outside system…).'],
           [<code>/stop</code>, 'Under a step: no arrow out of it.'],
-          ['Lines under a step', 'Other indented lines are a more detailed flowchart, opened from that step, written the same way.'],
+          ['Lines under a step', 'Under a step that is not a question: a more detailed flowchart, opened from that step, written the same way.'],
           [<><code>Step — why</code> <code>[[Concept]]</code></>, <>A step's explanation, and a concept it links (<code>Step · [[Concept]]</code> links it without the name in the step).</>],
+          [keys('Enter'), 'At the end of a question (or of the /flowchart line): the next line starts one level in. Arrows show as →, and indent guides mark the levels.'],
         ]} />
       </section>
       <section aria-labelledby="guide-writing">

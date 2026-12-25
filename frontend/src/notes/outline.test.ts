@@ -6,6 +6,9 @@ import {
   indent,
   kindLine,
   flowchartEnd,
+  findsStep,
+  flowStepNames,
+  flowTokens,
   flowchartLine,
   flowchartOwner,
   linkOptions,
@@ -229,5 +232,20 @@ describe('[[ completion and new concept details', () => {
     expect(typeFromSummary('An algorithm for negative edges')).toBe('algorithm');
     expect(typeFromSummary('the theorem that bounds it')).toBe('theorem');
     expect(typeFromSummary('Relaxes every edge')).toBe('concept');
+  });
+});
+
+
+describe('flowchart lines, coloured like code', () => {
+  it('splits a branch into its label, arrows and a back to', () => {
+    expect(flowTokens('yes -> Move high -> back to middle', true).map((token) => token.kind)).toEqual(['label', 'arrow', 'text', 'arrow', 'back']);
+    expect(flowTokens('FAIL (failure) -> Fix it', true)[0]).toEqual({ kind: 'label', text: 'FAIL (failure)', tone: 'no' });
+    expect(flowTokens('Set low -> Look at the middle', false).map((token) => token.kind)).toEqual(['text', 'arrow', 'text']); // not a branch: no label
+  });
+
+  it('checks that back to finds a step', () => {
+    const names = flowStepNames(['Set low and high -> Look at the middle', 'Is it the target?', 'yes -> Found it']);
+    expect(findsStep('middle', names)).toBe(true);
+    expect(findsStep('the end', names)).toBe(false);
   });
 });

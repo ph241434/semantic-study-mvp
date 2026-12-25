@@ -8,7 +8,7 @@ Callers run this inside a WorkspaceRoute, so the whole move is one undoable acti
 
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 import re
 
 from sqlalchemy.orm import Session
@@ -80,10 +80,15 @@ def today_note(db: Session, day: date, name: str | None = None) -> models.Note:
     return note
 
 
+def _local_day(stored: datetime) -> date:
+    """The day it was here at a stored (UTC) time."""
+    return (stored if stored.tzinfo else stored.replace(tzinfo=timezone.utc)).astimezone().date()
+
+
 def journal(db: Session) -> list[models.Note]:
     """Every note, newest first: the Journal lists them all by date, filed into a folder or not."""
     notes = db.query(models.Note).all()
-    return sorted(notes, key=lambda note: (note.journal_date or note.created_at.date(), note.created_at), reverse=True)
+    return sorted(notes, key=lambda note: (note.journal_date or _local_day(note.created_at), note.created_at), reverse=True)
 
 
 # --- helpers ----------------------------------------------------------------------------------------------------

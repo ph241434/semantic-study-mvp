@@ -6,6 +6,7 @@ uses the shared Trash.
 
 import re
 
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from . import models, schemas
@@ -40,11 +41,20 @@ def create_note(db: Session, note_in: schemas.NoteCreate) -> models.Note:
     return note
 
 
+def require_base(current: list[dict] | None, incoming: list[dict], base: str | None) -> None:
+    """Refuses an outline edited from a version that isn't the current one, so it can't silently replace changes made
+    elsewhere. (Sending again what is already saved is fine: the answer to the first try may have been lost.)"""
+    if base is not None and base != models.page_version(current) and incoming != (current or []):
+        raise HTTPException(409, {"message": "This was changed somewhere else since you opened it.", "code": "changed_elsewhere"})
+
+
 def update_note(db: Session, note: models.Note, note_in: schemas.NoteUpdate) -> models.Note:
     if note_in.name is not None:
         note.name = note_in.name
     if note_in.blocks is not None:
-        note.blocks = [block.model_dump() for block in note_in.blocks]
+        blocks = [block.model_dump() for block in note_in.blocks]
+        require_base(note.blocks, blocks, note_in.base)
+        note.blocks = blocks
         # A /flowchart block in the note builds its flowchart.
         from .flowchart_text import sync_note_flowcharts
 

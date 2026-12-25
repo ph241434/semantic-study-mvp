@@ -1,14 +1,16 @@
 /**
  * Journal lines that send something into your files, written inline with no popup:
  *
- *   /new → ◇ Hello concept{Graph Algorithms}   a new concept page, filed in that folder (empty braces: automatic)
- *   /add → + Heap                               the lines under it are added to an existing concept
+ *   /new → ◇ Bellman-Ford   a new concept page, written up on the labelled lines under it (see newConcept.ts)
+ *   /add → + Heap           the lines under it are added to an existing concept
+ *
+ * A ◇ line's folder is saved in the line as "Bellman-Ford concept{Graph Algorithms}", and shown on its folder line.
  *
  * The lines indented under it are what gets sent. It is sent once you move on from them.
  */
 import { folderPaths } from '../flowchart/FlowForms';
 import type { Concept, KnowledgeEntry, NoteBlock } from '../types';
-import { CONCEPT_TYPES, nearbyConcepts } from './outline';
+import { nearbyConcepts } from './outline';
 
 export type SendLineKind = 'send' | 'add';
 export const NEW_MARKER = '◇';
@@ -17,16 +19,15 @@ export const ADD_MARKER = '+';
 export const isSendLine = (block: NoteBlock) => block.kind === 'send' || block.kind === 'add';
 
 /**
- * The "/" commands of a line. new and add (journal only) make a ◇ or + line to send; a relationship ("/uses [[…]]")
- * links this concept to another; a kind ("/algorithm") says what sort of concept it is.
+ * The "/" commands of a line. new and add (journal only) make a ◇ or + line to send. The attributes are the ones this
+ * notebook's owner chose or has used, and any new name makes another.
  */
 export type LineCommand =
   | { command: string; does: 'send'; kind: SendLineKind; hint: string }
   | { command: string; does: 'link'; hint: string }
   | { command: string; does: 'flowchart'; hint: string }
   | { command: string; does: 'step'; hint: string }
-  | { command: string; does: 'relation'; hint: string }
-  | { command: string; does: 'kind'; hint: string };
+  | { command: string; does: 'attribute'; hint: string };
 
 export const SEND_COMMANDS: LineCommand[] = [
   { command: 'new', does: 'send', kind: 'send', hint: 'a new concept page' },
@@ -42,11 +43,7 @@ export const STEP_COMMANDS: LineCommand[] = ([
   ['io', 'input or output'], ['data', 'data or an artifact'], ['external', 'an outside system'], ['sub', 'a subprocess'],
   ['stop', 'no arrow out of the step above'],
 ] as const).map(([command, hint]) => ({ command, does: 'step' as const, hint }));
-export const RELATION_COMMANDS: LineCommand[] = [
-  'uses', 'requires', 'is a', 'part of', 'example of', 'contrasts with', 'similar to', 'related to', 'causes', 'implies',
-  'solves', 'produces', 'depends on', 'derived from', 'implemented by', 'supports',
-].map((command) => ({ command, does: 'relation' as const, hint: `${command} another concept` }));
-export const KIND_COMMANDS: LineCommand[] = CONCEPT_TYPES.map((command) => ({ command, does: 'kind' as const, hint: `this is a${/^[aeiou]/.test(command) ? 'n' : ''} ${command}` }));
+export const attributeCommands = (names: readonly string[]): LineCommand[] => names.map((command) => ({ command, does: 'attribute' as const, hint: '' }));
 
 const ANY: LineCommand[] = [{ command: '', does: 'link', hint: '' }];
 /** Where the "/" of a command being typed is, whichever command it turns out to be. */
@@ -55,21 +52,24 @@ export const slashStart = (text: string, caret: number) => slashMatch(text, care
 /** A command being typed where the caret is: where its "/" is, what follows it, and the commands it could be. */
 export type SlashMatch = { start: number; typed: string; options: LineCommand[] };
 
-const startsWith = (commands: LineCommand[], typed: string) => commands.filter((item) => item.command.startsWith(typed));
+const startsWith = (commands: LineCommand[], typed: string) => commands.filter((item) => item.command.toLowerCase().startsWith(typed));
 
 /**
  * The commands for a "/" just typed. At the start of a line ("/", "/us", "/alg") with nothing after it, any of
- * lineStart; after a space within a line ("about /li"), only inline ones. A line that already is a whole kind
- * ("/algorithm") is finished, so it offers nothing.
+ * lineStart; after a space within a line ("about /li"), only inline ones. named: a name that is none of them can be a
+ * new attribute, offered last.
  */
-export function slashMatch(text: string, caret: number, lineStart: LineCommand[], inline: LineCommand[]): SlashMatch | null {
+export function slashMatch(text: string, caret: number, lineStart: LineCommand[], inline: LineCommand[], named = false): SlashMatch | null {
   const before = text.slice(0, caret);
   const after = text.slice(caret);
-  const head = /^\/([a-z][a-z ]*|)$/i.exec(before);
+  const head = /^\/(\p{L}[\p{L}\p{N}_ '’?-]{0,59}|)$/u.exec(before);
   if (head && !after.trim()) {
     const typed = head[1].toLowerCase();
-    if (lineStart.some((item) => item.does === 'kind' && item.command === typed)) return null;
     const options = startsWith(lineStart, typed);
+    // "/flowchart Prim" is a command with its name, not an attribute called that.
+    const command = lineStart.some((item) => item.does !== 'attribute' && typed.startsWith(`${item.command} `));
+    const name = named && !command ? head[1].trim() : '';
+    if (name && !lineStart.some((item) => item.command.toLowerCase() === name.toLowerCase())) options.push({ command: name, does: 'attribute', hint: 'a new attribute' });
     return options.length ? { start: 0, typed, options } : null;
   }
   const mid = /(^|\s)\/([a-z]*)$/i.exec(before);
@@ -104,8 +104,8 @@ export function newLineParts(text: string): { name: string; folder: string | nul
 }
 
 /** The folder a new concept probably belongs in: where most concepts cited near its line keep their files. */
-export function guessFolder(blocks: NoteBlock[], index: number, entries: KnowledgeEntry[]): string | null {
-  const near = new Set(nearbyConcepts(blocks, index));
+export function guessFolder(blocks: NoteBlock[], index: number, entries: KnowledgeEntry[], uses: number[] = []): string | null {
+  const near = new Set([...nearbyConcepts(blocks, index), ...uses]);
   if (!near.size) return null;
   const votes = new Map<number, number>();
   for (const entry of entries) {
@@ -118,24 +118,12 @@ export function guessFolder(blocks: NoteBlock[], index: number, entries: Knowled
   return folderLabel(best[0], entries);
 }
 
-/** How a folder is written in the braces: its own name, or its path when another folder shares the name. */
-function folderLabel(folderId: number, entries: KnowledgeEntry[]): string | null {
+/** How a folder is written: its own name, or its path when another folder shares the name. */
+export function folderLabel(folderId: number, entries: KnowledgeEntry[]): string | null {
   const folder = entries.find((entry) => entry.id === folderId);
   if (!folder || folder.name === 'Inbox') return null;
   const twins = entries.filter((entry) => entry.entry_type === 'folder' && entry.name.toLowerCase() === folder.name.toLowerCase());
   return twins.length > 1 ? folderPaths(entries).find((item) => item.id === folderId)?.path ?? folder.name : folder.name;
-}
-
-/** Completes a folder being typed in the braces: a folder whose name (or path) starts with what was typed. */
-export function completeFolder(typed: string, entries: KnowledgeEntry[], guess: string | null): string | null {
-  const term = typed.trim().toLowerCase();
-  if (!term) return guess;
-  if (guess && guess.toLowerCase().startsWith(term)) return guess;
-  const folders = entries.filter((entry) => entry.entry_type === 'folder');
-  const byName = folders.find((entry) => entry.name.toLowerCase().startsWith(term));
-  if (byName) return folderLabel(byName.id, entries) ?? byName.name;
-  const byPath = folderPaths(entries).find((item) => item.path.toLowerCase().startsWith(term));
-  return byPath?.path ?? null;
 }
 
 /** Completes a concept name being typed on a + line. */

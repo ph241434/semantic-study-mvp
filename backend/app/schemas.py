@@ -174,6 +174,16 @@ class WorkspaceConceptCreate(BaseModel):
     relation: WorkspaceConceptRelation | None = None
     # Concepts cited near it in the note it was cited from: they help decide which folder it is filed in.
     near: list[int] = Field(default_factory=list, max_length=200)
+    # Its page as written up in the note (summary, kind, what it uses, anything else); used instead of description
+    # and relation.
+    blocks: list[NoteBlock] = Field(default_factory=list, max_length=2000)
+    # The folder chosen for it, by name or path (a new one when there is none); without it, filed automatically.
+    folder_name: str | None = Field(default=None, max_length=280)
+
+    @field_validator("blocks")
+    @classmethod
+    def normalize_blocks(cls, value: list[NoteBlock]) -> list[NoteBlock]:
+        return _normalize_blocks(value)
 
     @field_validator("name", mode="before")
     @classmethod
@@ -226,6 +236,11 @@ class WorkspaceConceptMove(BaseModel):
     entry_id: int | None = Field(default=None, ge=1)
 
 
+class ConceptAttribute(BaseModel):
+    label: str
+    value: str
+
+
 class ConceptRead(ConceptBase):
     model_config = ConfigDict(from_attributes=True)
 
@@ -242,6 +257,8 @@ class ConceptRead(ConceptBase):
     # The concept's own page (see concept_service); description is derived from it. None in a list loaded without
     # pages (?pages=false): the page is fetched when the concept is opened.
     blocks: list[NoteBlock] | None = []
+    # The attributes on its page ("question:: …"), also in a list loaded without pages: the app offers their names again.
+    attributes: list[ConceptAttribute] = []
 
 
 class RelationshipBase(BaseModel):
@@ -689,7 +706,7 @@ class NoteDetail(NoteRead):
 
 class JournalToday(BaseModel):
     """The browser's local date, so "today" matches the person's day rather than the server's; and the name a new
-    daily note gets, with the browser's local time in it (like "11/4/2026 9:12 A")."""
+    daily note gets, with the browser's local time in it (like "11/4/2026 09:12")."""
 
     date: date
     name: str | None = Field(default=None, max_length=140)

@@ -41,45 +41,82 @@ FOLDERS = {
     "Inbox": None,
 }
 
-# name: (folder, type, summary, [(relationship, target)], weeks back it was first written down)
-CONCEPTS: dict[str, tuple[str, str, str, list[tuple[str, str]], int]] = {
+# name: (folder, what it is in the student's words, [(their name for the link, target)], weeks back it was first written down)
+CONCEPTS: dict[str, tuple[str, str, list[tuple[str, str]], int]] = {
     # Spring: linear algebra and security
-    "Matrix Rank": ("Linear Algebra", "definition", "The number of linearly independent columns: $\\operatorname{rank}(A) = \\dim \\operatorname{col}(A)$", [], 42),
-    "Null Space": ("Linear Algebra", "definition", "All $\\mathbf{x}$ with $A\\mathbf{x} = \\mathbf{0}$; its dimension is $n - \\operatorname{rank}(A)$", [("related to", "Matrix Rank")], 41),
-    "Determinant": ("Linear Algebra", "property", "Scales volume; $\\det(A) = 0$ exactly when $A$ is not invertible", [("related to", "Matrix Rank")], 39),
-    "Eigenvalue": ("Linear Algebra", "definition", "A scalar $\\lambda$ with $A\\mathbf{v} = \\lambda\\mathbf{v}$ for some $\\mathbf{v} \\neq \\mathbf{0}$; roots of $\\det(A - \\lambda I) = 0$", [("requires", "Determinant")], 37),
-    "Eigenvector": ("Linear Algebra", "definition", "A nonzero $\\mathbf{v}$ that $A$ only stretches: $A\\mathbf{v} = \\lambda\\mathbf{v}$", [("part of", "Eigenvalue"), ("contained in", "Null Space")], 37),
-    "Diagonalization": ("Linear Algebra", "mechanism", "$A = PDP^{-1}$ when $A$ has $n$ independent eigenvectors", [("requires", "Eigenvector")], 35),
-    "Orthogonal Projection": ("Linear Algebra", "mechanism", "$\\operatorname{proj}_{\\mathbf{u}}\\mathbf{v} = \\frac{\\mathbf{v}\\cdot\\mathbf{u}}{\\mathbf{u}\\cdot\\mathbf{u}}\\,\\mathbf{u}$", [], 33),
-    "Gram-Schmidt Process": ("Linear Algebra", "algorithm", "Turns a basis into an orthonormal one by subtracting projections", [("uses", "Orthogonal Projection")], 32),
-    "Threat Model": ("Security", "concept", "Who might attack, what they want, and what they can do", [], 40),
-    "SQL Injection": ("Security", "example", "Untrusted input changes the meaning of a query", [("example of", "Threat Model")], 38),
-    "Cross-Site Scripting": ("Security", "example", "Injected script runs in another user's browser", [("example of", "Threat Model"), ("contrasts with", "SQL Injection")], 36),
-    "Hash Function": ("Cryptography", "concept", "Maps any input to a fixed-size digest; hard to invert or collide", [], 34),
-    "Digital Signature": ("Cryptography", "mechanism", "Proves who sent a message and that it wasn't changed", [("uses", "Hash Function")], 31),
-    "Diffie-Hellman": ("Cryptography", "algorithm", "Two parties agree on a secret over a public channel: $g^{ab} \\bmod p$", [], 30),
-    "RSA": ("Cryptography", "algorithm", "Public-key encryption from $c = m^e \\bmod n$; security rests on factoring $n = pq$", [("used by", "Digital Signature")], 29),
-    "AES": ("Cryptography", "algorithm", "The standard symmetric block cipher; 128-bit blocks", [("contrasts with", "RSA")], 28),
-    "Public Key Infrastructure": ("Cryptography", "concept", "Certificates and authorities that tie public keys to identities", [("uses", "Digital Signature")], 27),
+    "Matrix Rank": ("Linear Algebra", "The number of linearly independent columns: $\\operatorname{rank}(A) = \\dim \\operatorname{col}(A)$", [], 42),
+    "Null Space": ("Linear Algebra", "All $\\mathbf{x}$ with $A\\mathbf{x} = \\mathbf{0}$; its dimension is $n - \\operatorname{rank}(A)$", [("related to", "Matrix Rank")], 41),
+    "Determinant": ("Linear Algebra", "Scales volume; $\\det(A) = 0$ exactly when $A$ is not invertible", [("related to", "Matrix Rank")], 39),
+    "Eigenvalue": ("Linear Algebra", "A scalar $\\lambda$ with $A\\mathbf{v} = \\lambda\\mathbf{v}$ for some $\\mathbf{v} \\neq \\mathbf{0}$; roots of $\\det(A - \\lambda I) = 0$", [("requires", "Determinant")], 37),
+    "Eigenvector": ("Linear Algebra", "A nonzero $\\mathbf{v}$ that $A$ only stretches: $A\\mathbf{v} = \\lambda\\mathbf{v}$", [("part of", "Eigenvalue"), ("contained in", "Null Space")], 37),
+    "Diagonalization": ("Linear Algebra", "$A = PDP^{-1}$ when $A$ has $n$ independent eigenvectors", [("requires", "Eigenvector")], 35),
+    "Orthogonal Projection": ("Linear Algebra", "$\\operatorname{proj}_{\\mathbf{u}}\\mathbf{v} = \\frac{\\mathbf{v}\\cdot\\mathbf{u}}{\\mathbf{u}\\cdot\\mathbf{u}}\\,\\mathbf{u}$", [], 33),
+    "Gram-Schmidt Process": ("Linear Algebra", "Turns a basis into an orthonormal one by subtracting projections", [("uses", "Orthogonal Projection")], 32),
+    "Threat Model": ("Security", "Who might attack, what they want, and what they can do", [], 40),
+    "SQL Injection": ("Security", "Untrusted input changes the meaning of a query", [("example of", "Threat Model")], 38),
+    "Cross-Site Scripting": ("Security", "Injected script runs in another user's browser", [("example of", "Threat Model"), ("contrasts with", "SQL Injection")], 36),
+    "Hash Function": ("Cryptography", "Maps any input to a fixed-size digest; hard to invert or collide", [], 34),
+    "Digital Signature": ("Cryptography", "Proves who sent a message and that it wasn't changed", [("uses", "Hash Function")], 31),
+    "Diffie-Hellman": ("Cryptography", "Two parties agree on a secret over a public channel: $g^{ab} \\bmod p$", [], 30),
+    "RSA": ("Cryptography", "Public-key encryption from $c = m^e \\bmod n$; security rests on factoring $n = pq$", [("used by", "Digital Signature")], 29),
+    "AES": ("Cryptography", "The standard symmetric block cipher; 128-bit blocks", [("contrasts with", "RSA")], 28),
+    "Public Key Infrastructure": ("Cryptography", "Certificates and authorities that tie public keys to identities", [("uses", "Digital Signature")], 27),
     # Fall: algorithms
-    "Breadth-First Search": ("Graphs", "algorithm", "Explores a graph level by level with a queue; shortest paths when every edge costs 1", [], 13),
-    "Depth-First Search": ("Graphs", "algorithm", "Explores as deep as possible before backtracking", [("contrasts with", "Breadth-First Search")], 13),
-    "Topological Sort": ("Graphs", "algorithm", "Orders a DAG so every edge points forward; Kahn's algorithm or DFS finish times", [("uses", "Depth-First Search")], 12),
-    "Priority Queue": ("Graphs", "concept", "Always hands back the smallest key; a binary heap does it in $O(\\log n)$", [], 11),
-    "Dijkstra's Algorithm": ("Graphs", "algorithm", "Shortest paths from one source when no edge is negative; $O((V + E)\\log V)$ with a heap", [("uses", "Priority Queue"), ("generalizes", "Breadth-First Search")], 11),
-    "Bellman-Ford": ("Graphs", "algorithm", "Shortest paths even with negative edges: relax every edge $V - 1$ times", [("contrasts with", "Dijkstra's Algorithm")], 10),
-    "Union-Find": ("Graphs", "concept", "Tracks connected groups; near-constant time with path compression", [], 9),
-    "Minimum Spanning Tree": ("Graphs", "concept", "The cheapest set of edges that connects every vertex", [], 9),
-    "Kruskal's Algorithm": ("Graphs", "algorithm", "Builds an MST by adding the cheapest edge that doesn't make a cycle", [("uses", "Union-Find"), ("part of", "Minimum Spanning Tree")], 9),
-    "Prim's Algorithm": ("Graphs", "algorithm", "Grows an MST from one vertex, always taking the cheapest edge out", [("uses", "Priority Queue"), ("contrasts with", "Kruskal's Algorithm")], 8),
-    "Memoization": ("Dynamic Programming", "mechanism", "Cache each subproblem's answer so it is computed once", [], 7),
-    "Longest Common Subsequence": ("Dynamic Programming", "example", "$L[i][j] = L[i-1][j-1] + 1$ on a match, else $\\max(L[i-1][j], L[i][j-1])$", [("uses", "Memoization")], 6),
-    "Knapsack Problem": ("Dynamic Programming", "example", "Best value within a weight limit; $O(nW)$ table", [("uses", "Memoization")], 5),
-    "Edit Distance": ("Dynamic Programming", "example", "Fewest inserts, deletes and swaps to turn one string into another", [("similar to", "Longest Common Subsequence")], 4),
+    "Breadth-First Search": ("Graphs", "Explores a graph level by level with a queue; shortest paths when every edge costs 1", [], 13),
+    "Depth-First Search": ("Graphs", "Explores as deep as possible before backtracking", [("contrasts with", "Breadth-First Search")], 13),
+    "Topological Sort": ("Graphs", "Orders a DAG so every edge points forward; Kahn's algorithm or DFS finish times", [("uses", "Depth-First Search")], 12),
+    "Priority Queue": ("Graphs", "Always hands back the smallest key; a binary heap does it in $O(\\log n)$", [], 11),
+    "Dijkstra's Algorithm": ("Graphs", "Shortest paths from one source when no edge is negative; $O((V + E)\\log V)$ with a heap", [("uses", "Priority Queue"), ("generalizes", "Breadth-First Search")], 11),
+    "Bellman-Ford": ("Graphs", "Shortest paths even with negative edges: relax every edge $V - 1$ times", [("contrasts with", "Dijkstra's Algorithm")], 10),
+    "Union-Find": ("Graphs", "Tracks connected groups; near-constant time with path compression", [], 9),
+    "Minimum Spanning Tree": ("Graphs", "The cheapest set of edges that connects every vertex", [], 9),
+    "Kruskal's Algorithm": ("Graphs", "Builds an MST by adding the cheapest edge that doesn't make a cycle", [("uses", "Union-Find"), ("part of", "Minimum Spanning Tree")], 9),
+    "Prim's Algorithm": ("Graphs", "Grows an MST from one vertex, always taking the cheapest edge out", [("uses", "Priority Queue"), ("contrasts with", "Kruskal's Algorithm")], 8),
+    "Memoization": ("Dynamic Programming", "Cache each subproblem's answer so it is computed once", [], 7),
+    "Longest Common Subsequence": ("Dynamic Programming", "$L[i][j] = L[i-1][j-1] + 1$ on a match, else $\\max(L[i-1][j], L[i][j-1])$", [("uses", "Memoization")], 6),
+    "Knapsack Problem": ("Dynamic Programming", "Best value within a weight limit; $O(nW)$ table", [("uses", "Memoization")], 5),
+    "Edit Distance": ("Dynamic Programming", "Fewest inserts, deletes and swaps to turn one string into another", [("similar to", "Longest Common Subsequence")], 4),
     # Personal
-    "Spaced Repetition": ("Reading", "concept", "Review just before you'd forget; intervals grow each time", [], 20),
-    "Retrieval Practice": ("Reading", "concept", "Pulling an answer out of memory beats re-reading it", [("related to", "Spaced Repetition")], 20),
-    "Interleaving": ("Reading", "concept", "Mixing problem types forces you to pick the method", [("related to", "Retrieval Practice")], 19),
+    "Spaced Repetition": ("Reading", "Review just before you'd forget; intervals grow each time", [], 20),
+    "Retrieval Practice": ("Reading", "Pulling an answer out of memory beats re-reading it", [("related to", "Spaced Repetition")], 20),
+    "Interleaving": ("Reading", "Mixing problem types forces you to pick the method", [("related to", "Retrieval Practice")], 19),
+}
+
+# What this student decided to keep track of (Settings › Attributes): every new concept starts with these. The app has
+# no list of its own.
+ATTRIBUTES = ["in my words", "question", "watch out"]
+# What they wrote for some of them, plus others they made up for one subject. Blank ones aren't kept.
+WRITTEN: dict[str, list[tuple[str, str]]] = {
+    "Matrix Rank": [("question", "How many columns actually add something new?"), ("exam", "always")],
+    "Null Space": [("question", "What does $A$ send to zero?")],
+    "Determinant": [("watch out", "Row swaps flip the sign"), ("exam", "always")],
+    "Eigenvalue": [("question", "Which stretches keep the direction?"), ("watch out", "$\\lambda = 0$ is allowed; $\\mathbf{v} = \\mathbf{0}$ isn't"), ("exam", "always")],
+    "Eigenvector": [("watch out", "Any nonzero multiple works too")],
+    "Diagonalization": [("question", "Why bother? $A^k = PD^kP^{-1}$"), ("exam", "likely")],
+    "Orthogonal Projection": [("question", "What is the closest point on the line?")],
+    "Gram-Schmidt Process": [("watch out", "Normalize at the end, not every step"), ("exam", "likely")],
+    "SQL Injection": [("how to stop it", "Parameterized queries"), ("seen in", "Lab 2, the toy login form")],
+    "Cross-Site Scripting": [("how to stop it", "Escape on output; set a content security policy"), ("seen in", "Lab 3")],
+    "Hash Function": [("question", "How do you check a file without comparing all of it?"), ("watch out", "MD5 and SHA-1 are broken")],
+    "Digital Signature": [("question", "Who really sent this?")],
+    "Diffie-Hellman": [("question", "How do two strangers agree on a secret in public?"), ("watch out", "Doesn't prove who you're talking to")],
+    "RSA": [("watch out", "Slow: only used to exchange a key"), ("seen in", "TLS certificates")],
+    "AES": [("seen in", "Disk encryption, TLS")],
+    "Breadth-First Search": [("question", "What's the fewest steps from here?"), ("runtime", "$O(V + E)$"), ("exam", "always")],
+    "Depth-First Search": [("runtime", "$O(V + E)$"), ("exam", "always")],
+    "Topological Sort": [("question", "What order can I take the courses in?"), ("runtime", "$O(V + E)$"), ("watch out", "Only works without cycles")],
+    "Priority Queue": [("question", "What should I deal with next?")],
+    "Dijkstra's Algorithm": [("question", "What's the shortest way there?"), ("watch out", "One negative edge breaks it"), ("runtime", "$O((V + E)\\log V)$"), ("exam", "always")],
+    "Bellman-Ford": [("question", "And if some edges are negative?"), ("runtime", "$O(VE)$"), ("exam", "likely")],
+    "Union-Find": [("question", "Are these two already connected?"), ("runtime", "about $O(1)$ each")],
+    "Kruskal's Algorithm": [("runtime", "$O(E \\log E)$"), ("exam", "likely")],
+    "Prim's Algorithm": [("runtime", "$O(E \\log V)$"), ("exam", "likely")],
+    "Memoization": [("watch out", "Needs subproblems that repeat")],
+    "Knapsack Problem": [("question", "What's worth packing?"), ("watch out", "$O(nW)$ isn't polynomial in the input size"), ("exam", "likely")],
+    "Edit Distance": [("seen in", "Spell checkers, git diff")],
+    "Spaced Repetition": [("how I use it", "Vocab deck every morning"), ("where I read it", "Make It Stick, ch. 3")],
+    "Retrieval Practice": [("how I use it", "Close the book and explain it out loud")],
+    "Interleaving": [("how I use it", "Shuffle old problem sets before an exam")],
 }
 
 # Sent from a daily note into the files ("→" links in the journal, and "From your journal" on the page).
@@ -321,6 +358,7 @@ def build_demo(db: Session, today: date | None = None) -> dict[str, int]:
         db.flush()
     else:
         _wipe(db, vault.id)
+    vault.attributes = ATTRIBUTES
     token = current_vault.set(vault.id)
     try:
         return _fill(db, today, rng, ids)
@@ -340,9 +378,9 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
 
     # Concepts and their files; pages (and so relationships) once every concept exists.
     concepts: dict[str, models.Concept] = {}
-    for order, (name, (folder, kind, _summary, _relations, weeks)) in enumerate(CONCEPTS.items()):
+    for order, (name, (folder, _words, _links, weeks)) in enumerate(CONCEPTS.items()):
         when = _at(weeks_ago(weeks), 21, rng.randint(0, 59))
-        concept = models.Concept(name=name, concept_type=kind, description="", blocks=[], created_at=when, updated_at=when)
+        concept = models.Concept(name=name, description="", blocks=[], created_at=when, updated_at=when)
         db.add(concept)
         db.flush()
         concepts[name] = concept
@@ -350,13 +388,12 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
                                      created_at=when, is_new=name in NEW_ARRIVALS))
     db.flush()
     cite = lambda name: f"[[c:{concepts[name].id}]]"  # noqa: E731
-    for name, (_folder, kind, summary, relations, _weeks) in CONCEPTS.items():
-        # Written the way the app writes pages: plain lines, "/uses [[…]]" relationships, and a "/algorithm" line for
-        # anything that isn't just a concept (stored as "uses:: [[c:…]]" and "type:: algorithm").
-        page = [_line(ids, summary)]
-        page += [_line(ids, f"{relation}:: {cite(target)}") for relation, target in relations]
-        if kind != "concept":
-            page.append(_line(ids, f"type:: {kind}"))
+    for name, (_folder, words, links, _weeks) in CONCEPTS.items():
+        # Written the way the app writes pages: a line for each attribute the student gave it, "question:: …", and one
+        # that links another concept, "uses:: [[c:…]]", which connects the two.
+        page = [_line(ids, f"in my words:: {words}")]
+        page += [_line(ids, f"{label}:: {value}") for label, value in WRITTEN.get(name, [])]
+        page += [_line(ids, f"{label}:: {cite(target)}") for label, target in links]
         apply_page(db, concepts[name], page)
     db.flush()
 
@@ -413,9 +450,9 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
     db.flush()
 
     # The journal: daily notes most weekdays in term, a few in summer, plus general notes.
-    spring = [name for name, value in CONCEPTS.items() if value[4] >= 26]
+    spring = [name for name, value in CONCEPTS.items() if value[3] >= 26]
     personal = ["Spaced Repetition", "Retrieval Practice", "Interleaving"]
-    fall = [name for name, value in CONCEPTS.items() if value[4] <= 13]
+    fall = [name for name, value in CONCEPTS.items() if value[3] <= 13]
     promoted_on = {}
     daily_count = 0
     for back in range(300, 0, -1):
@@ -438,7 +475,7 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
                 blocks.append(_line(ids, item, style=None))
         # The day a concept was first written down, it was sent from here.
         for name in PROMOTED:
-            if name not in promoted_on and weeks_ago(CONCEPTS[name][4]) <= day:
+            if name not in promoted_on and weeks_ago(CONCEPTS[name][3]) <= day:
                 link = _line(ids, f"→ {cite(name)}", style=None)
                 blocks.append(link)
                 promoted_on[name] = (day, link["id"])
@@ -454,11 +491,11 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
             if value and value[0] == day:
                 db.add(models.Promotion(kind="concept", item_id=concepts[name].id, source_note_id=note.id, source_block_id=value[1], created_at=_at(day, hour)))
         if back in STAR_DAYS:
-            # Lines still waiting to be sent: ◇ makes a new concept (in the folder written in concept{…}), + adds the
+            # Lines still waiting to be sent: ◇ makes a new concept (with its attributes under it), + adds the
             # lines under it to an existing one.
             kind, head, children = {
-                2: ("send", "Amortized analysis concept{Algorithms}", ["A whole sequence of operations, averaged", "uses:: " + cite("Union-Find")]),
-                5: ("send", "Strongly connected components concept{Graphs}", ["Two DFS passes (Kosaraju)", "uses:: " + cite("Depth-First Search"), "type:: algorithm"]),
+                2: ("send", "Amortized analysis concept{Algorithms}", ["in my words:: A whole sequence of operations, averaged", "question:: Why is one slow step fine?", "seen in:: " + cite("Union-Find")]),
+                5: ("send", "Strongly connected components concept{Graphs}", ["in my words:: Groups where everyone can reach everyone", "uses:: " + cite("Depth-First Search"), "Two DFS passes (Kosaraju)"]),
                 8: ("add", "Knapsack Problem", ["0/1 version: each item once", "Unbounded version: reuse items"]),
             }[back]
             note.blocks = note.blocks + [_line(ids, head, style=None, kind=kind)] + [_line(ids, child, depth=1) for child in children]

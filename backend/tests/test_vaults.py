@@ -1,4 +1,6 @@
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import create_engine, inspect, text
 
 from app.migrations import ensure_vaults
@@ -86,7 +88,7 @@ def test_migration_moves_existing_data_into_my_vault_after_a_backup(tmp_path):
     database = tmp_path / "semantic_study.db"
     engine = create_engine(f"sqlite:///{database}")
     with engine.begin() as connection:
-        connection.execute(text("CREATE TABLE concepts (id INTEGER PRIMARY KEY, name VARCHAR(140) NOT NULL)"))
+        connection.execute(text("CREATE TABLE concepts (id INTEGER PRIMARY KEY, name VARCHAR(140) NOT NULL, deleted_at DATETIME)"))
         connection.execute(text("CREATE UNIQUE INDEX ix_concepts_name ON concepts (name)"))
         connection.execute(text("CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT)"))
         connection.execute(text("CREATE TABLE flowcharts (id INTEGER PRIMARY KEY, name TEXT)"))
@@ -106,5 +108,38 @@ def test_migration_moves_existing_data_into_my_vault_after_a_backup(tmp_path):
     indexes = {index["name"]: index["unique"] for index in inspect(engine).get_indexes("concepts")}
     assert bool(indexes["ix_concepts_vault_name"]) and not indexes["ix_concepts_name"]
 
+    # A notebook from before: its index also counted concepts in Trash. Now one there doesn't hold on to its name.
+    with engine.begin() as connection:
+        connection.execute(text("DROP INDEX ix_concepts_vault_name"))
+        connection.execute(text("CREATE UNIQUE INDEX ix_concepts_vault_name ON concepts(vault_id, name)"))
     assert ensure_vaults(engine) is None  # already done: no second backup
     assert len(list(tmp_path.glob("semantic_study.before-vaults-*.sqlite3"))) == 1
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE concepts SET deleted_at = '2026-01-01' WHERE id = 1"))
+        connection.execute(text("INSERT INTO concepts (id, name, vault_id) VALUES (3, 'Hashing', 1)"))
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        connection.execute(text("INSERT INTO concepts (id, name, vault_id) VALUES (4, 'Hashing', 1)"))
+
+
+def test_a_notebook_keeps_the_attributes_its_owner_chose(client: TestClient):
+    assert client.get("/vaults").json()[0]["attributes"] == []  # none are built in
+    chosen = client.patch("/vaults/1", json={"attributes": ["in my  words ", "", "Exam", "exam", "Où on le voit", "fails when?"]}).json()
+    assert chosen["attributes"] == ["in my words", "Exam", "Où on le voit", "fails when?"]
+    assert chosen["name"] == "My notebook"
+    assert client.patch("/vaults/1", json={"name": "Study"}).json()["attributes"] == chosen["attributes"]
+    assert client.patch("/vaults/1", json={"attributes": ["std::vector"]}).status_code == 422
+    assert client.patch("/vaults/1", json={"attributes": []}).json()["attributes"] == []
+
+
+def test_attributes_describe_and_connect_a_concept_under_any_name(client: TestClient):
+    heap = client.post("/concepts", json={"name": "Heap", "description": "", "concept_type": "concept"}).json()
+    kahn = client.post("/concepts", json={"name": "Kahn", "description": "", "concept_type": "concept"}).json()
+    lines = [("où:: [[c:%d]]" % heap["id"], 0), ("question:: Which order?", 0), ("flowchart:: Steps", 0), ("x:: a step", 1)]
+    blocks = [{"id": str(at), "text": text, "depth": depth, "collapsed": False} for at, (text, depth) in enumerate(lines)]
+    saved = client.patch(f"/workspace/concepts/{kahn['id']}", json={"blocks": blocks, "base": kahn["version"]})
+    assert saved.status_code == 200, saved.text
+    listed = next(item for item in client.get("/concepts?pages=false").json() if item["name"] == "Kahn")
+    assert listed["blocks"] is None  # the light list still names what is recorded
+    assert listed["attributes"] == [{"label": "où", "value": f"[[c:{heap['id']}]]"}, {"label": "question", "value": "Which order?"}]
+    assert client.get(f"/concepts/{kahn['id']}").json()["description"] == "Which order?"
+    assert [(item["source_concept_id"], item["target_concept_id"]) for item in client.get("/relationships").json()] == [(kahn["id"], heap["id"])]

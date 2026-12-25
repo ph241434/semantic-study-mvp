@@ -3,6 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from .. import models
+from ..concept_service import ATTRIBUTE_NAME
 from ..database import get_db
 
 
@@ -21,11 +22,42 @@ class VaultName(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class VaultUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=140)
+    # What a new concept starts with: any names, in order. Nothing here is built in.
+    attributes: list[str] | None = Field(default=None, max_length=30)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("attributes")
+    @classmethod
+    def clean_attributes(cls, value: list[str] | None) -> list[str] | None:
+        names: dict[str, str] = {}
+        for item in value or []:
+            name = " ".join(item.split())
+            if not name:
+                continue
+            if not ATTRIBUTE_NAME.fullmatch(name):
+                raise ValueError(f"“{name}” can't be an attribute: start with a letter, then letters, numbers, spaces, - ' or ?, up to 60 in all")
+            names.setdefault(name.casefold(), name)
+        return None if value is None else list(names.values())
+
+
 class VaultRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     name: str
     sort_order: int
+    attributes: list[str] = []
+
+    @field_validator("attributes", mode="before")
+    @classmethod
+    def none_chosen(cls, value: list[str] | None) -> list[str]:
+        return value or []
 
 
 def vaults(db: Session) -> list[models.Vault]:
@@ -61,9 +93,12 @@ def post_vault(payload: VaultName, db: Session = Depends(get_db)):
 
 
 @router.patch("/{vault_id}", response_model=VaultRead)
-def patch_vault(vault_id: int, payload: VaultName, db: Session = Depends(get_db)):
+def patch_vault(vault_id: int, payload: VaultUpdate, db: Session = Depends(get_db)):
     vault = _vault_or_404(db, vault_id)
-    vault.name = payload.name
+    if payload.name is not None:
+        vault.name = payload.name
+    if payload.attributes is not None:
+        vault.attributes = payload.attributes
     db.commit()
     db.refresh(vault)
     return vault

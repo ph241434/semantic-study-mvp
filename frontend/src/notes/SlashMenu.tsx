@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef } from 'react';
 
 import type { LineCommand } from './sendLine';
 
-const GROUPS: Record<LineCommand['does'], string> = { send: 'Send to Files', link: 'Link', flowchart: 'Flowchart', step: 'Step', relation: 'Relationship', kind: 'Kind' };
+const GROUPS: Record<LineCommand['does'], string> = { send: 'Send to Files', link: 'Link', flowchart: 'Flowchart', step: 'Step', attribute: 'Your attributes' };
 
 /**
  * The menu a "/" opens under the line: every command that matches what's typed, grouped, with what each does.

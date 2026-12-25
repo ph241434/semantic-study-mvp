@@ -37,10 +37,15 @@ def create_concept(payload: schemas.WorkspaceConceptCreate, db: Session = Depend
     # A concept cited by a new name is filed by its connections: its relationship and what's cited near it.
     from .. import promote_service
 
-    placement = promote_service.place_concept(db, concept, set(payload.near))
+    if payload.folder_name and payload.folder_name.strip():
+        folder = promote_service.folder_by_name(db, payload.folder_name)
+        promote_service.file_concept(db, concept, folder.id)
+        placement = promote_service.Placement(folder_id=folder.id, folder_name=folder.name)
+    else:
+        placement = promote_service.place_concept(db, concept, set(payload.near))
     request = service.current_request.get()
-    if placement.notice and request is not None:
-        request.state.workspace_notice = placement.notice
+    if request is not None:
+        request.state.workspace_notice = placement.notice or f"Created “{concept.name}” in {placement.folder_name}"
     return concept
 
 

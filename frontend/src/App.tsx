@@ -51,6 +51,7 @@ function App() {
     let revision = 0;
     const unsubscribe = subscribeWorkspaceChanges((change) => {
       if (change.notice) setWorkspaceNotice(change.notice);
+      else if (change.replay) setWorkspaceNotice(null); // what it said may just have been undone
       for (const id of change.changes.diagram_ids) {
         if (change.context?.flowchartId === id && change.context.view) viewStates.save(id, change.context.view);
         else viewStates.clear(id);

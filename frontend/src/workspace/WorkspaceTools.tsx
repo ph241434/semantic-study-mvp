@@ -59,6 +59,8 @@ export function WorkspaceToolbar({ onSearch, onSettings }: { onSearch: () => voi
       const redo = event.key.toLowerCase() === 'y' || (event.key.toLowerCase() === 'z' && event.shiftKey);
       if (redo || event.key.toLowerCase() === 'z') {
         event.preventDefault();
+        const { busy, pendingEdits } = historyStore.getSnapshot();
+        if (event.repeat && (busy || pendingEdits)) return; // keys held down don't pile up
         void replayHistory(redo, api.replayWorkspace);
       }
     }

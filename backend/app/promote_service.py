@@ -14,7 +14,7 @@ import re
 from sqlalchemy.orm import Session
 
 from . import models, schemas
-from .concept_service import ConceptConflict, _require_unique_name, apply_page
+from .concept_service import RELATION, ConceptConflict, _require_unique_name, apply_page
 from .flowchart_service import _require_folder, create_flow_edge, create_flow_node, create_flowchart
 from .note_service import CONCEPT_LINK, _with_names, create_note
 
@@ -51,8 +51,8 @@ def old_journal_name(day: date) -> str:
 
 
 def clock_time(hour: int, minute: int) -> str:
-    """The time in a journal note's preset name: "7:36 P", "9:12 A" (A or P rather than AM / PM)."""
-    return f"{hour % 12 or 12}:{minute:02d} {'A' if hour < 12 else 'P'}"
+    """The time in a journal note's preset name, on the 24-hour clock: "19:36", "09:12"."""
+    return f"{hour:02d}:{minute:02d}"
 
 
 def today_note(db: Session, day: date, name: str | None = None) -> models.Note:
@@ -125,6 +125,16 @@ def _rebase(blocks: list[dict], base: int) -> list[dict]:
     return moved
 
 
+def _written(blocks: list[dict]) -> list[dict]:
+    """Without the blank lines at the start and end: a part of a new concept left blank adds nothing to its page."""
+    lines = list(blocks)
+    while lines and not lines[-1].get("text", "").strip():
+        lines.pop()
+    while lines and not lines[0].get("text", "").strip() and (len(lines) == 1 or lines[1].get("depth", 0) <= lines[0].get("depth", 0)):
+        lines.pop(0)
+    return lines
+
+
 def _cited(blocks: list[dict]) -> set[int]:
     return {int(match) for block in blocks for match in CONCEPT_LINK.findall(block.get("text", ""))}
 
@@ -144,7 +154,6 @@ def inbox_folder(db: Session) -> models.KnowledgeEntry:
 
 # --- filing concepts by their connections ------------------------------------------------------------------------
 
-RELATION_LINE = re.compile(r"^\s*[A-Za-z][A-Za-z0-9 _-]{0,58}?\s*::")
 
 
 @dataclass
@@ -357,7 +366,7 @@ def _branch_weights(blocks: list[dict], index: int, end: int) -> Counter[int]:
     """Connections a concept made from a branch will have: its "type:: [[…]]" lines (2) and what's cited nearby (1)."""
     weights: Counter[int] = Counter()
     for block in blocks[index + 1:end]:
-        if RELATION_LINE.match(block.get("text", "")):
+        if RELATION.match(block.get("text", "")):
             for target in CONCEPT_LINK.findall(block.get("text", "")):
                 weights[int(target)] += 2
     for other in branch_near(blocks, index):
@@ -399,7 +408,7 @@ def promote(db: Session, note: models.Note, payload: schemas.PromoteRequest) -> 
     index, end = _branch(blocks, payload.block_id)
     bullet = blocks[index]
     base = bullet.get("depth", 0)
-    children = _rebase(blocks[index + 1:end], base + 1)
+    children = _rebase(_written(blocks[index + 1:end]), base + 1)
     name = (payload.name or plain(db, bullet.get("text", "")))[:140].strip()
 
     notice = None
@@ -419,7 +428,7 @@ def promote(db: Session, note: models.Note, payload: schemas.PromoteRequest) -> 
         concept = db.query(models.Concept).filter(models.Concept.id == payload.concept_id).first() if payload.concept_id else None
         if concept is None:
             raise PromoteError("Choose the concept to add this to")
-        apply_page(db, concept, list(concept.blocks or []) + _rebase(blocks[index:end], base))
+        apply_page(db, concept, list(concept.blocks or []) + _rebase(_written(blocks[index:end]), base))
         item_id, item_name, folder, link = concept.id, concept.name, None, f"→ added to [[c:{concept.id}]]"
     else:
         if not name:
@@ -428,7 +437,7 @@ def promote(db: Session, note: models.Note, payload: schemas.PromoteRequest) -> 
             try:
                 _require_unique_name(db, name)
             except ConceptConflict:
-                existing = db.query(models.Concept).execution_options(include_deleted=True).filter(models.Concept.name == name).first()
+                existing = db.query(models.Concept).filter(models.Concept.name == name).first()
                 raise PromoteConflict(existing.id) from None
             concept = models.Concept(name=name, concept_type="concept", description="", blocks=[])
             db.add(concept)

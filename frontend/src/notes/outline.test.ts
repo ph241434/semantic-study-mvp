@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import type { Concept, NoteBlock } from '../types';
 import {
+  attributeEnd,
+  attributeLine,
   completionSuffix,
   indent,
-  kindLine,
   flowchartEnd,
   findsStep,
   flowStepNames,
@@ -20,14 +21,12 @@ import {
   outdent,
   plainName,
   relationParts,
-  relationPrefix,
   segments,
   similarConcepts,
   split,
   toEditable,
   toggleCollapsed,
   toStored,
-  typeFromSummary,
   visibleIndices,
 } from './outline';
 
@@ -123,34 +122,43 @@ describe('outline text', () => {
 });
 
 describe('concept pages', () => {
-  it('shows relationships and the kind as slash commands, and stores them as before', () => {
+  it('shows attributes, whatever their names, as slash lines, and stores them as name:: value', () => {
     const concepts = [concept(7, 'Priority queue'), concept(9, 'Heap')];
     const byId = new Map(concepts.map((item) => [item.id, item]));
     const byName = new Map(concepts.map((item) => [item.name.toLowerCase(), item]));
     const heap = concepts.find((item) => item.name === 'Heap')!;
-    expect(toEditable(`uses:: [[c:${heap.id}]] — for the frontier`, byId)).toBe('/uses [[Heap]] — for the frontier');
-    expect(toEditable('type:: algorithm', byId)).toBe('/algorithm');
+    expect(toEditable(`uses:: [[c:${heap.id}]] — for the frontier`, byId)).toBe('/uses: [[Heap]] — for the frontier');
+    expect(toEditable('exam:: likely', byId)).toBe('/exam: likely');
+    expect(toEditable('Où on le voit:: partout', byId)).toBe('/Où on le voit: partout');
+    expect(toStored('/exam: likely', byName)).toBe('exam:: likely');
+    expect(toStored('/why it matters: speed', byName)).toBe('why it matters:: speed');
+    expect(toStored('/uses: [[Heap]]', byName)).toBe(`uses:: [[c:${heap.id}]]`);
     expect(toStored('/uses [[Heap]] — for the frontier', byName)).toBe(`uses:: [[c:${heap.id}]] — for the frontier`);
     expect(toStored('/is a [[Heap]]', byName)).toBe(`is a:: [[c:${heap.id}]]`);
-    expect(toStored('/algorithm', byName)).toBe('type:: algorithm');
-    expect(toStored('/banana', byName)).toBe('/banana'); // not a kind: left as written
+    expect(toStored('/algorithm', byName)).toBe('/algorithm'); // no colon: not an attribute, and no name is special
+    expect(toStored('/exam:', byName)).toBe('/exam:'); // until something follows, it's still being typed
+    expect(toStored('/io [[Heap]]', byName)).toBe('/io [[c:9]]'); // a flowchart step
+    expect(toEditable('std::vector is fast', byId)).toBe('std::vector is fast');
+    expect(attributeEnd('/exam: likely')).toBe(6);
+    expect(attributeEnd('exam likely')).toBe(0);
     expect(toStored('/uses nothing linked', byName)).toBe('/uses nothing linked');
-    expect(kindLine('type:: algorithm')).toBe('algorithm');
     expect(toStored('/flowchart How it runs', byName)).toBe('flowchart:: How it runs');
     expect(toEditable('flowchart:: How it runs', byId)).toBe('/flowchart How it runs');
     expect(flowchartLine('flowchart:: How it runs')).toBe('How it runs');
-    expect(relationPrefix(`flowchart:: Heap [[c:9]] use`)).toBeNull(); // a flowchart line is not a relationship
+    expect(attributeLine('flowchart:: Heap [[c:9]] use')).toBeNull(); // a flowchart line is not an attribute
     const page = [b('s', 0), { ...b('f', 0), text: 'flowchart:: Steps' }, b('a', 1), b('y', 2), b('n', 0)];
     expect([flowchartOwner(page, 2), flowchartOwner(page, 3), flowchartOwner(page, 4)]).toEqual([1, 1, null]);
     expect(flowchartEnd(page, 1)).toBe(4);
-    expect(kindLine('type:: banana')).toBeNull();
   });
 
-  it('reads relation bullets only when they link a concept', () => {
-    expect(relationPrefix('uses:: [[c:4]] — to pick the closest node')).toEqual({ label: 'uses', rest: '[[c:4]] — to pick the closest node' });
-    expect(relationPrefix('contrasts_with :: [[Bellman-Ford]]')?.label).toBe('contrasts with');
-    expect(relationPrefix('Note:: no link here')).toBeNull();
-    expect(relationPrefix('Plain [[c:4]] bullet')).toBeNull();
+  it('reads any name:: as an attribute, and gives none a meaning', () => {
+    expect(attributeLine('uses:: [[c:4]] — to pick the closest node')).toEqual({ label: 'uses', rest: '[[c:4]] — to pick the closest node' });
+    expect(attributeLine('contrasts_with :: [[Bellman-Ford]]')?.label).toBe('contrasts with');
+    expect(attributeLine('When does it fail?:: negative edges')).toEqual({ label: 'When does it fail?', rest: 'negative edges' });
+    expect(attributeLine('type:: algorithm')).toEqual({ label: 'type', rest: 'algorithm' });
+    expect(attributeLine('exam::')).toEqual({ label: 'exam', rest: '' });
+    expect(attributeLine('std::vector')).toBeNull();
+    expect(attributeLine('Plain [[c:4]] bullet')).toBeNull();
   });
 
   it('suggests existing concepts a new name probably means', () => {
@@ -226,12 +234,9 @@ describe('[[ completion and new concept details', () => {
     expect(completionSuffix({ kind: 'create', name: 'Bellman-Ford' }, 'Bellman-Ford')).toBe(']]');
   });
 
-  it('reads a relationship bullet and a type named in a summary', () => {
+  it('reads a relationship bullet', () => {
     expect(relationParts('contrasts with:: [[c:4]] — greedy')).toEqual({ type: 'contrasts with', targetId: 4 });
     expect(relationParts('uses:: [[Heap]]')).toBeNull();
-    expect(typeFromSummary('An algorithm for negative edges')).toBe('algorithm');
-    expect(typeFromSummary('the theorem that bounds it')).toBe('theorem');
-    expect(typeFromSummary('Relaxes every edge')).toBe('concept');
   });
 });
 
@@ -244,7 +249,8 @@ describe('flowchart lines, coloured like code', () => {
   });
 
   it('checks that back to finds a step', () => {
-    const names = flowStepNames(['Set low and high -> Look at the middle', 'Is it the target?', 'yes -> Found it']);
+    const names = flowStepNames([{ text: 'Set low and high -> Look at the middle', depth: 1 }, { text: 'Is it the target?', depth: 1 }, { text: 'yes -> Found it', depth: 2 }]);
+    expect(names).toEqual(['set low and high', 'look at the middle', 'is it the target?', 'found it']); // the first of a chain, but not the label
     expect(findsStep('middle', names)).toBe(true);
     expect(findsStep('the end', names)).toBe(false);
   });

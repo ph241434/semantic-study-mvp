@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import relationship as orm_relationship
 
@@ -35,6 +36,8 @@ class Vault(Base):
     name = Column(String(140), nullable=False)
     sort_order = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+    # The names of the attributes a new concept starts with, chosen by the notebook's owner. None until they choose any.
+    attributes = Column(JSON, nullable=True)
 
 
 class VaultScoped:
@@ -51,8 +54,8 @@ class Trashable:
 
 class Concept(VaultScoped, Trashable, Base):
     __tablename__ = "concepts"
-    # Concept names are unique within a vault; two vaults may each have a "Hashing".
-    __table_args__ = (Index("ix_concepts_vault_name", "vault_id", "name", unique=True),)
+    # Concept names are unique within a vault (two vaults may each have a "Hashing"), among the concepts not in Trash.
+    __table_args__ = (Index("ix_concepts_vault_name", "vault_id", "name", unique=True, sqlite_where=text("deleted_at IS NULL")),)
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(140), nullable=False, index=True)
@@ -72,6 +75,13 @@ class Concept(VaultScoped, Trashable, Base):
     @property
     def version(self) -> str:
         return page_version(self.blocks)
+
+    @property
+    def attributes(self) -> list[dict]:
+        """What its page records under a name of the user's own ("question:: …"), in order."""
+        from .concept_service import page_attributes
+
+        return page_attributes(self.blocks)
 
     outgoing_relationships = orm_relationship(
         "Relationship",

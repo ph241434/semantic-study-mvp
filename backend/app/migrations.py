@@ -54,11 +54,12 @@ def run_migrations(engine: Engine) -> None:
     ensure_journal(engine)
     rename_daily_notes(engine)
     ensure_new_flags(engine)
+    ensure_notebook_attributes(engine)
     rename_first_notebook(engine)
     move_filed_notes_to_journal(engine)
     ensure_concept_flowcharts(engine)
     concept_pages_as_text(engine)
-    short_note_times(engine)
+    military_note_times(engine)
 
 
 def backup_database(engine: Engine, label: str) -> Path | None:
@@ -183,7 +184,11 @@ def ensure_vaults(engine: Engine) -> Path | None:
             connection.execute(text("DROP INDEX ix_concepts_name"))
             connection.execute(text("CREATE INDEX ix_concepts_name ON concepts(name)"))
         if "concepts" in tables:
-            connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_concepts_vault_name ON concepts(vault_id, name)"))
+            # Only among the concepts not in Trash: an undone or deleted one doesn't hold on to its name.
+            current = connection.execute(text("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'ix_concepts_vault_name'")).scalar()
+            if current and "deleted_at" not in current:
+                connection.execute(text("DROP INDEX ix_concepts_vault_name"))
+            connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_concepts_vault_name ON concepts(vault_id, name) WHERE deleted_at IS NULL"))
     return backup
 
 
@@ -249,6 +254,15 @@ def ensure_new_flags(engine: Engine) -> Path | None:
     return backup
 
 
+def ensure_notebook_attributes(engine: Engine) -> None:
+    """``attributes`` on vaults: the ones each notebook's new concepts start with. An empty new column, so no backup."""
+    inspector = inspect(engine)
+    if "vaults" not in inspector.get_table_names() or "attributes" in {column["name"] for column in inspector.get_columns("vaults")}:
+        return
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE vaults ADD COLUMN attributes JSON"))
+
+
 def rename_first_notebook(engine: Engine) -> None:
     """Vaults are called notebooks now: the first one, if it still has its automatic name "My vault", becomes
     "My notebook". A name chosen by hand is kept. A one-word rename of one row, so no backup."""
@@ -299,25 +313,27 @@ def concept_pages_as_text(engine: Engine) -> Path | None:
     return backup
 
 
-def short_note_times(engine: Engine) -> Path | None:
-    """Journal notes still named with their automatic time in AM / PM ("11/4/2026 7:36 PM", as the browser wrote it)
-    take the short form, "11/4/2026 7:36 P". A name changed by hand doesn't match and is kept. Backs up first."""
+def military_note_times(engine: Engine) -> Path | None:
+    """Journal notes still named with their automatic time on the 12-hour clock ("11/4/2026 7:36 PM", or later "7:36 P")
+    take the 24-hour one, "11/4/2026 19:36". A name changed by hand doesn't match and is kept. Backs up first."""
     import re
+
+    from .promote_service import clock_time
 
     inspector = inspect(engine)
     if "notes" not in inspector.get_table_names():
         return None
-    pattern = re.compile(r"^(\d{1,2}/\d{1,2}/\d{4}) (\d{1,2}:\d{2})\s*([AP])\.?M\.?$", re.I)
+    pattern = re.compile(r"^(\d{1,2}/\d{1,2}/\d{4}) (1[0-2]|0?[1-9]):([0-5]\d)\s*([AP])(?:\.?M\.?)?$", re.I)
     with engine.connect() as connection:
         rows = connection.execute(text("SELECT id, name FROM notes")).all()
     renames = []
     for note_id, name in rows:
         match = pattern.match(name or "")
         if match:
-            renames.append({"id": note_id, "name": f"{match.group(1)} {match.group(2)} {match.group(3).upper()}"})
+            renames.append({"id": note_id, "name": f"{match.group(1)} {clock_time(int(match.group(2)) % 12 + (12 if match.group(4).upper() == 'P' else 0), int(match.group(3)))}"})
     if not renames:
         return None
-    backup = backup_database(engine, "short-note-times")
+    backup = backup_database(engine, "24-hour-times")
     with engine.begin() as connection:
         connection.execute(text("UPDATE notes SET name = :name WHERE id = :id"), renames)
     return backup

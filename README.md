@@ -7,7 +7,7 @@ Semantic Study is a local-first study app. You write notes the way you normally 
 **The goal is a bare-bones, simple structure** — a journal, folders, and concept pages, with as few popups and controls as possible — that carries:
 
 1. **Different visual representations of notes.** The same material can be read as a written note, a concept page, or a flowchart of steps, and more views can be added on the same data.
-2. **An interaction system between notes and the concepts in them.** Writing `[[Heap]]` or `/link` in a note links a concept; `/new` and `/add` send lines into concept pages; `/uses [[…]]` and `/algorithm` give a concept its relationships and kind. Concepts show every note and step that mentions them, and notes are filed by the concepts they share.
+2. **An interaction system between notes and the concepts in them.** Writing `[[Heap]]` or `/link` in a note links a concept; `/new` and `/add` send lines into concept pages; lines like `/question: …` or `/uses: [[Heap]]` give a concept attributes and connections, named by whoever writes them. Concepts show every note and step that mentions them, and notes are filed by the concepts they share.
 3. **Learning devices for systems and processes.** Once notes, concepts and their relationships are in place, the app turns them into ways of learning a system or process intuitively, through separate learning-method modes (recall of flowchart steps is the first).
 
 Everything else is kept out of the way: plain indicators, no glow or motion, and nothing on screen that doesn't do something.
@@ -16,13 +16,14 @@ Everything else is kept out of the way: plain indicators, no glow or motion, and
 
 Where the project is now, in the order things were built:
 
-- **Journal first.** The app opens on today's note. Notes are plain lines (`- ` makes a bullet), named by the date and time they were started (`11/5/2026 9:12 A`), and listed by date.
+- **Journal first.** The app opens on today's note. Notes are plain lines (`- ` makes a bullet), named by the date and time they were started (`11/5/2026 09:12`), and listed by date.
 - **Notes per subject.** A note is meant to be about one subject rather than a whole day. Notes stay in the Journal; Files holds only the concepts pulled out of them, filed by what they connect to.
-- **Concepts made inline.** `/new` turns a line into a ◇ line that becomes a concept page (with a faded `concept{folder}` guess); `/add` makes a + line that adds to an existing concept. They're sent when you move on, with a notice and Ctrl+Z, no popup.
-- **Concept pages** read like journal notes: the name, its summary as the first line, then plain lines. `/uses [[…]]` (and the other relationship commands) link it to other concepts, `/algorithm`, `/definition` and the other kinds say what it is. Below: where it came from, what other concepts say about it, and every note, page and step that mentions it.
+- **Concepts made inline.** `/new` (or a new name in `[[ ]]`) only needs a name. Tab goes through the attributes the notebook's owner chose (Settings › Attributes), a line to add any other, and notes; Create makes its page in the folder it names. At rest it shows only what's filled in; `/add` makes a + line that adds to an existing concept. Moving on sends them too, with a notice and Ctrl+Z, no popup.
+- **Concept pages** read like journal notes: the name, then plain lines and attributes. No attribute is built in: `/anything: …` records something under a name of your own, and one that links a concept connects the two. Below: where it came from, what other concepts say about it, and every note, page and step that mentions it.
 - **One `/` menu** for every command, and **Settings › Commands and shortcuts** lists them all with the keyboard shortcuts.
 - **Flowcharts written as text.** `/flowchart Name` in a note or on a concept page, with its steps on the lines under it, builds a flowchart and draws it right there; a step can open a more detailed flowchart (the lines under it) and link to concepts. The text is the only way to edit one, and a concept its steps link lists it under Mentioned in as its text and its drawing.
 - **Memory recall** (optional, in Settings) is the first learning mode: it hides the flowchart steps you've gone longest without seeing and asks you to recall them.
+- **Dark and light** versions, chosen in Settings.
 - **Notebooks** keep separate sets of notes and files; a demo notebook ("a year of study") shows the app as someone would use it over months.
 
 ## Next
@@ -51,7 +52,7 @@ semantic-study-mvp/
 │   │   ├── routers/            notes, journal, concepts, knowledge, flowcharts, vaults, workspace, …
 │   │   ├── flowchart_text.py   flowcharts built from /flowchart lines in notes and on concept pages
 │   │   ├── promote_service.py  sending ◇ / + lines into concepts, filing concepts
-│   │   ├── concept_service.py  concept pages, relationships, kinds
+│   │   ├── concept_service.py  concept pages, attributes, relationships
 │   │   ├── migrations.py       small additive upgrades, each backing the database up first
 │   │   └── demo_data.py        the demo notebook (python -m app.demo_data)
 │   └── tests/

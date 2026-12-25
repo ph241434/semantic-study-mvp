@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
-import { KIND_COMMANDS, LINK_COMMANDS, RELATION_COMMANDS, SEND_COMMANDS, STEP_COMMANDS } from '../notes/sendLine';
-import { MOD, NEW_NOTE_SHORTCUT, SEARCH_SHORTCUT } from './shortcuts';
+import { LINK_COMMANDS, SEND_COMMANDS, STEP_COMMANDS } from '../notes/sendLine';
+import { MOD, NEW_NOTE_SHORTCUT, SEARCH_SHORTCUT, SIDEBAR_SHORTCUT } from './shortcuts';
 import { WorkspaceDialog } from './WorkspaceTools';
 
 type Row = [keys: ReactNode, does: ReactNode];
@@ -26,13 +26,12 @@ export function CommandGuide({ onClose }: { onClose: () => void }) {
         <p>Type <kbd>/</kbd> at the start of a line and a menu opens: keep typing to narrow it, <kbd>↑</kbd><kbd>↓</kbd> to choose, <kbd>Tab</kbd> or <kbd>Enter</kbd> to run it, <kbd>Esc</kbd> to close it.</p>
         <Rows rows={[
           ...SEND_COMMANDS.map((item): Row => [<code>/{item.command}</code>, item.command === 'new'
-            ? <>In the journal: a ◇ line. Write the concept's name, then <kbd>Tab</kbd> adds <code>{'concept{…}'}</code> with the folder it suggests (<kbd>Tab</kbd> takes it; empty braces file it by what it connects to). The lines indented under it become its page.</>
+            ? <>In the journal: a ◇ line. Only a name is needed. <kbd>Tab</kbd> goes through the attributes you chose in Settings, a <strong>+</strong> line to add any other by name, and notes; leave any of them blank. Next to <strong>Create</strong> is the folder it goes in, chosen for you unless you write another. While you're elsewhere it shows only what's filled in; click it to go on writing. Naming a new concept in <code>[[ ]]</code> opens the same lines.</>
             : <>In the journal: a + line. Write an existing concept's name (it completes as you type); the lines indented under it are added to its page.</>]),
           [commands(LINK_COMMANDS), <>Links a concept: puts <code>[[</code> where you are and completes the name as you type. Works after a space anywhere in a line, too.</>],
-          [<code>/uses [[…]]</code>, <>A relationship from this concept to another, on a concept page or under a ◇ line. The others: {commands(RELATION_COMMANDS.filter((item) => item.command !== 'uses'))}</>],
-          [<code>/algorithm</code>, <>Says what kind of concept it is. The kinds: {commands(KIND_COMMANDS)}</>],
+          [<code>/question: …</code>, <>An attribute: any name you like, a colon, and what you want to record (<code>/exam: likely</code>, <code>/why it matters: …</code>). The menu offers the ones you've used and makes new ones as you type them. <code>[[ ]]</code> in one connects the two concepts under that name, like <code>/uses: [[Heap]]</code>. <strong>Settings › Attributes</strong> holds the ones every new concept starts with.</>],
         ]} />
-        <p>A ◇ or + line is sent when you move on from it and the lines under it; a link to what it made stays in the journal, and <kbd>{MOD}</kbd><kbd>Z</kbd> undoes it.</p>
+        <p>A ◇ concept is created with <strong>Create</strong>, <kbd>{MOD}</kbd><kbd>Enter</kbd>, or by moving on to another line; a + line is sent when you move on from it. <strong>Cancel</strong> turns a ◇ back into ordinary lines. A link to what it made stays in the journal, and <kbd>{MOD}</kbd><kbd>Z</kbd> undoes it.</p>
       </section>
       <section aria-labelledby="guide-flowcharts-text">
         <h3 id="guide-flowcharts-text">Flowcharts, written as text</h3>
@@ -78,17 +77,18 @@ export function CommandGuide({ onClose }: { onClose: () => void }) {
         <Rows rows={[
           [<kbd>{SEARCH_SHORTCUT}</kbd>, 'Search everything.'],
           [<kbd>{NEW_NOTE_SHORTCUT}</kbd>, 'A new general note in the journal.'],
+          [<kbd>{SIDEBAR_SHORTCUT}</kbd>, 'Hides the sidebar, or brings it back.'],
           [<>{keys(MOD, 'Z')}</>, 'Undo.'],
           [<>{keys(MOD, 'Y')} or {keys(MOD, 'Shift', 'Z')}</>, 'Redo.'],
           [keys('Delete'), 'Moves what you are looking at to Trash.'],
-          [keys('Esc'), 'While writing: brings back the top bar and sidebar (so does moving to the top or left edge).'],
         ]} />
       </section>
       <section aria-labelledby="guide-sidebar">
         <h3 id="guide-sidebar">Sidebar</h3>
         <Rows rows={[
           [<>{keys('↑')} {keys('↓')}</>, 'Moves through the list.'],
-          [<>{keys('←')} {keys('→')}</>, 'Closes or opens a folder.'],
+          ['Click a folder', 'Opens it: the list shows only what is in it. ‹ above goes back up, and clicking Files goes to the top.'],
+          [<>{keys('→')} {keys('←')}</>, 'Opens a folder, or goes back up.'],
           [<>{keys('Home')} {keys('End')}</>, 'The first or last item.'],
           [keys('Enter'), 'Opens it.'],
           [keys('F2'), 'Renames it.'],

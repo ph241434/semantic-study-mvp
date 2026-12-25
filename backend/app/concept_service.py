@@ -1,5 +1,8 @@
 """Concept pages: a concept's outline is the source of truth for its description and outgoing relationships.
 
+A line like ``name:: value`` is an attribute, and every name is the user's own: none is built in or required. One whose
+value links concepts is also a relationship.
+
 A bullet like ``uses:: [[c:12]] — to pick the closest node`` is a relationship of type USES to concept 12 with that
 explanation. Saving a concept's page makes its outgoing relationships match those bullets; the legacy relationship
 endpoints write the other way, so both always agree.
@@ -14,8 +17,10 @@ from . import models, schemas
 from .note_service import CONCEPT_LINK, blocks_plain_text, require_base
 
 
-RELATION = re.compile(r"^\s*([A-Za-z][A-Za-z0-9 _-]{0,58}?)\s*::(.*)$", re.S)
-# A line that says what sort of concept this is: "type:: algorithm" (written "/algorithm" in the app).
+ATTRIBUTE_NAME = re.compile(r"[^\W\d_][\w '’?-]{0,59}")
+RELATION = re.compile(r"^\s*([^\W\d_][\w '’?-]{0,59}?)\s*::(.*)$", re.S)
+# "type:: algorithm", from when kinds were a fixed list. It is an attribute like any other now; one of the old kinds is
+# still copied to concept_type, which nothing shows.
 KIND = re.compile(r"^\s*type::\s*([a-z]+)\s*$", re.I)
 
 
@@ -55,7 +60,7 @@ def relation_text(relationship_type: str, target_id: int, description: str = "")
 def parse_relation(text: str) -> tuple[str, list[int], str] | None:
     """(RELATIONSHIP_TYPE, target ids, explanation) for a relation bullet, or None for an ordinary bullet."""
     match = RELATION.match(text)
-    if not match or match.group(1).strip().lower() in ("flowchart", "type"):
+    if not match or match.group(1).strip().lower() == "flowchart":
         return None
     rest = match.group(2)
     targets = [int(value) for value in CONCEPT_LINK.findall(rest)]
@@ -66,11 +71,41 @@ def parse_relation(text: str) -> tuple[str, list[int], str] | None:
     return schemas.normalize_relationship_type(match.group(1)), targets, explanation
 
 
+def parse_attribute(text: str) -> tuple[str, str] | None:
+    """(name, value) of an attribute line "name:: value", or None for any other line ("std::vector" isn't one)."""
+    match = RELATION.match(text or "")
+    if not match or match.group(1).strip().lower() == "flowchart":
+        return None
+    rest = match.group(2)
+    return (match.group(1).strip(), rest.strip()) if not rest or rest[0].isspace() or rest.startswith("[[") else None
+
+
+def page_attributes(blocks: list[dict]) -> list[dict]:
+    """Every attribute on a page, in order, as stored (links by id). The lines under a flowchart are its steps."""
+    found, chart_depth = [], None
+    for item in blocks or []:
+        depth, line = item.get("depth", 0), item.get("text", "")
+        if chart_depth is not None and depth > chart_depth:
+            continue
+        chart_depth = depth if flowchart_name(line) is not None else None
+        attribute = parse_attribute(line)
+        if attribute:
+            found.append({"label": attribute[0].replace("_", " "), "value": attribute[1][:400]})
+    return found
+
+
 def derived_description(db: Session, blocks: list[dict]) -> str:
-    """The first top-level line that isn't a relationship or the concept's type, as plain text."""
-    for item in blocks:
-        if item.get("depth", 0) == 0 and item.get("text", "").strip() and parse_relation(item["text"]) is None and kind_of(item["text"]) is None and flowchart_name(item["text"]) is None:
-            return ITALIC.sub(r"\1", BOLD.sub(r"\1", blocks_plain_text(db, [item]))).strip()
+    """What a list or search shows for the concept, as plain text: the first top-level line that is ordinary writing,
+    or else the first attribute with something written in it (whichever that is; no name is special)."""
+    plain_text = lambda item: ITALIC.sub(r"\1", BOLD.sub(r"\1", blocks_plain_text(db, [item]))).strip()  # noqa: E731
+    top = [item for item in blocks if item.get("depth", 0) == 0 and item.get("text", "").strip() and flowchart_name(item["text"]) is None]
+    for item in top:
+        if parse_attribute(item["text"]) is None:
+            return plain_text(item)
+    for item in top:
+        _name, value = parse_attribute(item["text"])
+        if CONCEPT_LINK.sub("", value).strip(" ,;"):
+            return plain_text({**item, "text": value})
     return ""
 
 
@@ -108,7 +143,6 @@ def apply_page(db: Session, concept: models.Concept, blocks: list[dict]) -> None
     """Saves a concept's outline and everything derived from it."""
     concept.blocks = blocks
     concept.description = derived_description(db, blocks)
-    # A "/algorithm" line sets the type; without one, the type stays what it was.
     kinds = [kind for kind in (kind_of(item.get("text", "")) for item in blocks) if kind]
     if kinds:
         concept.concept_type = kinds[-1]
@@ -125,19 +159,19 @@ class ConceptConflict(ValueError):
     """The name is already used by another concept (possibly in Trash)."""
 
 
-def _require_unique_name(db: Session, name: str, concept_id: int | None = None) -> None:
-    query = db.query(models.Concept).execution_options(include_deleted=True).filter(models.Concept.name == name)
-    if concept_id is not None:
-        query = query.filter(models.Concept.id != concept_id)
-    if query.first() is not None:
-        raise ConceptConflict("A concept with that name already exists, possibly in Trash")
+def _require_unique_name(db: Session, name: str) -> None:
+    """A name is taken only by a concept you still have, not by one in Trash (an undone creation goes there too)."""
+    if db.query(models.Concept).filter(models.Concept.name == name).first() is not None:
+        raise ConceptConflict("A concept with that name already exists")
 
 
 def create_concept(db: Session, payload: schemas.WorkspaceConceptCreate) -> models.Concept:
     """A concept created by citing it: its page starts with the optional one-liner and first relationship."""
     _require_unique_name(db, payload.name)
-    blocks = [block(payload.description.strip())] if payload.description.strip() else []
-    if payload.relation is not None:
+    blocks = [item.model_dump() for item in payload.blocks]
+    if not blocks and payload.description.strip():
+        blocks = [block(payload.description.strip())]
+    if not payload.blocks and payload.relation is not None:
         if db.query(models.Concept).filter(models.Concept.id == payload.relation.target_id).first() is None:
             raise ValueError("The related concept does not exist")
         blocks.append(block(relation_text(payload.relation.type, payload.relation.target_id)))
@@ -246,7 +280,7 @@ def set_description_bullet(db: Session, concept: models.Concept, description: st
     """A legacy description edit rewrites the bullet the description is derived from (or adds one first)."""
     blocks = list(concept.blocks or [])
     for index, item in enumerate(blocks):
-        if item.get("depth", 0) == 0 and item.get("text", "").strip() and parse_relation(item["text"]) is None and kind_of(item["text"]) is None:
+        if item.get("depth", 0) == 0 and item.get("text", "").strip() and parse_attribute(item["text"]) is None:
             if description.strip():
                 blocks[index] = {**item, "text": description.strip()}
             else:

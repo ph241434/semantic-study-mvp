@@ -1,11 +1,12 @@
 import json
+from urllib.parse import unquote
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session
 
 from app import models
-from app.migrations import ensure_journal, rename_daily_notes, short_note_times
+from app.migrations import ensure_journal, rename_daily_notes, military_note_times
 
 
 OWNER = {"X-Workspace-Session": "journal-test"}
@@ -80,6 +81,31 @@ def test_promoting_a_concept_moves_the_branch_and_files_it(client: TestClient, d
     assert (origin["source_note_id"], origin["journal_date"]) == (note["id"], "2026-11-04")
     # The journal's link bullet shows up as a mention of the new concept.
     assert client.get(f"/concepts/{concept_id}/mentions").json()["notes"][0]["note_id"] == note["id"]
+
+
+def test_parts_of_a_new_concept_left_blank_add_nothing_to_its_page(client: TestClient):
+    note = today(client)
+    write(client, note["id"], [b("s", "Kahn", 0, "send"), b("c0", "", 1), b("c1", "Queue of ready vertices", 1), b("c2", "", 1), b("c3", "Then a count", 1), b("c4", "", 1)])
+    concept_id = promote(client, note["id"], block_id="s", kind="concept").json()["item_id"]
+    assert [item["text"] for item in client.get(f"/concepts/{concept_id}").json()["blocks"]] == ["Queue of ready vertices", "", "Then a count"]
+
+
+def test_a_cited_new_concept_can_bring_its_page_and_folder(client: TestClient):
+    heap = client.post("/workspace/concepts", json={"name": "Heap"}, headers=OWNER).json()
+    payload = {"name": "Prim", "folder_name": "Graphs", "blocks": [b("p1", "Grows a tree"), b("p2", f"uses:: [[c:{heap['id']}]]"), b("p3", "type:: algorithm"), b("p4", "Dense graphs"), b("p5", "why", 1)]}
+    made = client.post("/workspace/concepts", json=payload, headers=OWNER)
+    assert made.status_code == 201, made.text
+    assert unquote(made.headers["X-Workspace-Notice"]).startswith("Created “Prim” in Graphs")
+    page = client.get(f"/concepts/{made.json()['id']}").json()
+    assert (page["description"], page["concept_type"], len(page["blocks"])) == ("Grows a tree", "algorithm", 5)
+    assert [(row["relationship_type"], row["target_concept_id"]) for row in client.get("/relationships").json()] == [("USES", heap["id"])]
+    entries = client.get("/knowledge").json()
+    graphs = next(entry for entry in entries if entry["name"] == "Graphs")
+    assert next(entry for entry in entries if entry["concept_id"] == page["id"])["parent_id"] == graphs["id"]
+    # Undone in one step: the concept and the folder made for it.
+    action = made.headers["X-Workspace-Action"]
+    assert client.post(f"/workspace/history/{action}/undo", headers=OWNER).status_code == 200
+    assert {entry["name"] for entry in client.get("/knowledge").json()}.isdisjoint({"Graphs", "Prim"})
 
 
 def test_promoting_a_note_or_addition_and_the_inbox(client: TestClient):
@@ -232,11 +258,11 @@ def test_the_journal_loads_a_page_at_a_time_and_concepts_without_pages(client: T
     assert client.get(f"/concepts/{concept['id']}").json()["blocks"]  # the page, when it's opened
 
 
-def test_automatic_note_times_become_a_or_p_once_after_a_backup(tmp_path):
+def test_automatic_note_times_become_24_hour_once_after_a_backup(tmp_path):
     database = tmp_path / "semantic_study.db"
     engine = create_engine(f"sqlite:///{database}")
     models.Base.metadata.create_all(engine)
-    names = {1: "11/4/2026 7:36\u202fPM", 2: "1/1/2026 9:12 AM", 3: "Lecture 14", 4: "11/4/2026 9:12 A", 5: "11/4/2026"}
+    names = {1: "11/4/2026 7:36\u202fPM", 2: "1/1/2026 9:12 AM", 3: "Lecture 14", 4: "11/4/2026 12:05 A", 5: "11/4/2026", 6: "11/4/2026 12:00 P", 7: "11/4/2026 19:36"}
     with engine.begin() as connection:
         connection.execute(text("INSERT INTO vaults (id, name, created_at) VALUES (1, 'My notebook', '2026-01-01')"))
         for note_id, name in names.items():
@@ -244,8 +270,33 @@ def test_automatic_note_times_become_a_or_p_once_after_a_backup(tmp_path):
                 "INSERT INTO notes (id, vault_id, name, sort_order, blocks, created_at, updated_at) VALUES (:id, 1, :name, 0, '[]', '2026-01-01', '2026-01-01')"
             ), {"id": note_id, "name": name})
 
-    assert short_note_times(engine) is not None  # the backup
+    assert military_note_times(engine) is not None  # the backup
     with engine.connect() as connection:
         renamed = dict(connection.execute(text("SELECT id, name FROM notes")).all())
-    assert renamed == {1: "11/4/2026 7:36 P", 2: "1/1/2026 9:12 A", 3: "Lecture 14", 4: "11/4/2026 9:12 A", 5: "11/4/2026"}
-    assert short_note_times(engine) is None  # nothing left to rename: no second backup
+    assert renamed == {1: "11/4/2026 19:36", 2: "1/1/2026 09:12", 3: "Lecture 14", 4: "11/4/2026 00:05", 5: "11/4/2026", 6: "11/4/2026 12:00", 7: "11/4/2026 19:36"}
+    assert military_note_times(engine) is None  # nothing left to rename: no second backup
+
+
+def test_an_undone_concept_does_not_hold_on_to_its_name(client: TestClient):
+    """Create, undo, Create again works, as do undoing and redoing that; the one in Trash waits until the name is free."""
+    note = today(client)
+    names = lambda: [item["name"] for item in client.get("/concepts").json()]
+    history = lambda action, way: client.post(f"/workspace/history/{action}/{way}", headers=OWNER)
+    write(client, note["id"], [b("s", "Heap", 0, "send")])
+    first = promote(client, note["id"], block_id="s", kind="concept")
+    assert first.status_code == 200
+    assert history(first.headers["X-Workspace-Action"], "undo").status_code == 200
+    batch = next(item["id"] for item in client.get("/workspace/trash").json() if item["kind"] == "concept")
+
+    second = promote(client, note["id"], block_id="s", kind="concept")
+    assert (second.status_code, names()) == (200, ["Heap"])
+    for way, left in [("undo", []), ("redo", ["Heap"])]:
+        assert history(second.headers["X-Workspace-Action"], way).status_code == 200
+        assert names() == left
+
+    refused = client.post(f"/workspace/trash/{batch}/restore", headers=OWNER)
+    assert (refused.status_code, refused.json()["detail"]) == (409, "Another concept is called “Heap” now. Rename it first, then bring this one back.")
+    current = client.get("/concepts").json()[0]["id"]
+    assert client.patch(f"/workspace/concepts/{current}", json={"name": "Binary heap"}, headers=OWNER).status_code == 200
+    assert client.post(f"/workspace/trash/{batch}/restore", headers=OWNER).status_code == 200
+    assert sorted(names()) == ["Binary heap", "Heap"]

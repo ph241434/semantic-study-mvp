@@ -24,6 +24,8 @@ export type Concept = {
   review_interval_days: number;
   /** The concept's own page; description is derived from its first bullet. */
   blocks?: NoteBlock[] | null;
+  /** The attributes on its page, as stored; in the list of concepts too, which leaves the pages out. */
+  attributes?: { label: string; value: string }[];
   /** Which version of the page this is; sent back when saving it. */
   version?: string | null;
 };
@@ -344,4 +346,5 @@ export type ConceptMentions = {
 };
 
 /** A separate notebook of folders, flowcharts, notes and concepts. One is shown at a time. */
-export type Vault = { id: number; name: string; sort_order: number };
+/** attributes: what every new concept in it starts with, chosen by its owner. */
+export type Vault = { id: number; name: string; sort_order: number; attributes?: string[] };

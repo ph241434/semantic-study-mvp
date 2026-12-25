@@ -1,5 +1,5 @@
-import { CalendarDays, ChevronDown, ChevronRight, CornerLeftUp, Folder, NotebookText, PanelLeftClose, PanelLeftOpen, Plus, Workflow } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode, type FocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { CalendarDays, ChevronLeft, CornerLeftUp, Folder, NotebookText, Plus, Workflow } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode, type FocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { InlineCreatePanel, NewFlowchartForm, NewFolderForm } from './FlowForms';
@@ -53,10 +53,10 @@ type Props = {
   /** More of the Journal is there to load; reaching the end of the list (or "Older notes") asks for it. */
   hasMoreNotes?: boolean;
   onLoadMoreNotes?: () => void;
-  /** Hidden for now (pulled away, or while you write); it comes back when the page says so. */
+  /** Hidden with Ctrl+B. */
   hidden?: boolean;
-  /** Dragging the sidebar's edge almost shut hides it. */
-  onPullAway?: () => void;
+  /** Something in it is needed (a folder picked in search, or a form for a new item): bring it back. */
+  onShow?: () => void;
   /** Given, the sidebar has a Journal view: notes outside folders, in time order, instead of an "Unfiled" group.
    * (The app opens on today's note itself, so there is no Today button.) */
   onOpenToday?: () => void;
@@ -78,9 +78,6 @@ export const FILES_SORT_KEY = 'semanticStudy.filesSort';
 const time = (value?: string | null) => { const parsed = value ? Date.parse(value) : NaN; return Number.isNaN(parsed) ? 0 : parsed; };
 type MenuTarget = { kind: 'root' } | SidebarItem;
 type DropHint = { target: DropTarget; zone: DropZone; state: 'valid' | 'invalid' | 'noop' };
-
-/** How long a dragged item must hover over a collapsed folder before it opens. */
-const AUTO_EXPAND_MS = 600;
 
 const sameTarget = (a: DropTarget, b: DropTarget) => a.kind === b.kind && (a.kind === 'root' || a.id === (b as { id: number }).id);
 
@@ -179,16 +176,13 @@ export function journalDays(notes: Note[]): JournalDay[] {
 export type SidebarView = 'journal' | 'files';
 export const SIDEBAR_VIEW_KEY = 'semanticStudy.sidebarView';
 
-/** The folder's own id plus every ancestor above it, nearest first. Used to auto-expand a path to a target folder. */
-function ancestorFolderIds(entries: KnowledgeEntry[], folderId: number | null): number[] {
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  const ids: number[] = [];
-  let current = folderId;
-  while (current !== null) {
-    ids.push(current);
-    current = byId.get(current)?.parent_id ?? null;
+/** A folder anywhere in the tree. */
+function findFolder(nodes: FolderNode[], id: number | null): FolderNode | null {
+  for (const node of nodes) {
+    const found = node.entry.id === id ? node : findFolder(node.children, id);
+    if (found) return found;
   }
-  return ids;
+  return null;
 }
 
 /** Navigation only: projects (folders), their flowcharts, and the concept registry. It is never a graph. */
@@ -222,18 +216,19 @@ export function FlowNavigator({
   onCreateNote,
   header,
   hidden = false,
-  onPullAway,
+  onShow,
   hasMoreNotes = false,
   onLoadMoreNotes,
   onOpenToday,
 }: Props) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [closed, setClosed] = useState<Set<string>>(new Set());
-  const [menu, setMenu] = useState<{ x: number; y: number; target: MenuTarget; creationOnly?: boolean } | null>(null);
+  /** The folder whose contents Files shows, by itself; null is the top level. */
+  const [openFolderId, setOpenFolderId] = useState<number | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; target: MenuTarget; creationOnly?: boolean; fromPlus?: boolean } | null>(null);
   const [dialog, setDialog] = useState<{ mode: 'rename' | 'move'; item: SidebarItem } | null>(null);
   const [trashError, setTrashError] = useState<string | null>(null);
   const trashInFlight = useRef(false);
   const treeRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [savedWidth, setSavedWidth] = useState<number | null>(() => {
@@ -248,7 +243,6 @@ export function FlowNavigator({
   const dragRef = useRef<DragItem | null>(null);
   const [drag, setDrag] = useState<DragItem | null>(null);
   const [hint, setHint] = useState<DropHint | null>(null);
-  const expandTimer = useRef<{ key: string; id: number } | null>(null);
   const canDrag = Boolean(onMoveItem) && !moveDisabled;
 
   const [filesSort, setFilesSort] = useState<FilesSort>(() => {
@@ -302,50 +296,53 @@ export function FlowNavigator({
       setView('journal'); // notes live in the Journal
     } else if (currentNoteId === null && currentFlowchartId !== null && currentFlowchartId !== last.flowchart) {
       setView('files');
+      const listed = flowcharts.find((item) => item.id === currentFlowchartId);
+      if (listed) setOpenFolderId(listed.folder_id);
     }
     shownItem.current = { note: currentNoteId, flowchart: currentFlowchartId };
-  }, [journalMode, currentNoteId, currentFlowchartId, notes]);
-  const toggle = (key: string) =>
-    setClosed((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  }, [journalMode, currentNoteId, currentFlowchartId, notes, flowcharts]);
 
-  // A folder/flowchart creation request may be triggered from outside the sidebar (nav header button), or target a
-  // folder that's currently collapsed. Reveal the navigator and open a path down to the target so the inline
-  // form triggered by it is actually visible, without touching anything the graph/canvas cares about.
+  // Opening a folder shows only what's in it, from its top. Coming back up shows the folder you left; from the
+  // keyboard, the focus goes along (to the first thing inside, or to the folder you left).
+  const arrival = useRef<{ from: number | null; focus: boolean } | null>(null);
+  function goTo(folderId: number | null, focus = false) {
+    if (folderId === openFolderId) return;
+    arrival.current = { from: openFolderId, focus };
+    setOpenFolderId(folderId);
+  }
+  useLayoutEffect(() => {
+    const arrived = arrival.current;
+    arrival.current = null;
+    const list = treeRef.current;
+    if (!list) return;
+    list.scrollTop = 0;
+    const left = arrived?.from != null ? list.querySelector<HTMLElement>(`[data-tree-key="folder-${arrived.from}"]`) : null;
+    left?.scrollIntoView?.({ block: 'nearest' });
+    if (arrived?.focus) (left ?? list.querySelector<HTMLElement>('[data-tree-key]') ?? backRef.current)?.focus();
+  }, [openFolderId]);
+
+  // Something is being made in a folder (from its menu, or the + button): show that folder, where its form is.
   useEffect(() => {
     if (!creationRequest) return;
-    setCollapsed(false);
+    onShow?.();
     setView('files');
-    const ids = ancestorFolderIds(entries, creationRequest.parentId);
-    if (ids.length === 0) return;
-    setClosed((current) => {
-      const next = new Set(current);
-      ids.forEach((id) => next.delete(`folder-${id}`));
-      return next;
-    });
-  }, [creationRequest, entries]);
+    setOpenFolderId(creationRequest.parentId);
+  }, [creationRequest]);
 
-  useEffect(() => () => window.clearTimeout(expandTimer.current?.id), []);
   useEffect(() => {
     const resize = () => setViewportWidth(window.innerWidth);
     window.addEventListener('resize', resize);
     return () => { window.removeEventListener('resize', resize); resizeCleanup.current?.(); };
   }, []);
+  // A folder picked in search opens, once per pick (the folders changing later must not bring you back to it).
+  const revealed = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (revealFolderId === undefined) return;
-    setCollapsed(false);
-    const ids = ancestorFolderIds(entries, revealFolderId);
-    setClosed((current) => new Set([...current].filter((key) => !ids.some((id) => key === `folder-${id}`))));
-    setFocusedKey(`folder-${revealFolderId}`);
-    const frame = requestAnimationFrame(() => {
-      const element = treeRef.current?.querySelector<HTMLElement>(`[data-tree-key="folder-${revealFolderId}"]`);
-      element?.focus(); element?.scrollIntoView?.({ block: 'nearest' });
-    });
-    return () => cancelAnimationFrame(frame);
+    if (revealFolderId === undefined || (revealRequestId !== undefined && revealed.current === revealRequestId)) return;
+    if (!entries.some((entry) => entry.id === revealFolderId)) return; // not listed yet
+    revealed.current = revealRequestId;
+    onShow?.();
+    setView('files');
+    setOpenFolderId(revealFolderId);
   }, [revealFolderId, revealRequestId, entries]);
 
   function resizeSidebar(next: number) {
@@ -367,11 +364,11 @@ export function FlowNavigator({
     const items = Array.from(treeRef.current?.querySelectorAll<HTMLElement>('[data-tree-key]') ?? []);
     const index = items.indexOf(target);
     const primary = target.querySelector<HTMLButtonElement>(':scope > .flow-nav-entry > .flow-nav-row');
-    const expanded = target.getAttribute('aria-expanded');
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') focusItem(items[Math.max(0, Math.min(items.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))]);
     else if (event.key === 'Home' || event.key === 'End') focusItem(event.key === 'Home' ? items[0] : items.at(-1));
-    else if (event.key === 'ArrowRight') { if (expanded === 'false') primary?.click(); else if (expanded === 'true' && items[index + 1] && target.contains(items[index + 1])) focusItem(items[index + 1]); }
-    else if (event.key === 'ArrowLeft') { if (expanded === 'true') primary?.click(); else focusItem(target.parentElement?.closest<HTMLElement>('[data-tree-key]')); }
+    else if (event.key === 'ArrowRight') { if (target.dataset.itemKind === 'folder') goTo(Number(target.dataset.itemId), true); }
+    else if (event.key === 'ArrowLeft') { if (openFolder) goTo(parentId, true); }
+    else if (target.dataset.itemKind === 'folder' && (event.key === 'Enter' || event.key === ' ')) goTo(Number(target.dataset.itemId), true);
     else if (event.key === 'Enter' || event.key === ' ') primary?.click();
     else if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
       const kind = target.dataset.itemKind;
@@ -393,6 +390,12 @@ export function FlowNavigator({
   }
 
   const inboxFolder = tree.folders.find((node) => node.entry.name === 'Inbox') ?? null;
+  // A folder that's gone (or the Inbox, which is listed at the top level) shows the top level.
+  const found = findFolder(tree.folders, openFolderId);
+  const openFolder = found === inboxFolder ? null : found;
+  const above = openFolder ? findFolder(tree.folders, openFolder.entry.parent_id) : null;
+  const parent = above === inboxFolder ? null : above;
+  const parentId = parent?.entry.id ?? null;
   const otherFolders = tree.folders.filter((node) => node !== inboxFolder);
   const looseCount = tree.unfiled.length + tree.unfiledConcepts.length;
   const inboxEmpty = !looseCount && (!inboxFolder || (!inboxFolder.flowcharts.length && !inboxFolder.concepts.length && !inboxFolder.children.length));
@@ -404,24 +407,19 @@ export function FlowNavigator({
           : tree.unfiled[0] ? `flowchart-${tree.unfiled[0].id}`
             : tree.unfiledConcepts[0] ? `concept-${tree.unfiledConcepts[0].id}`
               : otherFolders[0] ? `folder-${otherFolders[0].entry.id}` : null;
-  const firstKey = showing === 'journal' ? (days[0] ? `note-${days[0].notes[0].id}` : null) : firstFileKey;
+  const firstInside = openFolder && (openFolder.flowcharts[0] ? `flowchart-${openFolder.flowcharts[0].id}`
+    : openFolder.children[0] ? `folder-${openFolder.children[0].entry.id}`
+      : openFolder.concepts[0] ? `concept-${openFolder.concepts[0].id}` : null);
+  const firstKey = showing === 'journal' ? (days[0] ? `note-${days[0].notes[0].id}` : null) : openFolder ? firstInside : firstFileKey;
   useEffect(() => {
     if (focusedKey && !treeRef.current?.querySelector(`[data-tree-key="${focusedKey}"]`)) setFocusedKey(firstKey);
-  }, [closed, entries, flowcharts, focusedKey, firstKey]);
+  }, [openFolderId, entries, flowcharts, focusedKey, firstKey]);
   const itemProps = (kind: 'folder' | 'flowchart' | 'concept' | 'note', id: number, name: string, depth: number) => ({
     role: 'treeitem', 'aria-level': depth + 1, 'aria-labelledby': `flow-name-${kind}-${id}`,
     'data-tree-key': `${kind}-${id}`, 'data-item-kind': kind, 'data-item-id': id, 'data-label': name,
     tabIndex: (focusedKey ?? firstKey) === `${kind}-${id}` ? 0 : -1,
     onFocus: (event: FocusEvent<HTMLDivElement>) => { if (event.target.closest('[data-tree-key]') === event.currentTarget) setFocusedKey(`${kind}-${id}`); },
   });
-
-  if (collapsed) {
-    return (
-      <button type="button" className="flow-nav-toggle" onClick={() => setCollapsed(false)} title="Show navigator" aria-label="Show navigator">
-        <PanelLeftOpen size={16} />
-      </button>
-    );
-  }
 
   function openMenu(event: ReactMouseEvent, target: MenuTarget) {
     event.preventDefault();
@@ -433,7 +431,10 @@ export function FlowNavigator({
     if (trashInFlight.current || (item.kind === 'concept' ? !onTrashConcept : !onTrashItem)) return;
     trashInFlight.current = true;
     setTrashError(null);
-    try { if (item.kind === 'concept') await onTrashConcept!(item.id); else await onTrashItem!(item); }
+    try {
+      if (item.kind === 'concept') await onTrashConcept!(item.id); else await onTrashItem!(item);
+      if (item.kind === 'folder' && item.id === openFolder?.entry.id) goTo(parentId);
+    }
     catch (err) { setTrashError(err instanceof Error ? err.message : 'Could not move to Trash'); }
     finally { trashInFlight.current = false; }
   }
@@ -451,25 +452,19 @@ export function FlowNavigator({
       const recallItem = onToggleRecall ? [{ label: inRecall ? 'Remove from recall' : 'Add to recall', onSelect: () => onToggleRecall(target.id, !inRecall) }] : [];
       return [{ label: 'Add step', onSelect: () => onAddStep(target.id) }, ...recallItem, ...actions];
     }
-    const parentId = target.kind === 'folder' ? target.id : null;
+    const folderId = target.kind === 'folder' ? target.id : null;
     return [
-      { label: 'New folder', onSelect: () => onRequestCreation({ kind: 'folder', parentId }) },
+      { label: 'New folder', onSelect: () => onRequestCreation({ kind: 'folder', parentId: folderId }) },
       // Flowcharts are written on a concept's page (/flowchart), not made here.
       // A note is a general note of the journal (Alt+N, from anywhere); folders hold concepts and flowcharts.
-      ...(onCreateNote && (parentId === null || fromPlus) ? [{ label: 'New note', onSelect: () => onCreateNote(null), ...(journalMode ? { shortcut: NEW_NOTE_SHORTCUT } : {}) }] : []),
+      ...(onCreateNote && (folderId === null || fromPlus) ? [{ label: 'New note', onSelect: () => onCreateNote(null), ...(journalMode ? { shortcut: NEW_NOTE_SHORTCUT } : {}) }] : []),
       ...actions,
     ];
   }
 
   // --- drag and drop: native HTML5, so a plain click never starts a drag and a drag never fires a click ----------
 
-  const cancelAutoExpand = () => {
-    window.clearTimeout(expandTimer.current?.id);
-    expandTimer.current = null;
-  };
-
   const endDrag = () => {
-    cancelAutoExpand();
     dragRef.current = null;
     setDrag(null);
     setHint(null);
@@ -493,15 +488,16 @@ export function FlowNavigator({
     setMenu(null);
   }
 
-  function resolve(event: ReactDragEvent<HTMLElement>, target: DropTarget) {
+  /** into: dropping anywhere on it puts the item in that folder (the way up has no "before" or "after"). */
+  function resolve(event: ReactDragEvent<HTMLElement>, target: DropTarget, into: boolean) {
     const item = dragRef.current;
     if (!item) return null;
-    const zone = target.kind === 'root' ? 'into' : dropZone(event, item.kind, target.kind);
+    const zone = target.kind === 'root' || into ? 'into' : dropZone(event, item.kind, target.kind);
     return { zone, resolution: resolveDrop(item, target, zone, entries, flowcharts) };
   }
 
-  function dragOver(event: ReactDragEvent<HTMLElement>, target: DropTarget) {
-    const resolved = resolve(event, target);
+  function dragOver(event: ReactDragEvent<HTMLElement>, target: DropTarget, into: boolean) {
+    const resolved = resolve(event, target, into);
     if (!resolved) return; // not one of our rows being dragged (e.g. a file from the desktop)
     event.stopPropagation();
     const { zone, resolution } = resolved;
@@ -510,57 +506,27 @@ export function FlowNavigator({
       event.dataTransfer.dropEffect = 'move';
     }
     showHint({ target, zone: resolution.valid ? resolution.zone : zone, state: resolution.valid ? 'valid' : resolution.reason });
-
-    const key = target.kind === 'folder' ? `folder-${target.id}` : null;
-    if (key && closed.has(key) && resolution.valid) {
-      if (expandTimer.current?.key !== key) {
-        cancelAutoExpand();
-        const id = window.setTimeout(() => {
-          expandTimer.current = null;
-          setClosed((current) => {
-            const next = new Set(current);
-            next.delete(key);
-            return next;
-          });
-        }, AUTO_EXPAND_MS);
-        expandTimer.current = { key, id };
-      }
-    } else if (expandTimer.current) {
-      cancelAutoExpand();
-    }
   }
 
   function dragLeave(event: ReactDragEvent<HTMLElement>, target: DropTarget) {
     if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-    if (target.kind === 'folder' && expandTimer.current?.key === `folder-${target.id}`) cancelAutoExpand();
     setHint((current) => (current && sameTarget(current.target, target) ? null : current));
   }
 
-  function drop(event: ReactDragEvent<HTMLElement>, target: DropTarget) {
-    const resolved = resolve(event, target);
+  function drop(event: ReactDragEvent<HTMLElement>, target: DropTarget, into: boolean) {
+    const resolved = resolve(event, target, into);
     if (!resolved) return;
     event.preventDefault();
     event.stopPropagation();
     endDrag();
     if (!resolved.resolution.valid || !onMoveItem) return;
-    const { move } = resolved.resolution;
-    const destination = move.kind === 'flowchart' ? move.folderId : move.parentId;
-    if (destination !== null) {
-      // Show where the item landed.
-      setClosed((current) => {
-        if (!current.has(`folder-${destination}`)) return current;
-        const next = new Set(current);
-        next.delete(`folder-${destination}`);
-        return next;
-      });
-    }
-    onMoveItem(move);
+    onMoveItem(resolved.resolution.move);
   }
 
-  const dropProps = (target: DropTarget) => ({
-    onDragOver: (event: ReactDragEvent<HTMLElement>) => dragOver(event, target),
+  const dropProps = (target: DropTarget, into = false) => ({
+    onDragOver: (event: ReactDragEvent<HTMLElement>) => dragOver(event, target, into),
     onDragLeave: (event: ReactDragEvent<HTMLElement>) => dragLeave(event, target),
-    onDrop: (event: ReactDragEvent<HTMLElement>) => drop(event, target),
+    onDrop: (event: ReactDragEvent<HTMLElement>) => drop(event, target, into),
   });
 
   const dragClasses = (target: DropTarget) => {
@@ -634,25 +600,23 @@ export function FlowNavigator({
     </div>
   );
 
-  const folderRow = (node: FolderNode, depth: number) => {
+  const folderRow = (node: FolderNode) => {
     const key = `folder-${node.entry.id}`;
-    const isClosed = closed.has(key);
     return (
-      <div key={key} {...itemProps('folder', node.entry.id, node.entry.name, depth)} aria-expanded={!isClosed} aria-description={`${node.flowchartCount} flowcharts and ${node.conceptCount} concepts including subfolders${node.newFlowcharts + node.newConcepts ? `, ${node.newFlowcharts + node.newConcepts} new` : ''}`}>
+      <div key={key} {...itemProps('folder', node.entry.id, node.entry.name, 0)} aria-description={`${node.flowchartCount} flowcharts and ${node.conceptCount} concepts including subfolders${node.newFlowcharts + node.newConcepts ? `, ${node.newFlowcharts + node.newConcepts} new` : ''}`}>
         <div className="flow-nav-entry">
         <button
           type="button"
           tabIndex={-1}
           className={`flow-nav-row flow-nav-folder${dragClasses({ kind: 'folder', id: node.entry.id })}`}
-          style={{ paddingLeft: 8 + depth * 14 }}
-          onClick={() => toggle(key)}
+          style={{ paddingLeft: 12 }}
+          onClick={() => goTo(node.entry.id)}
           onContextMenu={(event) => openMenu(event, { kind: 'folder', id: node.entry.id, name: node.entry.name })}
           draggable={canDrag}
           onDragStart={(event) => startDrag(event, { kind: 'folder', id: node.entry.id }, node.entry.name)}
           onDragEnd={endDrag}
           {...dropProps({ kind: 'folder', id: node.entry.id })}
         >
-          {isClosed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
           <Folder size={14} />
           <span className="flow-nav-name" id={`flow-name-folder-${node.entry.id}`}>{node.entry.name}</span>
           <span className="flow-nav-counts" aria-hidden="true" title={`${node.flowchartCount} flowcharts / ${node.conceptCount} concepts, including subfolders${node.newFlowcharts + node.newConcepts ? ` (${node.newFlowcharts + node.newConcepts} new)` : ''}`}>
@@ -661,46 +625,40 @@ export function FlowNavigator({
           </span>
         </button>
         </div>
-        {creationRequest?.kind === 'folder' && creationRequest.parentId === node.entry.id && (
-          <div style={{ paddingLeft: 8 + (depth + 1) * 14 }}>
-            <InlineCreatePanel title="New folder" onCancel={() => onRequestCreation(null)}>
-              <NewFolderForm
-                parentId={node.entry.id}
-                parentName={node.entry.name}
-                allowRoot={allowCreationRoot}
-                onCreated={(entry) => {
-                  onRequestCreation(null);
-                  onEntryCreated(entry);
-                }}
-              />
-            </InlineCreatePanel>
-          </div>
-        )}
-        {creationRequest?.kind === 'flowchart' && creationRequest.parentId === node.entry.id && (
-          <div style={{ paddingLeft: 8 + (depth + 1) * 14 }}>
-            <InlineCreatePanel title="New flowchart" onCancel={() => onRequestCreation(null)}>
-              <NewFlowchartForm
-                folderId={node.entry.id}
-                folderName={node.entry.name}
-                allowRoot={allowCreationRoot}
-                onCreated={(flowchart) => {
-                  onRequestCreation(null);
-                  onFlowchartCreated(flowchart);
-                }}
-              />
-            </InlineCreatePanel>
-          </div>
-        )}
-        {!isClosed && (
-          <div role="group">
-            {node.flowcharts.map((flowchart) => flowchartRow(flowchart, depth + 1))}
-            {node.children.map((child) => folderRow(child, depth + 1))}
-            {node.concepts.map((entry) => conceptRow(entry, depth + 1))}
-          </div>
-        )}
       </div>
     );
   };
+
+  /** The form for something being made in the folder shown (or at the top level). */
+  const creationForm = creationRequest && creationRequest.parentId === (openFolder?.entry.id ?? null) && (
+    <InlineCreatePanel title={creationRequest.kind === 'folder' ? 'New folder' : 'New flowchart'} onCancel={() => onRequestCreation(null)}>
+      {creationRequest.kind === 'folder' ? (
+        <NewFolderForm
+          parentId={openFolder?.entry.id ?? null}
+          parentName={openFolder?.entry.name ?? null}
+          allowRoot={openFolder ? allowCreationRoot : undefined}
+          onCreated={(entry) => {
+            onRequestCreation(null);
+            onEntryCreated(entry);
+            goTo(entry.parent_id); // where it was made
+          }}
+        />
+      ) : (
+        <NewFlowchartForm
+          folderId={openFolder?.entry.id ?? null}
+          folderName={openFolder?.entry.name ?? null}
+          allowRoot={openFolder ? allowCreationRoot : undefined}
+          onCreated={(flowchart) => {
+            onRequestCreation(null);
+            onFlowchartCreated(flowchart);
+          }}
+        />
+      )}
+    </InlineCreatePanel>
+  );
+  const upTarget: DropTarget = parentId === null ? { kind: 'root' } : { kind: 'folder', id: parentId };
+  // + makes things in the folder you're looking at; from the Journal, in the open item's folder.
+  const plusFolderId = showing === 'files' ? openFolder?.entry.id ?? null : currentFolderId;
 
   return (
     <nav className={`flow-nav${hidden ? ' flow-nav-hidden' : ''}`} style={{ width }} aria-hidden={hidden || undefined} aria-label="Projects and flowcharts" data-testid="flow-navigator">
@@ -709,16 +667,13 @@ export function FlowNavigator({
         <span className="flow-nav-header-actions">
           <button
             type="button"
-            onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setMenu({ x: rect.left, y: rect.bottom, creationOnly: true, target: currentFolderId === null ? { kind: 'root' } : { kind: 'folder', id: currentFolderId, name: entries.find((entry) => entry.id === currentFolderId)?.name ?? 'Folder' } }); }}
+            onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setMenu({ x: rect.left, y: rect.bottom, creationOnly: true, fromPlus: true, target: plusFolderId === null ? { kind: 'root' } : { kind: 'folder', id: plusFolderId, name: entries.find((entry) => entry.id === plusFolderId)?.name ?? 'Folder' } }); }}
             aria-haspopup="menu"
-            aria-expanded={Boolean(menu?.creationOnly)}
+            aria-expanded={Boolean(menu?.fromPlus)}
             title={journalMode ? `New item · ${NEW_NOTE_SHORTCUT} makes a new note` : 'New item'}
             aria-label="New item"
           >
             <Plus size={15} />
-          </button>
-          <button type="button" onClick={() => setCollapsed(true)} title="Hide navigator" aria-label="Hide navigator">
-            <PanelLeftClose size={15} />
           </button>
         </span>
       </div>
@@ -727,20 +682,31 @@ export function FlowNavigator({
           <button type="button" role="tab" aria-selected={showing === 'journal'} className={showing === 'journal' ? 'flow-nav-view-active' : undefined} onClick={() => chooseView('journal')}>
             <CalendarDays size={13} aria-hidden="true" />Journal
           </button>
-          <button type="button" role="tab" aria-selected={showing === 'files'} className={showing === 'files' ? 'flow-nav-view-active' : undefined} onClick={() => chooseView('files')}>
+          <button type="button" role="tab" aria-selected={showing === 'files'} className={showing === 'files' ? 'flow-nav-view-active' : undefined} onClick={() => { if (showing === 'files') goTo(null); else chooseView('files'); }}>
             <Folder size={13} aria-hidden="true" />Files
           </button>
+        </div>
+      )}
+      {showing === 'files' && openFolder && (
+        <div className="flow-nav-path" data-testid="flow-nav-path" {...dropProps(upTarget, true)}>
+          <button ref={backRef} type="button" className={`flow-nav-back${dragClasses(upTarget)}`} aria-label={`Back to ${parent?.entry.name ?? 'Files'}`} onClick={() => goTo(parentId)}>
+            <ChevronLeft size={14} aria-hidden="true" /><span className="flow-nav-name">{parent?.entry.name ?? 'Files'}</span>
+          </button>
+          <h2 className="flow-nav-here" onContextMenu={(event) => openMenu(event, { kind: 'folder', id: openFolder.entry.id, name: openFolder.entry.name })}>{openFolder.entry.name}</h2>
         </div>
       )}
       <div
         ref={treeRef}
         role="tree"
-        aria-label={showing === 'journal' ? 'Journal' : 'Folders, flowcharts, and concepts'}
+        aria-label={showing === 'journal' ? 'Journal' : openFolder ? openFolder.entry.name : 'Folders, flowcharts, and concepts'}
         onKeyDown={treeKey}
         className={`flow-nav-scroll${drag ? ' flow-nav-drag-active' : ''}`}
         data-testid="flow-nav-scroll"
-        onContextMenu={showing === 'files' ? (event) => openMenu(event, { kind: 'root' }) : undefined}
-        {...dropProps({ kind: 'root' })}
+        onContextMenu={showing !== 'files' ? undefined : openFolder ? (event) => {
+          event.preventDefault();
+          setMenu({ x: event.clientX, y: event.clientY, creationOnly: true, target: { kind: 'folder', id: openFolder.entry.id, name: openFolder.entry.name } });
+        } : (event) => openMenu(event, { kind: 'root' })}
+        {...(openFolder ? {} : dropProps({ kind: 'root' }))}
       >
         {showing === 'journal' ? (
           <>
@@ -748,41 +714,26 @@ export function FlowNavigator({
             {days.map(dayGroup)}
             {hasMoreNotes && <button type="button" ref={moreNotes} className="flow-nav-more" onClick={onLoadMoreNotes}>Older notes</button>}
           </>
+        ) : openFolder ? (
+          <>
+            {creationForm}
+            {openFolder.flowcharts.map((flowchart) => flowchartRow(flowchart, 0))}
+            {openFolder.children.map(folderRow)}
+            {openFolder.concepts.map((entry) => conceptRow(entry, 0))}
+            {!firstInside && !creationForm && <p className="flow-nav-empty">Nothing in this folder yet.</p>}
+          </>
         ) : (<>
         <div className="flow-nav-sort" role="group" aria-label="Order folders">
           <button type="button" aria-pressed={filesSort === 'recent'} onClick={() => chooseSort('recent')} title="Folders with the newest additions first">Recent</button>
           <button type="button" aria-pressed={filesSort === 'manual'} onClick={() => chooseSort('manual')} title="Folders in the order you arranged them">Manual</button>
         </div>
-        {creationRequest?.kind === 'folder' && creationRequest.parentId === null && (
-          <InlineCreatePanel title="New folder" onCancel={() => onRequestCreation(null)}>
-            <NewFolderForm
-              parentId={null}
-              parentName={null}
-              onCreated={(entry) => {
-                onRequestCreation(null);
-                onEntryCreated(entry);
-              }}
-            />
-          </InlineCreatePanel>
-        )}
-        {creationRequest?.kind === 'flowchart' && creationRequest.parentId === null && (
-          <InlineCreatePanel title="New flowchart" onCancel={() => onRequestCreation(null)}>
-            <NewFlowchartForm
-              folderId={null}
-              folderName={null}
-              onCreated={(flowchart) => {
-                onRequestCreation(null);
-                onFlowchartCreated(flowchart);
-              }}
-            />
-          </InlineCreatePanel>
-        )}
+        {creationForm}
         {/* The Inbox is a plain heading, not a folder: under it, everything not sorted into a folder yet. */}
         {hasInbox && (
           <div className="flow-nav-inbox" role="group" aria-label="Inbox">
             <div className="flow-nav-inbox-head" aria-hidden="true">Inbox</div>
             {inboxFolder?.flowcharts.map((flowchart) => flowchartRow(flowchart, 0))}
-            {inboxFolder?.children.map((child) => folderRow(child, 0))}
+            {inboxFolder?.children.map(folderRow)}
             {inboxFolder?.concepts.map((entry) => conceptRow(entry, 0))}
             {tree.unfiled.map((flowchart) => flowchartRow(flowchart, 0))}
             {tree.unfiledConcepts.map((entry) => conceptRow(entry, 0))}
@@ -791,11 +742,11 @@ export function FlowNavigator({
         )}
         {hasInbox && otherFolders.length > 0 && <div className="flow-nav-divider" role="separator" />}
         {otherFolders.length === 0 && !hasInbox && <p className="flow-nav-empty">No flowcharts yet.</p>}
-        {otherFolders.map((node) => folderRow(node, 0))}
+        {otherFolders.map(folderRow)}
 
         </>)}
         {drag && (
-          <div className={`flow-nav-root-drop${dragClasses({ kind: 'root' })}`} data-testid="flow-nav-root-drop">
+          <div className={`flow-nav-root-drop${dragClasses({ kind: 'root' })}`} data-testid="flow-nav-root-drop" {...dropProps({ kind: 'root' })}>
             <CornerLeftUp size={13} />
             <span>Top level</span>
           </div>
@@ -810,10 +761,7 @@ export function FlowNavigator({
         event.preventDefault(); resizeCleanup.current?.();
         const start = event.clientX, initial = width;
         const move = (next: PointerEvent) => {
-          const pulled = initial + next.clientX - start;
-          // Pulled most of the way shut, the sidebar goes away instead of getting narrower.
-          if (onPullAway && pulled < 120) { stop(); onPullAway(); return; }
-          resizeSidebar(pulled);
+          resizeSidebar(initial + next.clientX - start);
         };
         const stop = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', stop); window.removeEventListener('pointercancel', stop); resizeCleanup.current = null; };
         resizeCleanup.current = stop;

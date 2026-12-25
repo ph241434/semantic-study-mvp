@@ -213,11 +213,8 @@ def rename_concept(db, concept_id: int, name: str):
         raise HTTPException(404, "Concept not found")
     if concept.name == name:
         return concept
-    duplicate = db.query(models.Concept).execution_options(include_deleted=True).filter(
-        models.Concept.name == name, models.Concept.id != concept_id,
-    ).first()
-    if duplicate is not None:
-        raise HTTPException(409, "A concept with that name already exists, possibly in Trash")
+    if db.query(models.Concept).filter(models.Concept.name == name, models.Concept.id != concept_id).first() is not None:
+        raise HTTPException(409, "A concept with that name already exists")
     concept.name = name
     # A concept has one shared name, including file entries awaiting restoration.
     for entry in db.query(models.KnowledgeEntry).execution_options(include_deleted=True).filter_by(concept_id=concept_id, entry_type="concept"):
@@ -369,6 +366,12 @@ def validate_active(db):
         visit(item_id, set(), visited)
 
 
+def require_free_name(db, concept_id: int, name: str):
+    """A concept can come back only while no other one has taken its name."""
+    if db.query(models.Concept).filter(models.Concept.name == name, models.Concept.id != concept_id).first() is not None:
+        raise HTTPException(409, f"Another concept is called “{name}” now. Rename it first, then bring this one back.")
+
+
 def restore(db, batch_id: int):
     batch = db.get(models.WorkspaceTrash, batch_id)
     if not batch:
@@ -378,6 +381,9 @@ def restore(db, batch_id: int):
     )]
     if not rows:
         raise HTTPException(409, "This item has already been restored")
+    for row in rows:
+        if isinstance(row, models.Concept):
+            require_free_name(db, row.id, row.name)
     for row in rows:
         row.deleted_at, row.trash_batch_id = None, None
     db.flush()
@@ -428,6 +434,8 @@ def replay(db, action_id: int, redo: bool):
                 db.flush()
                 record.deleted_at, record.trash_batch_id = models.utc_now(), batch.id
                 continue
+            if table == "concepts" and values.get("deleted_at") is None:
+                require_free_name(db, int(item_id), values["name"])
             if record is None:
                 record = model(id=int(item_id))
                 db.add(record)

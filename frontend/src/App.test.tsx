@@ -38,6 +38,7 @@ vi.mock('./api/client', () => ({
 
 import { api } from './api/client';
 import App from './App';
+import { emitWorkspaceChange } from './workspace/history';
 import { HELP_STORAGE_KEY } from './workspace/WorkspaceHelp';
 
 const entries = [
@@ -144,7 +145,7 @@ describe('App top-level navigation', () => {
     // Every / command and shortcut, from Settings.
     fireEvent.click(within(settings).getByRole('button', { name: 'Commands and shortcuts' }));
     const guide = screen.getByRole('dialog', { name: 'Commands and shortcuts' });
-    for (const text of ['/new', '/add', '/link', '/uses', '/requires', '/algorithm', '/definition', 'Alt N', 'Ctrl K', 'F2']) expect(guide).toHaveTextContent(text);
+    for (const text of ['/new', '/add', '/link', '/question: …', '/uses: [[Heap]]', 'Settings › Attributes', 'Alt N', 'Ctrl K', 'F2']) expect(guide).toHaveTextContent(text);
     fireEvent.keyDown(guide, { key: 'Escape' });
     expect(screen.queryByTestId('knowledge-list')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mock-graph-canvas')).not.toBeInTheDocument();
@@ -158,6 +159,16 @@ describe('App top-level navigation', () => {
     const editor = await screen.findByTestId('note-editor');
     expect(within(editor).getByRole('textbox', { name: 'Note title' })).toHaveValue('Wed 4 Nov 2026');
     expect(api.journalToday).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), expect.stringMatching(/ \d{1,2}:\d{2}/));
+  });
+
+  it('takes a message down once an undo may have undone what it says', async () => {
+    render(<App />);
+    await screen.findByRole('group', { name: 'Workspace actions' });
+    const nothing = { entries: false, flowcharts: false, diagram_ids: [] };
+    act(() => emitWorkspaceChange({ changes: nothing, notice: 'Created “Prim” in Graphs' }));
+    expect(screen.getByText('Created “Prim” in Graphs')).toBeInTheDocument();
+    act(() => emitWorkspaceChange({ changes: nothing, replay: true }));
+    expect(screen.queryByText('Created “Prim” in Graphs')).not.toBeInTheDocument();
   });
 
   it('preserves legacy knowledge history links and the way back without a workspace entry point', async () => {
@@ -270,7 +281,7 @@ describe('App top-level navigation', () => {
       expect(page).toHaveTextContent('The summary.');
       expect(api.graph).not.toHaveBeenCalled();
     } else if (kind === 'folder') {
-      expect(await screen.findByRole('treeitem', { name: 'Cryptography' })).toHaveAttribute('aria-expanded', 'true');
+      expect(await screen.findByRole('heading', { name: 'Cryptography' })).toBeInTheDocument(); // the folder is open
     } else {
       await waitFor(() => expect(screen.getByTestId('mock-flowchart-canvas')).toHaveAttribute('data-flowchart-id', '6'));
       expect(screen.getByTestId('mock-flowchart-canvas')).toHaveAttribute('data-selected-node', kind === 'node' ? '12' : '');

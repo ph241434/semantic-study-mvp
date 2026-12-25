@@ -15,11 +15,12 @@ import { emitWorkspaceChange, registerHistoryContext, subscribeWorkspaceChanges 
 import { useRecallEnabled } from '../workspace/recallSetting';
 import { NotebookBar } from '../workspace/VaultSwitcher';
 import { useLineFormat, type Align } from '../notes/lineFormat';
-import { isNewNoteShortcut } from '../workspace/shortcuts';
+import { isNewNoteShortcut, isSidebarShortcut, SIDEBAR_SHORTCUT } from '../workspace/shortcuts';
 import { OriginLine } from '../notes/OriginLine';
 import { NoteEditor } from '../notes/NoteEditor';
-import type { NewConcept } from '../notes/ConceptDraft';
+import type { NewConcept } from '../notes/newConcept';
 import { stepLine } from '../notes/outline';
+import { ConceptHover } from '../concepts/ConceptHover';
 import { ConceptPage } from '../concepts/ConceptPage';
 import { FlowchartBox } from '../concepts/FlowchartBox';
 
@@ -46,15 +47,16 @@ type Recall = { flowchartId: number; phase: 'setup' | 'testing' | 'done'; states
 export const NOTES_PAGE = 60;
 
 /** The notes in a, then those in b it doesn't already have (by id). */
+const SIDEBAR_HIDDEN_KEY = 'semanticStudy.sidebarHidden';
+
 function mergeNotes(a: Note[], b: Note[]): Note[] {
   const seen = new Set(a.map((item) => item.id));
   return [...a, ...b.filter((item) => !seen.has(item.id))];
 }
 
-/** Every note's preset name: the date and the hour and minute it was started, so two from one day stay apart. */
-/** A journal note's preset name: its date and the time it was started, like "11/4/2026 7:36 P" (A or P, not AM/PM). */
+/** A journal note's preset name: its date and the time it was started, on the 24-hour clock ("11/4/2026 19:36"). */
 export const timedName = (when: Date) => `${dayLabel(when)} ${clockTime(when.getHours(), when.getMinutes())}`;
-const clockTime = (hour: number, minute: number) => `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'A' : 'P'}`;
+const clockTime = (hour: number, minute: number) => `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 
 /** The flowchart to show first: the requested one, else the oldest top-level (not a "detail") flowchart. */
 export function pickInitialFlowchart(flowcharts: Flowchart[], requestedId: number | null): Flowchart | null {
@@ -108,43 +110,40 @@ export function FlowchartPage({
   const recallEnabled = useRecallEnabled();
   const [recall, setRecall] = useState<Recall | null>(null);
   const [recallMenuOpen, setRecallMenuOpen] = useState(false);
-  // The top bar and the sidebar step aside while you write, or when pulled away. Moving the mouse to the top or left
-  // edge of the window (where they were) brings both back, as does leaving the note.
-  const [barsHidden, setBarsHidden] = useState<{ top: boolean; side: boolean }>({ top: false, side: false });
+  // Nothing moves out of the way by itself. Ctrl+B hides the sidebar and brings it back (remembered on this computer);
+  // the top bar can be pulled up, and comes back when the mouse goes to the top edge of the window.
+  const [sidebarHidden, setSidebarHidden] = useState(() => { try { return localStorage.getItem(SIDEBAR_HIDDEN_KEY) === 'true'; } catch { return false; } });
+  const showSidebar = useCallback((show: boolean) => {
+    setSidebarHidden(!show);
+    try { localStorage.setItem(SIDEBAR_HIDDEN_KEY, String(!show)); } catch { /* Storage is optional. */ }
+  }, []);
+  const [topBarHidden, setTopBarHidden] = useState(false);
   const lineFormatTarget = useLineFormat();
-  // After a bar goes away, the edge only brings it back once the mouse has been away from the edge first (otherwise
-  // pulling the top bar up to the top of the window would bring it straight back).
+  // After the top bar goes away, the edge only brings it back once the mouse has been away from the edge first
+  // (otherwise pulling it up to the top of the window would bring it straight back).
   const edgeArmed = useRef(true);
   useEffect(() => {
-    const showBoth = () => setBarsHidden((current) => (current.top || current.side ? { top: false, side: false } : current));
     function key(event: KeyboardEvent) {
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (!(event.target as HTMLElement | null)?.closest?.('.note-editor')) return;
-      if (event.key === 'Escape') { showBoth(); return; }
-      if (event.key.length !== 1 && event.key !== 'Enter' && event.key !== 'Backspace') return;
-      setBarsHidden((current) => (current.top && current.side ? current : { top: true, side: true }));
+      if (!isSidebarShortcut(event) || (event.target as HTMLElement | null)?.closest?.('[role="dialog"]')) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      showSidebar(sidebarHidden);
+      if (!sidebarHidden) emitWorkspaceChange({ changes: { entries: false, flowcharts: false, diagram_ids: [] }, notice: `Sidebar hidden · ${SIDEBAR_SHORTCUT} brings it back` });
     }
     function move(event: MouseEvent) {
-      const atEdge = event.clientX <= 10 || event.clientY <= 10;
-      if (!atEdge && event.clientX > 40 && event.clientY > 40) edgeArmed.current = true;
-      else if (atEdge && edgeArmed.current) showBoth();
-    }
-    function focusOut(event: FocusEvent) {
-      const from = (event.target as HTMLElement | null)?.closest?.('.note-editor');
-      const to = (event.relatedTarget as HTMLElement | null)?.closest?.('.note-editor');
-      if (from && !to && event.relatedTarget) showBoth();
+      if (event.clientY > 40) edgeArmed.current = true;
+      else if (event.clientY <= 10 && edgeArmed.current) setTopBarHidden(false);
     }
     window.addEventListener('keydown', key);
     window.addEventListener('mousemove', move);
-    window.addEventListener('focusout', focusOut);
-    return () => { window.removeEventListener('keydown', key); window.removeEventListener('mousemove', move); window.removeEventListener('focusout', focusOut); };
-  }, []);
+    return () => { window.removeEventListener('keydown', key); window.removeEventListener('mousemove', move); };
+  }, [sidebarHidden, showSidebar]);
   /** Pulling the top bar up (from anywhere that isn't a control) hides it. */
   function pullTopBar(event: ReactPointerEvent<HTMLElement>) {
     if ((event.target as HTMLElement).closest('button,input,select,textarea,a,[role="menu"]')) return;
     const start = event.clientY;
     const move = (next: PointerEvent) => {
-      if (start - next.clientY > 18) { edgeArmed.current = false; setBarsHidden((current) => ({ ...current, top: true })); stop(); }
+      if (start - next.clientY > 18) { edgeArmed.current = false; setTopBarHidden(true); stop(); }
     };
     const stop = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', stop); };
     window.addEventListener('pointermove', move);
@@ -341,7 +340,7 @@ export function FlowchartPage({
   async function createConcept(details: NewConcept): Promise<Concept> {
     const created = await api.createWorkspaceConcept(details);
     setConcepts((current) => [...current.filter((item) => item.id !== created.id), { ...created, blocks: null }].sort((a, b) => a.name.localeCompare(b.name)));
-    if (details.relation) api.relationships().then(setRelationships).catch(() => undefined);
+    if (details.blocks.length) api.relationships().then(setRelationships).catch(() => undefined);
     return created;
   }
 
@@ -865,7 +864,7 @@ export function FlowchartPage({
 
   return (
     <div className="proto-app flow-app" data-testid="flowchart-page">
-      <header className={`proto-topbar flow-topbar${barsHidden.top ? ' flow-topbar-hidden' : ''}`} aria-hidden={barsHidden.top || undefined} onPointerDown={pullTopBar}>
+      <header className={`proto-topbar flow-topbar${topBarHidden ? ' flow-topbar-hidden' : ''}`} aria-hidden={topBarHidden || undefined} onPointerDown={pullTopBar}>
         <NotebookBar />
         {crumbs.length > 1 && !pageOpen ? <nav className="proto-breadcrumb" aria-label="Flowchart breadcrumb" data-testid="flow-breadcrumb">
           {crumbs.map((crumb, index) => (
@@ -954,8 +953,8 @@ export function FlowchartPage({
           onOpenToday={() => void openToday()}
           hasMoreNotes={notesMore}
           onLoadMoreNotes={loadMoreNotes}
-          hidden={barsHidden.side}
-          onPullAway={() => { edgeArmed.current = false; setBarsHidden((current) => ({ ...current, side: true })); }}
+          hidden={sidebarHidden}
+          onShow={() => showSidebar(true)}
           creationRequest={creationRequest}
           onRequestCreation={setCreationRequest}
           onOpenFlowchart={openFlowchart}
@@ -1016,6 +1015,7 @@ export function FlowchartPage({
               key={`${conceptPage.id}-${conceptLoad}`}
               concept={conceptPage}
               concepts={concepts}
+              entries={entries}
               relationships={relationships}
               save={(blocks, group, base) => saveConceptPage(conceptPage.id, blocks, group, base)}
               onReload={() => openConcept(conceptPage.id)}
@@ -1123,7 +1123,7 @@ export function FlowchartPage({
               onOpenDetail={(node) => void openDetail(node)}
               onClose={() => setSelection(null)}
               onPreviewConcept={(id) => { setSelection(null); setConceptId(id); }}
-              createConcept={(name) => createConcept({ name, concept_type: 'concept', description: '', relation: null })}
+              createConcept={(name) => createConcept({ name, blocks: [] })}
             />
           )}
           {selectedEdge && !recall && (
@@ -1154,6 +1154,7 @@ export function FlowchartPage({
               }}
             />
           )}
+          <ConceptHover concepts={concepts} relationships={relationships} except={conceptId} />
         </main>
       </div>
       {reviewListOpen && (

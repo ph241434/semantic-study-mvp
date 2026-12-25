@@ -239,10 +239,11 @@ export const api = {
   vaults: () => request<Vault[]>('/vaults'),
   createVault: (name: string) => request<Vault>('/vaults', { method: 'POST', body: JSON.stringify({ name }) }),
   renameVault: (id: number, name: string) => request<Vault>(`/vaults/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
+  setAttributes: (id: number, attributes: string[]) => request<Vault>(`/vaults/${id}`, { method: 'PATCH', body: JSON.stringify({ attributes }) }),
   deleteVault: (id: number) => request<void>(`/vaults/${id}`, { method: 'DELETE' }),
   conceptMentions: (conceptId: number) => request<ConceptMentions>(`/concepts/${conceptId}/mentions`),
   /** A concept created by citing it in an outline; only the name is required. */
-  createWorkspaceConcept: (payload: { name: string; concept_type?: ConceptType; description?: string; relation?: { type: string; target_id: number } | null; near?: number[] }) =>
+  createWorkspaceConcept: (payload: { name: string; blocks?: NoteBlock[]; folder_name?: string; near?: number[] }) =>
     request<Concept>('/workspace/concepts', { method: 'POST', body: JSON.stringify(payload) }, true),
   /** Opened: no longer marked new. Not an edit, so not in undo history. */
   seen: (kind: 'note' | 'flowchart' | 'concept', id: number) => request<void>('/seen', { method: 'POST', body: JSON.stringify({ kind, id }) }),

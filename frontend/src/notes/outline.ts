@@ -156,9 +156,11 @@ export function mergeIntoPrevious(blocks: NoteBlock[], index: number, previous: 
 const STORED_LINK = /\[\[c:(\d+)\]\]/g;
 const TYPED_LINK = /\[\[([^[\]\n]+?)\]\]/g;
 
-const STORED_RELATION = /^(\s*)([A-Za-z][A-Za-z0-9 _-]{0,58}?)\s*::\s*(?=\[\[)/;
-const TYPED_RELATION = /^(\s*)\/([A-Za-z][A-Za-z0-9 _-]{0,58}?) (?=\[\[)/;
-const STORED_KIND = /^(\s*)type::\s*([a-z]+)\s*$/i;
+// An attribute: "question:: …" as stored, "/question: …" as written. A space (or a link) after the colons tells it from
+// "std::vector". The older "/uses [[…]]", without the colon, still reads as one (but "/io [[…]]" is a flowchart step).
+const STORED_ATTRIBUTE = /^(\s*)(\p{L}[\p{L}\p{N}_ '’?-]{0,59}?)\s*::(?=\s|\[\[)/u;
+const TYPED_ATTRIBUTE = /^(\s*)\/(\p{L}[\p{L}\p{N}_ '’?-]{0,59}?):(?=\s|\[\[)/u;
+const TYPED_RELATION = /^(\s*)\/(?!(?:start|end|process|decision|io|data|external|sub|stop) )(\p{L}[\p{L}\p{N}_ '’?-]{0,59}?) (?=\[\[)/u;
 const STORED_FLOWCHART = /^(\s*)flowchart::\s?/i;
 const TYPED_FLOWCHART = /^(\s*)\/flowchart(?: |$)/i;
 
@@ -188,43 +190,41 @@ export function flowchartEnd(blocks: readonly NoteBlock[], index: number): numbe
   while (end < blocks.length && blocks[end].depth > blocks[index].depth) end += 1;
   return end;
 }
-const TYPED_KIND = /^(\s*)\/([a-z]+)$/i;  // the word alone: "/example " may be on its way to "/example of [[…]]"
 
-/** A line that sets a concept's kind: "type:: algorithm" as stored ("/algorithm" as written). */
-export function kindLine(text: string): Concept['concept_type'] | null {
-  const word = STORED_KIND.exec(text)?.[2].toLowerCase();
-  return CONCEPT_TYPES.find((type) => type === word) ?? null;
-}
-
-/**
- * Stored → edited: [[c:12]] reads as [[Priority queue]] (a link to a missing concept is left as stored), a
- * relationship "uses:: [[…]]" reads as "/uses [[…]]", and "type:: algorithm" as "/algorithm".
- */
-export function toEditable(text: string, byId: ReadonlyMap<number, Concept>): string {
-  const linked = text.replace(STORED_LINK, (match, id: string) => {
+/** Stored → edited links: [[c:12]] reads as [[Priority queue]] (a link to a missing concept is left as stored). */
+export function linksEditable(text: string, byId: ReadonlyMap<number, Concept>): string {
+  return text.replace(STORED_LINK, (match, id: string) => {
     const concept = byId.get(Number(id));
     return concept ? `[[${concept.name}]]` : match;
   });
-  if (kindLine(linked)) return linked.replace(STORED_KIND, (_match, space: string, word: string) => `${space}/${word.toLowerCase()}`);
-  if (STORED_FLOWCHART.test(linked)) return linked.replace(STORED_FLOWCHART, (_match, space: string) => `${space}/flowchart `);
-  return linked.replace(STORED_RELATION, (_match, space: string, name: string) => `${space}/${name.trim()} `);
 }
-
-/**
- * Edited → stored: [[Priority queue]] is saved by id when a concept has that name, so links follow renames;
- * "/uses [[…]]" is saved as the relationship "uses:: [[…]]", and "/algorithm" (a kind) as "type:: algorithm".
- */
-export function toStored(text: string, byName: ReadonlyMap<string, Concept>): string {
-  const linked = text.replace(TYPED_LINK, (match, name: string) => {
+/** Edited → stored links: [[Priority queue]] is saved by id when a concept has that name, so links follow renames. */
+export function linksStored(text: string, byName: ReadonlyMap<string, Concept>): string {
+  return text.replace(TYPED_LINK, (match, name: string) => {
     if (/^[cnf]:\d+$/.test(name)) return match;
     const concept = byName.get(name.trim().toLowerCase());
     return concept ? `[[c:${concept.id}]]` : match;
   });
-  if (TYPED_FLOWCHART.test(linked)) return linked.replace(TYPED_FLOWCHART, (_match, space: string) => `${space}flowchart:: `);
-  const kind = TYPED_KIND.exec(linked);
-  if (kind && CONCEPT_TYPES.includes(kind[2].toLowerCase() as Concept['concept_type'])) return `${kind[1]}type:: ${kind[2].toLowerCase()}`;
-  return linked.replace(TYPED_RELATION, (_match, space: string, name: string) => `${space}${name.trim()}:: `);
 }
+
+/** Stored → edited: links by name, "question:: …" as "/question: …", and "flowchart:: Name" as "/flowchart Name". */
+export function toEditable(text: string, byId: ReadonlyMap<number, Concept>): string {
+  const linked = linksEditable(text, byId);
+  if (STORED_FLOWCHART.test(linked)) return linked.replace(STORED_FLOWCHART, (_match, space: string) => `${space}/flowchart `);
+  return linked.replace(STORED_ATTRIBUTE, (_match, space: string, name: string) => `${space}/${name}:`);
+}
+
+/** Edited → stored, the other way round. */
+export function toStored(text: string, byName: ReadonlyMap<string, Concept>): string {
+  const linked = linksStored(text, byName);
+  if (TYPED_FLOWCHART.test(linked)) return linked.replace(TYPED_FLOWCHART, (_match, space: string) => `${space}flowchart:: `);
+  return linked
+    .replace(TYPED_ATTRIBUTE, (_match, space: string, name: string) => `${space}${name}::`)
+    .replace(TYPED_RELATION, (_match, space: string, name: string) => `${space}${name}:: `);
+}
+
+/** Where the name of an attribute being written ends ("/question:" in "/question: Why?"), or 0. */
+export const attributeEnd = (editable: string) => TYPED_ATTRIBUTE.exec(editable)?.[0].length ?? 0;
 
 export type Segment =
   | { kind: 'text'; text: string }
@@ -314,35 +314,26 @@ export function completionSuffix(option: LinkOption, query: string): string | nu
   return name.toLowerCase().startsWith(query.toLowerCase()) ? `${name.slice(query.length)}]]` : null;
 }
 
-// --- concept pages: relation bullets and creating concepts by citing them ---------------------------------------
+// --- concept pages: attributes, and creating concepts by citing them ----------------------------------------------
 
-export const CONCEPT_TYPES: Concept['concept_type'][] = ['concept', 'definition', 'mechanism', 'property', 'example', 'theorem', 'algorithm', 'application'];
-
-const RELATION_PREFIX = /^\s*([A-Za-z][A-Za-z0-9 _-]{0,58}?)\s*::\s*/;
+const ATTRIBUTE_LINE = /^\s*(\p{L}[\p{L}\p{N}_ '’?-]{0,59}?)\s*::(?=\s|\[\[|$)\s*/u;
 
 /**
- * A bullet like "uses:: [[c:12]] — why" is a typed relationship (see backend concept_service). Returns its label and
- * the text after "::", or null for an ordinary bullet. A "::" bullet without any link is just text.
+ * A line like "question:: When does it fail?" is an attribute: a name its writer chose, and what they put in it. One
+ * that links concepts ("uses:: [[c:12]] — why") is a relationship too (see backend concept_service). Null for any
+ * other line.
  */
-export function relationPrefix(text: string): { label: string; rest: string } | null {
-  const match = RELATION_PREFIX.exec(text);
-  if (!match || /^(flowchart|type)$/i.test(match[1].trim())) return null;
-  const rest = text.slice(match[0].length);
-  if (!/\[\[[^[\]\n]+\]\]/.test(rest)) return null;
-  return { label: match[1].trim().replace(/[_-]+/g, ' ').toLowerCase(), rest };
+export function attributeLine(text: string): { label: string; rest: string } | null {
+  const match = ATTRIBUTE_LINE.exec(text);
+  if (!match || /^flowchart$/i.test(match[1])) return null;
+  return { label: match[1].replace(/_+/g, ' '), rest: text.slice(match[0].length) };
 }
 
 /** A stored relationship bullet's parts: "contrasts with:: [[c:16]]" gives its type and the first linked concept. */
 export function relationParts(text: string): { type: string; targetId: number } | null {
-  const match = RELATION_PREFIX.exec(text);
+  const match = ATTRIBUTE_LINE.exec(text);
   const target = match ? /\[\[c:(\d+)\]\]/.exec(text.slice(match[0].length)) : null;
   return match && target ? { type: match[1].trim(), targetId: Number(target[1]) } : null;
-}
-
-/** The concept type a one-line summary starts by naming ("An algorithm that…"), or plain 'concept'. */
-export function typeFromSummary(summary: string): Concept['concept_type'] {
-  const word = /^\s*(?:an?|the)\s+([a-z]+)/i.exec(summary)?.[1].toLowerCase();
-  return CONCEPT_TYPES.find((type) => type === word) ?? 'concept';
 }
 
 const comparable = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '').replace(/(es|s)$/, '');
@@ -467,11 +458,21 @@ export function flowTokens(text: string, branch: boolean): FlowToken[] {
   return tokens;
 }
 
+type FlowLine = { text: string; depth: number };
+
+/** Whether a flowchart line is a branch ("yes -> …"): the line it is under asks a question. */
+export function isFlowBranch(lines: readonly FlowLine[], index: number): boolean {
+  let at = index - 1;
+  while (at >= 0 && lines[at].depth >= lines[index].depth) at -= 1;
+  const parent = at < 0 ? '' : lines[at].text.trim();
+  return parent.endsWith('?') || /^\/decision\b/i.test(parent);
+}
+
 /** The names of the steps written in a flowchart's lines (for checking that each "back to …" finds one). */
-export function flowStepNames(texts: string[]): string[] {
+export function flowStepNames(lines: readonly FlowLine[]): string[] {
   const names: string[] = [];
-  for (const text of texts) {
-    for (const token of flowTokens(text, true)) {
+  for (const [index, { text }] of lines.entries()) {
+    for (const token of flowTokens(text, isFlowBranch(lines, index))) {
       if (token.kind === 'text' && token.text.trim() && !/^\s*:\s*$/.test(token.text)) {
         names.push(token.text.replace(/^\/(start|end|process|decision|io|data|external|sub)\s+/i, '').replace(/\[\[|\]\]/g, '').replace(/\s+—\s+.*$/, '').trim().toLowerCase());
       }

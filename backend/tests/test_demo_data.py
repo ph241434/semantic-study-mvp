@@ -50,6 +50,12 @@ def test_the_demo_vault_is_lived_in_kept_apart_and_rebuildable(client: TestClien
     promoted = next(concept for concept in concepts if concept["name"] == "Dijkstra's Algorithm")
     assert client.get(f"/origins/concept/{promoted['id']}", headers=headers).json()["journal_date"]
 
+    # Its attributes are the student's own: chosen ones to start from, and others made up for a subject.
+    assert next(item for item in client.get("/vaults").json() if item["name"] == DEMO_VAULT)["attributes"] == ["in my words", "question", "watch out"]
+    texts = [block["text"] for concept in concepts for block in concept["blocks"]]
+    assert any(text.startswith("runtime:: ") for text in texts) and any(text.startswith("how I use it:: ") for text in texts)
+    assert promoted["description"].startswith("Shortest paths from one source")
+
     # Rebuilding gives the same demo, and never touches anyone's own vault.
     assert build_demo(db_session, date(2026, 11, 4)) == first
     assert len(client.get("/concepts", headers=headers).json()) == len(concepts)

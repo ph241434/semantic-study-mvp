@@ -351,7 +351,7 @@ export function ConceptCard({ concept, relationships, concepts, onClose, onOpenP
   return (
     <aside className="flow-inspector" data-testid="flow-concept-card" aria-label="Concept">
       <CloseButton onClose={onClose} />
-      <p className="flow-inspector-kicker">Concept · {concept.concept_type}</p>
+      <p className="flow-inspector-kicker">Concept</p>
       <h2 className="flow-inspector-title">{concept.name}</h2>
       <p className="flow-inspector-description">{concept.description || 'No description yet.'}</p>
       {onOpenPage && <button type="button" className="flow-btn flow-btn-wide" onClick={onOpenPage}><BookOpen size={15} /> Open concept page</button>}

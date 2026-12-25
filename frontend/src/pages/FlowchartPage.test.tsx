@@ -127,6 +127,7 @@ vi.mock('../api/client', () => ({
 }));
 
 import { api } from '../api/client';
+import { HOVER_MS } from '../concepts/ConceptHover';
 import { buildFolderTree } from '../flowchart/FlowNavigator';
 import { createViewStateStore } from '../flowchart/viewStateStore';
 import { FlowchartPage, NOTES_PAGE, pickInitialFlowchart, timedName } from './FlowchartPage';
@@ -212,11 +213,19 @@ const openPage = async (overrides: Partial<Parameters<typeof FlowchartPage>[0]> 
   await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
 };
 
+/** Files at its top level, then into each folder named: it lists one folder at a time. */
+const inFiles = (...folders: string[]) => {
+  const tab = screen.getByRole('tab', { name: /Files/ });
+  fireEvent.click(tab);
+  fireEvent.click(tab);
+  for (const name of folders) fireEvent.click(within(screen.getByTestId('flow-navigator')).getByRole('button', { name }));
+};
+
 describe('timedName', () => {
-  it('names a note by its date and time with A or P, not AM or PM', () => {
-    expect(timedName(new Date(2026, 10, 4, 19, 36))).toBe('11/4/2026 7:36 P');
-    expect(timedName(new Date(2026, 10, 4, 0, 5))).toBe('11/4/2026 12:05 A');
-    expect(timedName(new Date(2026, 10, 4, 12, 0))).toBe('11/4/2026 12:00 P');
+  it('names a note by its date and 24-hour time', () => {
+    expect(timedName(new Date(2026, 10, 4, 19, 36))).toBe('11/4/2026 19:36');
+    expect(timedName(new Date(2026, 10, 4, 0, 5))).toBe('11/4/2026 00:05');
+    expect(timedName(new Date(2026, 10, 4, 12, 0))).toBe('11/4/2026 12:00');
   });
 });
 
@@ -352,10 +361,12 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
     it('lists folders that hold flowcharts, without tags on detailed flowcharts or a separate concept list', async () => {
       await openPage();
       const navigator = screen.getByTestId('flow-navigator');
-      expect(within(navigator).getByText('Security')).toBeInTheDocument();
-      expect(within(navigator).getByText('Gmail E2EE')).toBeInTheDocument();
-      expect(within(navigator).getByText('Empty folder')).toBeInTheDocument(); // persisted folders always show, even empty
+      expect(within(navigator).getByRole('heading', { name: 'Gmail E2EE' })).toBeInTheDocument(); // the open flowchart's folder
       expect(within(navigator).getByRole('button', { name: /Encryption Process/ })).not.toHaveTextContent('detail');
+      inFiles();
+      expect(within(navigator).getByText('Security')).toBeInTheDocument();
+      expect(within(navigator).queryByText('Gmail E2EE')).not.toBeInTheDocument(); // inside Security
+      expect(within(navigator).getByText('Empty folder')).toBeInTheDocument(); // persisted folders always show, even empty
       expect(within(navigator).getByText('Inbox')).toBeInTheDocument();
       // Concepts show only as concept files in folders: there is no separate list of every concept.
       expect(within(navigator).queryByText('Nonce')).not.toBeInTheDocument();
@@ -372,17 +383,18 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(tree.unfiled.map((item) => item.name)).toEqual(['Loose notes']);
     });
 
-    it('expanding and collapsing folders never re-renders the graph or reloads it', async () => {
+    it('opening folders and going back never re-renders the graph or reloads it', async () => {
       await openPage();
       const rendersBefore = canvasRenders.count;
       const loadsBefore = vi.mocked(api.flowchart).mock.calls.length;
 
       const navigator = screen.getByTestId('flow-navigator');
-      fireEvent.click(within(navigator).getByRole('button', { name: /Gmail E2EE/ }));
-      fireEvent.click(within(navigator).getByRole('button', { name: /Security/ }));
-      fireEvent.click(within(navigator).getByRole('button', { name: 'Hide navigator' }));
+      fireEvent.click(within(navigator).getByRole('button', { name: 'Back to Security' }));
+      fireEvent.click(within(navigator).getByRole('button', { name: 'Gmail E2EE' }));
 
       expect(canvasRenders.count).toBe(rendersBefore);
+      fireEvent.keyDown(window, { key: 'b', ctrlKey: true }); // nor does hiding the sidebar reload it
+      fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
       expect(vi.mocked(api.flowchart).mock.calls.length).toBe(loadsBefore);
     });
 
@@ -403,8 +415,8 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       const page = await screen.findByTestId('concept-page');
       expect(within(page).getByRole('textbox', { name: 'Concept name' })).toHaveValue('AES-GCM');
       expect(page).toHaveTextContent('Authenticated encryption mode.');
-      expect(within(page).queryByRole('combobox', { name: 'Concept type' })).not.toBeInTheDocument(); // the kind is a /mechanism line now
-      expect(page.querySelector('.concept-page-meta')).toHaveTextContent('A mechanism');
+      expect(page).not.toHaveTextContent(/mechanism$/i); // the app doesn't say what kind of thing it is
+      expect(within(page).queryByRole('combobox', { name: 'Concept type' })).not.toBeInTheDocument();
       expect(page).not.toHaveTextContent(/^Concept/); // no "Concept" label above the name
       expect(screen.queryByTestId('mock-canvas')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Add step/ })).not.toBeInTheDocument();
@@ -429,6 +441,33 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       fireEvent.click(within(card).getByRole('button', { name: /Open concept page/ }));
       await waitFor(() => expect(within(screen.getByTestId('concept-page')).getByRole('textbox', { name: 'Concept name' })).toHaveValue('AES-GCM'));
       expect(screen.queryByTestId('flow-concept-card')).not.toBeInTheDocument();
+    });
+
+    it('shows what a concept is when the pointer rests on it in the text, and only then', async () => {
+      vi.mocked(api.concepts).mockResolvedValue([{ ...aesGcm, attributes: [{ label: 'watch out', value: 'never reuse a nonce' }, { label: 'uses', value: '[[c:2]]' }] }, { ...nonce, blocks: [{ id: 'n', text: 'Used once with [[c:1]]', depth: 0, collapsed: false }] }]);
+      render(<FlowchartPage entries={entries} searchTarget={{ conceptId: 2, requestId: 1 }} />);
+      const link = within(await screen.findByTestId('concept-page')).getByRole('button', { name: 'AES-GCM' });
+      fireEvent.pointerOver(link);
+      fireEvent.pointerOver(document.body); // only passing over it
+      await new Promise((resolve) => setTimeout(resolve, HOVER_MS + 60));
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+      fireEvent.pointerOver(link);
+      const info = await screen.findByRole('tooltip');
+      expect(info.querySelector('.concept-hover-name')).toHaveTextContent(/^AES-GCM$/);
+      expect(info).toHaveTextContent('Authenticated encryption mode.');
+      expect(within(info).getByText('watch out').parentElement).toHaveTextContent('watch out never reuse a nonce');
+      expect(info).toHaveTextContent('AES-GCM uses Nonce');
+      expect(within(info).queryByRole('button')).not.toBeInTheDocument();
+      fireEvent.pointerOver(document.body);
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+      fireEvent.pointerOver(link);
+      await screen.findByRole('tooltip');
+      fireEvent.pointerDown(link);
+      fireEvent.click(link); // its card says the same and more
+      expect(await screen.findByTestId('flow-concept-card')).toBeInTheDocument();
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
     });
 
     it('does not expose a knowledge browser button or hidden keyboard target', async () => {
@@ -545,6 +584,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
     it('closes the context menu after a selection and on outside click, without breaking normal left-click navigation', async () => {
       await openPage();
       const navigator = screen.getByTestId('flow-navigator');
+      inFiles('Security');
 
       fireEvent.contextMenu(within(navigator).getByRole('button', { name: /Gmail E2EE/ }));
       await screen.findByRole('menu');
@@ -571,8 +611,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       fireEvent.drop(target, { dataTransfer: transfer() });
       fireEvent.dragEnd(source);
     };
-    /** Folder rows are indented 14px per level, so the indent says where a folder sits in the tree. */
-    const indent = (name: RegExp) => row(name).style.paddingLeft;
+    const missing = (name: RegExp) => expect(within(nav()).queryByRole('button', { name })).not.toBeInTheDocument();
 
     /** The app owns the folder list; this stands in for it so folder moves (and rollbacks) are visible. */
     function PageWithEntries() {
@@ -592,14 +631,16 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       await screen.findByTestId('flow-inspector');
       const loads = vi.mocked(api.flowchart).mock.calls.length;
       const lists = vi.mocked(api.flowcharts).mock.calls.length;
+      inFiles();
       expect(within(nav()).getByText('Inbox')).toBeInTheDocument();
 
       dragAndDrop(row(/Loose notes/), row(/Empty folder/));
 
       expect(api.moveFlowchart).toHaveBeenCalledWith(3, { folder_id: 3, position: null });
-      await waitFor(() => expect(row(/Loose notes/)).toHaveAttribute('draggable', 'true')); // the save has settled
+      await waitFor(() => expect(row(/Empty folder/)).toHaveAttribute('draggable', 'true')); // the save has settled
       expect(within(nav()).queryByText('Inbox')).not.toBeInTheDocument(); // it now lives in "Empty folder"
-      expect(row(/Loose notes/).style.paddingLeft).toBe('26px');
+      missing(/Loose notes/);
+      inFiles('Empty folder');
       expect(within(nav()).getAllByRole('button', { name: /Loose notes/ })).toHaveLength(1); // moved, not duplicated
 
       expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
@@ -621,8 +662,9 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       fireEvent.drop(root, { dataTransfer: transfer() });
 
       expect(api.moveFlowchart).toHaveBeenCalledWith(1, { folder_id: null, position: null });
-      await waitFor(() => expect(row(/Gmail Encryption System/)).toHaveAttribute('draggable', 'true'));
-      expect(row(/Gmail Encryption System/).style.paddingLeft).toBe('12px'); // top level
+      await waitFor(() => expect(row(/Encryption Process/)).toHaveAttribute('draggable', 'true'));
+      missing(/Gmail Encryption System/); // gone from its folder, which is still the one shown
+      inFiles();
       expect(row(/Gmail Encryption System/)).toHaveClass('flow-nav-active');
       expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
       expect(breadcrumb()).toBeEmptyDOMElement();
@@ -634,19 +676,20 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       vi.mocked(api.moveFlowchart).mockReturnValue(new Promise((_resolve, fail) => (reject = fail)));
       await openPage();
       fireEvent.click(within(canvas()).getByRole('button', { name: 'Encrypt message' }));
+      inFiles();
 
       dragAndDrop(row(/Loose notes/), row(/Empty folder/));
 
       await waitFor(() => expect(within(nav()).queryByText('Inbox')).not.toBeInTheDocument()); // optimistic
-      expect(row(/Loose notes/)).toHaveAttribute('draggable', 'false');
-      dragAndDrop(row(/Encryption Process/), row(/Empty folder/)); // ignored: a move is already in flight
+      expect(row(/Security/)).toHaveAttribute('draggable', 'false');
+      dragAndDrop(row(/Security/), row(/Empty folder/)); // ignored: a move is already in flight
+      expect(api.moveKnowledgeEntry).not.toHaveBeenCalled();
       expect(api.moveFlowchart).toHaveBeenCalledTimes(1);
 
       reject(new Error('folder_id does not exist'));
 
       expect(await screen.findByText('folder_id does not exist')).toBeInTheDocument();
       expect(within(nav()).getByText('Inbox')).toBeInTheDocument(); // back where it was
-      expect(row(/Loose notes/).style.paddingLeft).toBe('12px');
       expect(within(nav()).getAllByRole('button', { name: /Loose notes/ })).toHaveLength(1);
       expect(row(/Loose notes/)).toHaveAttribute('draggable', 'true'); // usable again without a refresh
       expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
@@ -661,14 +704,16 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       render(<PageWithEntries />);
       await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
       const loads = vi.mocked(api.flowchart).mock.calls.length;
-      expect(indent(/Empty folder/)).toBe('8px');
+      inFiles();
 
       dragAndDrop(row(/Empty folder/), row(/Security/));
 
       expect(api.moveKnowledgeEntry).toHaveBeenCalledWith(3, { parent_id: 1, position: null });
-      await waitFor(() => expect(row(/Empty folder/)).toHaveAttribute('draggable', 'true'));
-      expect(indent(/Empty folder/)).toBe('22px'); // one level down, inside Security
-      expect(indent(/Gmail E2EE/)).toBe('22px');
+      await waitFor(() => expect(row(/Security/)).toHaveAttribute('draggable', 'true'));
+      missing(/Empty folder/);
+      inFiles('Security'); // it's in there now, next to what was
+      expect(row(/Empty folder/)).toBeInTheDocument();
+      fireEvent.click(row(/Gmail E2EE/));
       expect(row(/Encryption Process/)).toBeInTheDocument();
       expect(canvas()).toHaveAttribute('data-flowchart-id', '1');
       expect(vi.mocked(api.flowchart).mock.calls.length).toBe(loads);
@@ -679,12 +724,13 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       render(<PageWithEntries />);
       await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
 
-      dragAndDrop(row(/Gmail E2EE/), within(nav()).getByTestId('flow-nav-scroll'));
+      inFiles('Security');
+      dragAndDrop(row(/Gmail E2EE/), row(/Back to Files/));
 
       expect(api.moveKnowledgeEntry).toHaveBeenCalledWith(2, { parent_id: null, position: null });
-      await waitFor(() => expect(row(/Gmail E2EE/)).toHaveAttribute('draggable', 'true'));
-      expect(indent(/Gmail E2EE/)).toBe('8px');
-      expect(row(/Gmail Encryption System/).style.paddingLeft).toBe('26px'); // its flowcharts came along
+      await waitFor(() => missing(/Gmail E2EE/));
+      inFiles('Gmail E2EE');
+      expect(row(/Gmail Encryption System/)).toBeInTheDocument(); // its flowcharts came along
     });
 
     it('puts a folder back when the backend refuses the move, and reports why', async () => {
@@ -692,10 +738,10 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       render(<PageWithEntries />);
       await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
 
+      inFiles();
       dragAndDrop(row(/Empty folder/), row(/Security/));
 
       expect(await screen.findByText('A folder cannot be moved into one of its own subfolders')).toBeInTheDocument();
-      expect(indent(/Empty folder/)).toBe('8px');
       expect(within(nav()).getAllByRole('button', { name: /Empty folder/ })).toHaveLength(1);
       expect(row(/Empty folder/)).toHaveAttribute('draggable', 'true');
     });
@@ -704,12 +750,13 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       render(<PageWithEntries />);
       await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
 
-      dragAndDrop(row(/Security/), row(/Gmail E2EE/)); // into its own subfolder
+      inFiles();
+      dragAndDrop(row(/Security/), row(/Security/)); // onto itself
       dragAndDrop(row(/Security/), row(/Loose notes/)); // onto a flowchart
 
       expect(api.moveKnowledgeEntry).not.toHaveBeenCalled();
       expect(api.moveFlowchart).not.toHaveBeenCalled();
-      expect(indent(/Security/)).toBe('8px');
+      expect(row(/Security/)).toBeInTheDocument();
     });
   });
 
@@ -990,6 +1037,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(api.recordViews).not.toHaveBeenCalled();
       expect(api.recallReviewList).not.toHaveBeenCalled();
       expect(document.querySelector('.flow-nav-recall')).toBeNull();
+      inFiles();
       fireEvent.contextMenu(screen.getByRole('button', { name: 'Loose notes' }));
       expect(screen.queryByRole('menuitem', { name: /recall/ })).not.toBeInTheDocument();
     });
@@ -1000,10 +1048,11 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       const button = await screen.findByRole('button', { name: /Recall/ });
       await waitFor(() => expect(within(button).getByLabelText('1 flowcharts due for review')).toBeInTheDocument());
       const sidebarRow = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
-      expect(sidebarRow('Loose notes')).toHaveClass('flow-nav-recall', 'flow-nav-recall-high');
-      expect(sidebarRow('Loose notes')).toHaveAccessibleName('Loose notes In recall · needs review: High');
       expect(sidebarRow('Gmail Encryption System')).toHaveClass('flow-nav-recall-low');
       expect(sidebarRow('Encryption Process')).not.toHaveClass('flow-nav-recall'); // never added: no tint at all
+      inFiles();
+      expect(sidebarRow('Loose notes')).toHaveClass('flow-nav-recall', 'flow-nav-recall-high');
+      expect(sidebarRow('Loose notes')).toHaveAccessibleName('Loose notes In recall · needs review: High');
 
       fireEvent.click(within(canvas()).getByRole('button', { name: 'Encrypt message' }));
       expect(api.recordViews).toHaveBeenCalledWith([11]);
@@ -1019,7 +1068,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
     it('adds and removes flowcharts from the sidebar menu and the Recall menu', async () => {
       recallSetting.set(true);
       await openPage();
-      await waitFor(() => expect(screen.getByRole('button', { name: /^Loose notes/ })).toHaveClass('flow-nav-recall'));
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Gmail Encryption System/ })).toHaveClass('flow-nav-recall'));
       const loads = vi.mocked(api.recallReviewList).mock.calls.length;
 
       fireEvent.contextMenu(screen.getByRole('button', { name: /^Encryption Process/ }));
@@ -1027,6 +1076,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       await waitFor(() => expect(api.addToRecall).toHaveBeenCalledWith(2));
       await waitFor(() => expect(vi.mocked(api.recallReviewList).mock.calls.length).toBe(loads + 1)); // the tint refreshes
 
+      inFiles();
       fireEvent.contextMenu(screen.getByRole('button', { name: /^Loose notes/ }));
       expect(screen.getByRole('menuitem', { name: 'Remove from recall' })).toBeInTheDocument();
       fireEvent.keyDown(window, { key: 'Escape' });
@@ -1157,6 +1207,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       vi.mocked(api.renameNote).mockResolvedValue({ ...created, name: 'Threat model' });
       await openPage();
 
+      inFiles();
       fireEvent.contextMenu(screen.getByRole('button', { name: /^Security/ }));
       expect(screen.queryByRole('menuitem', { name: /New note/ })).not.toBeInTheDocument();
       fireEvent.keyDown(window, { key: 'Escape' });
@@ -1278,7 +1329,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
 
       fireEvent.click(screen.getByRole('tab', { name: /Files/ }));
       const files = screen.getByRole('tree', { name: 'Folders, flowcharts, and concepts' });
-      expect(within(files).getByRole('treeitem', { name: 'Gmail E2EE' })).toBeInTheDocument();
+      expect(within(files).getAllByRole('treeitem').length).toBeGreaterThan(0);
       expect(within(files).queryByRole('treeitem', { name: 'Scratch' })).not.toBeInTheDocument();
     });
 
@@ -1297,6 +1348,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       const editor = await screen.findByTestId('note-editor');
       const rows = () => within(screen.getByTestId('note-editor')).getAllByTestId('note-block');
       fireEvent.mouseDown(rows()[0].querySelector('.note-text')!);
+      expect(rows()).toHaveLength(3); // the ◇ line, the note under it, and the next line
       fireEvent.mouseDown(rows()[2].querySelector('.note-text')!);
       await waitFor(() => expect(api.promote).toHaveBeenCalledWith(50, { block_id: 's', kind: 'concept', name: 'Bellman-Ford', folder_id: null, auto: true }));
       expect(await within(editor).findByRole('button', { name: 'AES-GCM' })).toBeInTheDocument();
@@ -1329,33 +1381,47 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(screen.getByRole('treeitem', { name: 'Scratch' }).querySelector('.flow-nav-row')).not.toHaveClass('flow-nav-row-new'); // opened: no outline
     });
 
-    it('typing in a note hides the top bar and sidebar; the left or top edge brings both back; pulling the top bar up hides it', async () => {
-      const { container } = render(<FlowchartPage entries={entries} startInJournal />);
+    it('nothing hides by itself: Ctrl+B hides the sidebar and brings it back; the top bar can be pulled up', async () => {
+      const { container, unmount } = render(<FlowchartPage entries={entries} startInJournal />);
       const editor = await screen.findByTestId('note-editor');
       const header = container.querySelector('header')!;
+      const sidebar = () => screen.getByTestId('flow-navigator');
+      const notices: (string | null | undefined)[] = [];
+      const stop = subscribeWorkspaceChanges((change) => { if (change.notice) notices.push(change.notice); });
       fireEvent.mouseDown(within(editor).getAllByTestId('note-block')[0].querySelector('.note-text')!);
-      fireEvent.keyDown(within(editor).getByRole('textbox', { name: 'Bullet text' }), { key: 'a' });
-      expect(header).toHaveClass('flow-topbar-hidden');
-      expect(screen.getByTestId('flow-navigator')).toHaveClass('flow-nav-hidden');
-      fireEvent.mouseMove(window, { clientX: 400, clientY: 300 });
-      expect(header).toHaveClass('flow-topbar-hidden'); // the middle of the page changes nothing
-      fireEvent.mouseMove(window, { clientX: 3, clientY: 300 });
-      expect(header).not.toHaveClass('flow-topbar-hidden');
-      expect(screen.getByTestId('flow-navigator')).not.toHaveClass('flow-nav-hidden');
+      const line = within(editor).getByRole('textbox', { name: 'Bullet text' });
+      fireEvent.keyDown(line, { key: 'a' });
+      expect(header).not.toHaveClass('flow-topbar-hidden'); // writing moves nothing
+      expect(sidebar()).not.toHaveClass('flow-nav-hidden');
+      expect(screen.queryByRole('button', { name: /navigator/i })).not.toBeInTheDocument();
 
+      fireEvent.keyDown(line, { key: 'b', ctrlKey: true }); // also while writing
+      expect(sidebar()).toHaveClass('flow-nav-hidden');
+      expect(notices).toEqual(['Sidebar hidden · Ctrl B brings it back']);
+      fireEvent.mouseMove(window, { clientX: 400, clientY: 300 });
+      fireEvent.mouseMove(window, { clientX: 3, clientY: 300 });
+      expect(sidebar()).toHaveClass('flow-nav-hidden'); // the left edge does nothing
+      unmount();
+      render(<FlowchartPage entries={entries} startInJournal />);
+      await screen.findByTestId('note-editor');
+      expect(sidebar()).toHaveClass('flow-nav-hidden'); // as you left it
+      fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+      expect(sidebar()).not.toHaveClass('flow-nav-hidden');
+      stop();
+
+      const top = document.querySelector('header')!;
       // (jsdom's PointerEvent has no coordinates; a MouseEvent of the same type carries them.)
-      fireEvent(header, new MouseEvent('pointerdown', { bubbles: true, clientY: 30 }));
+      fireEvent(top, new MouseEvent('pointerdown', { bubbles: true, clientY: 30 }));
       fireEvent(window, new MouseEvent('pointermove', { clientY: 5 }));
       fireEvent(window, new MouseEvent('pointerup', {}));
-      expect(header).toHaveClass('flow-topbar-hidden');
-      expect(screen.getByTestId('flow-navigator')).not.toHaveClass('flow-nav-hidden'); // only what was pulled
+      expect(top).toHaveClass('flow-topbar-hidden');
       fireEvent.mouseMove(window, { clientX: 300, clientY: 2 });
-      expect(header).toHaveClass('flow-topbar-hidden'); // still at the edge where the pull ended: it stays away
+      expect(top).toHaveClass('flow-topbar-hidden'); // still at the edge where the pull ended: it stays away
       fireEvent.mouseMove(window, { clientX: 300, clientY: 200 });
       fireEvent.mouseMove(window, { clientX: 300, clientY: 2 });
-      expect(header).not.toHaveClass('flow-topbar-hidden');
+      expect(top).not.toHaveClass('flow-topbar-hidden');
       // The alignment buttons sit in the top bar while a note is open.
-      expect(within(header).getByRole('group', { name: 'Align the line' })).toBeInTheDocument();
+      expect(within(top).getByRole('group', { name: 'Align the line' })).toBeInTheDocument();
     });
 
     it('loads the Journal a page at a time, and the next page when asked', async () => {

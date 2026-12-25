@@ -66,9 +66,18 @@ export function emitWorkspaceChange(change: WorkspaceChange) {
   changes.forEach((listener) => listener(change));
 }
 
+/** Resolves once nothing is being saved, undone or redone. */
+function settled() {
+  return new Promise<void>((resolve) => {
+    const stop = historyStore.subscribe(() => { if (!state.busy && !state.pendingEdits) { stop(); resolve(); } });
+  });
+}
+
+/** Undoes or redoes the latest action. Asked while something is still saving, it waits for that first. */
 export async function replayHistory(redo: boolean, execute: (id: number, redo: boolean) => Promise<{ changes: WorkspaceChanges }>) {
+  while (state.busy || state.pendingEdits) await settled();
   const action = (redo ? state.redo : state.undo).at(-1);
-  if (!action || state.busy || state.pendingEdits) return;
+  if (!action) return;
   const current = clone(provider?.());
   publish({ ...state, busy: true, error: null });
   try {

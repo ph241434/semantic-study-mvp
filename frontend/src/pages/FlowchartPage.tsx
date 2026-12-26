@@ -394,7 +394,7 @@ export function FlowchartPage({
    * writing where you are; a notice says where it went. */
   async function promoteBullet(noteId: number, blockId: string, request: Omit<PromoteRequest, 'block_id'>) {
     const result = await api.promote(noteId, { ...request, block_id: blockId });
-    setNotes((current) => current.map((item) => (item.id === result.note.id ? { ...item, send_count: result.note.send_count, updated_at: result.note.updated_at } : item)));
+    setNotes((current) => current.map((item) => (item.id === result.note.id ? { ...item, send_count: result.note.send_count, first_line: result.note.first_line, updated_at: result.note.updated_at } : item)));
     const folder = entries.find((entry) => entry.id === result.folder_id)?.name;
     const said = result.kind === 'concept_addition' ? `Added to “${result.item_name}”` : `Sent “${result.item_name}”${folder ? ` to ${folder}` : ''}`;
     emitWorkspaceChange({ changes: { entries: false, flowcharts: false, diagram_ids: [] }, notice: `${result.notice ? `${result.notice}. ` : ''}${said} · Ctrl+Z to undo` });
@@ -1047,7 +1047,7 @@ export function FlowchartPage({
                 />
               )}
               onReload={() => setNoteRevision((revision) => revision + 1)}
-              onSaved={() => { setNoteSaves((count) => count + 1); api.flowcharts().then(setFlowcharts).catch(() => undefined); }}
+              onSaved={(saved) => { const line = saved?.first_line; if (line !== undefined) setNotes((current) => current.map((item) => (item.id === noteDetail.id && item.first_line !== line ? { ...item, first_line: line } : item))); setNoteSaves((count) => count + 1); api.flowcharts().then(setFlowcharts).catch(() => undefined); }}
               freeText
               entries={entries}
               items={itemNames}

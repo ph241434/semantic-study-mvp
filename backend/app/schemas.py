@@ -695,6 +695,7 @@ class NoteRead(BaseModel):
     updated_at: datetime
     journal_date: date | None = None
     send_count: int = 0
+    first_line: str = ""
     is_new: bool = False
 
 

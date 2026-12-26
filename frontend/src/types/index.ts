@@ -328,6 +328,8 @@ export type Note = {
   journal_date?: string | null;
   /** Special bullets still waiting to be sent. */
   send_count?: number;
+  /** The first line with something on it, as stored. */
+  first_line?: string;
   is_new?: boolean;
 };
 

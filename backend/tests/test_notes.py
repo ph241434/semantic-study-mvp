@@ -139,3 +139,11 @@ def test_a_mention_brings_the_lines_written_under_it(client: TestClient):
     client.patch(f"/notes/{note['id']}", json={"blocks": blocks})
     [mention] = client.get(f"/concepts/{heap['id']}/mentions").json()["notes"]
     assert (mention["text"], mention["under"]) == ("About Heap", [[1, "Sift down is O(log n)"], [2, "Array layout"]])
+
+
+def test_listings_carry_each_notes_first_line(client: TestClient):
+    note = make_note(client)
+    assert note["first_line"] == "" and client.get("/journal").json()[0]["first_line"] == ""
+    saved = client.patch(f"/notes/{note['id']}", json={"blocks": [block("a", "  "), block("b", " Heaps, again "), block("c", "More")]}).json()
+    assert saved["first_line"] == "Heaps, again"  # the save says so too, so the Journal can follow what you write
+    assert client.get("/notes", params={"limit": 5}).json()[0]["first_line"] == "Heaps, again"

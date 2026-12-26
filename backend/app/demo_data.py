@@ -222,35 +222,70 @@ FILED_NOTES = [
 ]
 
 # What the journal says, by stretch of the year. {c} is replaced by a concept cited that day.
+# What the daily notes say, dealt like cards (see _deal) so that no sentence keeps coming back. {c}: a concept.
 SPRING_LINES = [
-    "Linear algebra lecture went fast today; rewrote the notes after.",
-    "Finally see why [[{c}]] matters: it showed up in three problems.",
-    "Office hours: asked about [[{c}]], cleared up the sign error.",
+    "Lecture on [[{c}]]. Followed it until the last example.",
+    "[[{c}]] finally makes sense after drawing it out.",
+    "Office hours: asked about [[{c}]], cleared up my mistake.",
+    "Practice exam tonight; weakest on [[{c}]].",
+    "Explained [[{c}]] to Sam at lunch, got stuck halfway.",
+    "Still mixing up the definition of [[{c}]].",
+    "[[{c}]] came up again in the homework.",
+    "Rewrote my page on [[{c}]] in simpler words.",
+    "Linear algebra went fast today; rewrote the notes after.",
     "Security reading for Thursday: OWASP top ten.",
     "Lab: broke the toy login form with a quote character. Fun.",
-    "Practice exam tonight; weakest on [[{c}]].",
     "Group study in the library, 2 hours.",
     "Proof that $\\det(AB) = \\det(A)\\det(B)$ finally clicked.",
-    "Started the crypto unit; [[{c}]] is cleverer than it looks.",
     "Tired today, only did flashcards.",
+    "Quiz back: 17/20, lost points on signs.",
+    "Row reduction by hand, ten in a row.",
+    "$A^T A$ is always symmetric, wrote out why.",
+    "Missed lecture, copied notes from Priya.",
+    "Homework 4 done except the last proof.",
+    "Capture-the-flag night with the security club.",
+    "Lab writeup took longer than the lab.",
+    "Reading ahead over coffee, chapter 6.",
+    "Midterm review session, brought my list of questions.",
+    "Slow start, but the problem set is in.",
 ]
 SUMMER_LINES = [
-    "Summer: reading a chapter of Make It Stick a day.",
     "Tried [[{c}]] on the vocab deck; harder but it sticks.",
+    "Notes on [[{c}]] from the train.",
+    "Summer: reading a chapter of Make It Stick a day.",
     "Planned the fall schedule around the algorithms course.",
     "Short day. Went for a run, read for an hour.",
+    "Set up the side project repo, wrote the README.",
+    "Vocab deck: 40 cards, 6 missed.",
+    "Rainy day, cleaned up old notes.",
+    "Watched two lectures ahead for the fall.",
+    "Made it through chapter 5, slower than planned.",
 ]
 FALL_LINES = [
     "Algorithms lecture: [[{c}]]. Need to redo the example by hand.",
-    "Problem set due Friday; started the graph questions.",
     "TA showed a neat trick for [[{c}]].",
-    "Stuck on the proof for an hour, then saw it.",
     "Mock interview prep: explained [[{c}]] out loud.",
+    "[[{c}]] from memory: got most of it.",
+    "Coded [[{c}]] from scratch, off by one twice.",
+    "Why does [[{c}]] work? Wrote the argument out.",
+    "Compared my version of [[{c}]] with the textbook's.",
+    "Whiteboard practice on [[{c}]] with Sam.",
+    "Problem set due Friday; started the graph questions.",
+    "Stuck on the proof for an hour, then saw it.",
     "Recall check on the flowcharts: missed two steps.",
     "Recurrence for today: $T(n) = 2T(n/2) + n$, so $O(n \\log n)$.",
     "Group project meeting, split up the tasks.",
     "Reviewed last week's journal and sent the good bits.",
     "Library till late; finished the DP problems.",
+    "Career office: resume needs one page.",
+    "Problem 2 was a trick question, no loop needed.",
+    "Merged the project branch, two conflicts.",
+    "Exchange argument for greedy proofs, wrote a template.",
+    "Phone screen went fine, ran out of time on part two.",
+    "Quiz: $\\log n!$ is $\\Theta(n \\log n)$, forgot why.",
+    "Slept badly, kept it to one topic.",
+    "Problem set 5 back: full marks on the proofs.",
+    "Drew the recursion tree for merge sort again.",
 ]
 BULLET_LINES = [
     "redo problem 3", "ask about the base case", "read section 4.2", "email the TA", "flashcards: 20 min",
@@ -310,6 +345,15 @@ def _line(ids: _Ids, text: str, depth: int = 0, style: str | None = "text", kind
     if kind:
         block["kind"] = kind
     return block
+
+
+def _deal(rng: random.Random, lines: list[str], pool: list[int]):
+    """Sentences for daily notes, one at a time: a shuffled deck with each plain one once and each about a concept with
+    up to eight different ones, shuffled again only when it runs out."""
+    while True:
+        deck = [card for line in lines for card in ([line.replace("{c}", f"c:{one}") for one in rng.sample(pool, k=min(8, len(pool)))] if "{c}" in line else [line])]
+        rng.shuffle(deck)
+        yield from deck
 
 
 def _wipe(db: Session, vault_id: int) -> None:
@@ -474,23 +518,24 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
     spring = [name for name, value in CONCEPTS.items() if value[3] >= 26]
     personal = ["Spaced Repetition", "Retrieval Practice", "Interleaving"]
     fall = [name for name, value in CONCEPTS.items() if value[3] <= 13]
+    spring_lines, summer_lines, fall_lines = (
+        _deal(rng, lines, [concepts[name].id for name in pool]) for lines, pool in ((SPRING_LINES, spring), (SUMMER_LINES, personal), (FALL_LINES, fall))
+    )
     promoted_on = {}
     daily_count = 0
     for back in range(300, 0, -1):
         day = today - timedelta(days=back)
         if back > 165:
-            pool, lines, chance = spring, SPRING_LINES, 0.7 if day.weekday() < 5 else 0.2
+            lines, chance = spring_lines, 0.7 if day.weekday() < 5 else 0.2
         elif back > 105:
-            pool, lines, chance = personal, SUMMER_LINES, 0.18
+            lines, chance = summer_lines, 0.18
         else:
-            pool, lines, chance = fall, FALL_LINES, 0.78 if day.weekday() < 5 else 0.3
+            lines, chance = fall_lines, 0.78 if day.weekday() < 5 else 0.3
         if back in RENAMED_DAYS or back in STAR_DAYS:
             chance = 1.0
         if rng.random() > chance:
             continue
-        blocks = []
-        for line in rng.sample(lines, k=min(len(lines), rng.randint(1, 3))):
-            blocks.append(_line(ids, line.replace("{c}", f"c:{concepts[rng.choice(pool)].id}") if "{c}" in line else line))
+        blocks = [_line(ids, next(lines)) for _ in range(rng.randint(1, 3))]
         if rng.random() < 0.55:
             for item in rng.sample(BULLET_LINES, k=rng.randint(1, 3)):
                 blocks.append(_line(ids, item, style=None))
@@ -526,9 +571,7 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
         day = today - timedelta(days=back)
         when = _at(day, hour, minute)
         title = name or f"{journal_name(day)} {clock_time(hour, minute)}"
-        blocks = [_line(ids, line) for line in rng.sample(FALL_LINES if back < 105 else SPRING_LINES, k=2)]
-        for block in blocks:
-            block["text"] = block["text"].replace("{c}", f"c:{concepts[rng.choice(fall if back < 105 else spring)].id}")
+        blocks = [_line(ids, next(fall_lines if back < 105 else spring_lines)) for _ in range(2)]
         blocks.append(_line(ids, rng.choice(BULLET_LINES), style=None))
         db.add(models.Note(name=title, folder_id=None, sort_order=general, blocks=blocks, created_at=when, updated_at=when))
         general += 1

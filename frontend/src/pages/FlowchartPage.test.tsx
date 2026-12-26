@@ -1396,6 +1396,24 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(within(files).queryByRole('treeitem', { name: 'Scratch' })).not.toBeInTheDocument();
     });
 
+    it('keeps a dated note’s row in the Journal showing its first line as you write it', async () => {
+      const name = `${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()} 09:12`;
+      const dated = { ...today, name, send_count: 0, first_line: 'Old start', blocks: [{ id: 'l', text: 'Old start', depth: 0, collapsed: false, style: 'text' as const }] };
+      vi.mocked(api.notes).mockResolvedValue([dated]);
+      vi.mocked(api.journalToday).mockResolvedValue(dated);
+      vi.mocked(api.note).mockResolvedValue(dated);
+      vi.mocked(api.updateNote).mockImplementation(async (_id, payload) => ({ ...dated, ...payload, first_line: payload.blocks?.[0]?.text ?? '' }));
+      render(<FlowchartPage entries={entries} startInJournal />);
+      const editor = await screen.findByTestId('note-editor');
+      const row = await screen.findByRole('treeitem', { name });
+      expect(row).toHaveAccessibleDescription('Old start');
+      fireEvent.mouseDown(within(editor).getByTestId('note-block').querySelector('.note-text')!);
+      const input = within(editor).getByDisplayValue('Old start');
+      fireEvent.change(input, { target: { value: 'New start' } });
+      fireEvent.blur(input);
+      await waitFor(() => expect(screen.getByRole('treeitem', { name })).toHaveAccessibleDescription('New start'));
+    });
+
     it('sends a ◇ line once you move on from it, with no popup, and keeps the link left behind', async () => {
       const lines = [...marked, { id: 'x', text: 'Next', depth: 0, collapsed: false }];
       vi.mocked(api.journalToday).mockResolvedValue({ ...today, blocks: lines });

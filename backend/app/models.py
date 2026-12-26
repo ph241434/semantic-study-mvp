@@ -395,6 +395,11 @@ class Note(VaultScoped, Trashable, Base):
     def send_count(self) -> int:
         """Special bullets still waiting to be sent into the file system."""
         return sum(1 for block in self.blocks or [] if block.get("kind") in ("send", "add"))
+
+    @property
+    def first_line(self) -> str:
+        """The first line with something on it, as stored (links as [[c:id]]), for the Journal list."""
+        return next((text for block in self.blocks or [] if (text := (block.get("text") or "").strip())), "")[:300]
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 

@@ -1,5 +1,6 @@
 """The demo vault looks like months of real use, stays in its own vault, and rebuilds cleanly."""
 
+from collections import Counter
 from datetime import date, datetime
 
 from fastapi.testclient import TestClient
@@ -24,6 +25,8 @@ def test_the_demo_vault_is_lived_in_kept_apart_and_rebuildable(client: TestClien
     months = {item["journal_date"][:7] for item in journal if item["journal_date"]}
     assert len([item for item in journal if item["journal_date"]]) > 100 and len(months) >= 9  # most of a year
     assert any(item["journal_date"] is None for item in journal)  # general notes too
+    openings = Counter(item["first_line"] for item in journal if item["first_line"])
+    assert openings.most_common(1)[0][1] <= 3 and len(openings) > len(journal) * 0.75  # the Journal list doesn't repeat itself
     assert sum(item["send_count"] for item in journal) == 3  # ◇ and + lines still waiting
     assert all(item["folder_id"] is None for item in client.get("/notes", headers=headers).json())  # notes live only in the Journal
 

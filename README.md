@@ -16,7 +16,7 @@ Everything else is kept out of the way: plain indicators, no glow or motion, and
 
 Where the project is now, in the order things were built:
 
-- **Journal first.** The app opens on today's note. Notes are plain lines (`- ` makes a bullet), named by the date and time they were started (`11/5/2026 09:12`), and listed by date.
+- **Journal first.** The app opens on today's note. Notes are plain lines (`- ` makes a bullet), named by the date and time they were started (`11/5/2026 09:12`), and listed by date: the time and the note's first line, or the name you give it.
 - **Notes per subject.** A note is meant to be about one subject rather than a whole day. Notes stay in the Journal; Files holds only the concepts pulled out of them, filed by what they connect to.
 - **Concepts made inline.** `/new` (or a new name in `[[ ]]`) only needs a name. Tab goes through the attributes the notebook's owner chose (Settings › Attributes), a line to add any other, and notes; Create makes its page in the folder it names. At rest it shows only what's filled in; `/add` makes a + line that adds to an existing concept. Moving on sends them too, with a notice and Ctrl+Z, no popup.
 - **Concept pages** read like journal notes: the name, then plain lines and attributes. No attribute is built in: `/anything: …` records something under a name of your own, and one that links a concept connects the two. Below: where it came from, what other concepts say about it, and every note, page and step that mentions it.

@@ -2435,6 +2435,15 @@ button.note-bullet-send { animation: none; text-shadow: 0 0 6px rgb(var(--tint-y
 .flow-nav-day-group + .flow-nav-day-group { margin-top: 4px; }
 .flow-nav-day { padding: 6px 12px 2px; color: rgb(var(--rgb-f7) / calc(0.42 * var(--faint))); font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; user-select: none; }
 
+/* A note named by date and time shows when it was started, then its first line, on up to two rows. */
+.flow-nav-row.flow-nav-lined { align-items: flex-start; line-height: 18px; }
+.flow-nav-lined > svg { margin-top: 2px; }
+.flow-nav-row .sr-only { left: 0; }
+.flow-nav-note { position: relative; }
+.flow-nav-time { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.flow-nav-line { position: relative; display: -webkit-box; flex: 1; min-width: 0; margin-left: 4px; overflow: hidden; color: rgb(var(--rgb-f7) / calc(0.6 * var(--faint))); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.flow-nav-line .katex { font-size: 1em; }
+
 /* Something new, or waiting: plain green, no symbols. A new item's name is green; a folder or note shows a green number. */
 /* Something new: its icon turns green (the name stays as it is). */
 .flow-nav-row svg.flow-nav-icon-new { color: var(--green); opacity: 1; }

@@ -68,9 +68,10 @@ describe('journalDays', () => {
       note(3, 'Exam prep', '2026-11-03', '2026-11-03T08:00:00'),
       note(4, '11/3/2026 8:15 PM', null, '2026-11-03T20:15:00'),
       note(5, '11/4/2026 12:00 PM', null, '2026-11-04T12:00:00'),
+      note(6, '11/4/2026 07:30', null, '2026-11-04T07:30:00'), // before that day's daily note was started
     ]);
     expect(days.map((day) => [day.label, day.notes.map((item) => item.id)])).toEqual([
-      ['11/4/2026', [5, 2]], ['11/3/2026', [4, 3]], ['12/30/2025', [1]],
+      ['11/4/2026', [5, 2, 6]], ['11/3/2026', [4, 3]], ['12/30/2025', [1]],
     ]);
   });
 });
@@ -115,6 +116,28 @@ describe('FlowNavigator: Journal and Files', () => {
     expect(newNote).toHaveAttribute('aria-keyshortcuts', 'Alt+N');
     fireEvent.click(newNote);
     expect(props.onCreateNote).toHaveBeenCalledWith(null);
+  });
+
+  it('lists a note named by date and time as its time and first line, and one you named as its name', () => {
+    const dated = (id: number, name: string, first_line: string, journal_date = '2026-11-04') => ({ id, name, folder_id: null, sort_order: id, created_at: `${journal_date}T09:00:00`, updated_at: '', journal_date, first_line });
+    renderNav(journalProps({
+      concepts: [{ id: 4, name: 'Heap' } as Concept],
+      notes: [
+        dated(1, '11/4/2026 09:12', 'Lecture on [[c:4]] runs in $O(\\log n)$'), dated(2, '11/4/2026 10:30', ''), dated(3, '11/4/2026 11:00', 'why:: Because [[c:4]]'),
+        dated(4, 'Exam prep', 'Not shown'), dated(5, '11/3/2026 23:59', 'Named for the day before'), dated(6, '11/4/2026 12:00', "flowchart:: Kahn's algorithm"),
+      ],
+    }));
+    const journal = screen.getByRole('tree', { name: 'Journal' });
+    // Its full name stays its name; what's shown is the time, then the line with the concept by name and maths drawn.
+    const first = within(journal).getByRole('treeitem', { name: '11/4/2026 09:12' });
+    expect(within(first).getByText('09:12')).toBeInTheDocument();
+    expect(document.getElementById(first.getAttribute('aria-describedby')!)).toHaveTextContent(/^Lecture on Heap runs in/);
+    expect(first.querySelector('.note-math')).toHaveAttribute('data-tex', 'O(\\log n)');
+    expect(within(journal).getByRole('treeitem', { name: '11/4/2026 10:30' })).toHaveTextContent(/10:30$/); // nothing written yet: just the time
+    expect(within(journal).getByRole('treeitem', { name: '11/4/2026 11:00' })).toHaveAccessibleDescription('why: Because Heap');
+    expect(within(journal).getByRole('treeitem', { name: '11/4/2026 12:00' })).toHaveAccessibleDescription("Kahn's algorithm");
+    expect(within(journal).getByRole('treeitem', { name: 'Exam prep' })).toHaveTextContent(/^Exam prep$/);
+    expect(within(journal).getByRole('treeitem', { name: '11/3/2026 23:59' })).toHaveTextContent(/^11\/3\/2026 23:59$/); // another day's date isn't dropped
   });
 
   it('counts flowcharts / concepts on folders, with a plain green number for what is new, green new names, and orders by Recent', () => {

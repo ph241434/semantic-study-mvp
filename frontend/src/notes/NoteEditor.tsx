@@ -89,7 +89,8 @@ type Props = {
    */
   renderFlowchart?: (lineId: string, editLine: (blockId: string) => void) => ReactNode;
   /** After each save lands (a /flowchart block's drawing follows the saved text). */
-  onSaved?: () => void;
+  /** After each save, with what the server sent back. */
+  onSaved?: (saved?: Partial<NoteDetail>) => void;
 };
 
 type Picker = { blockId: string; start: number; query: string; caret: number; active: number };
@@ -218,13 +219,13 @@ export function NoteEditor({ note, concepts, save: saveBlocks, createConcept, ti
     const writeNext = async () => {
       try {
         if (stopped.current) throw saveFailure.current;
-        const result = await write(payload, editingGroup.id) as { version?: string | null } | undefined;
+        const result = await write(payload, editingGroup.id) as Partial<NoteDetail> | undefined;
         version.current = result?.version ?? undefined;
         saved.current = serialized;
         saveFailure.current = null;
         editingGroup.id ??= historyStore.getSnapshot().undo.at(-1)?.id;
         callbacks.current.onError(null);
-        callbacks.current.onSaved?.();
+        callbacks.current.onSaved?.(result);
       } catch (err) {
         saveFailure.current = err;
         if ((err as { detail?: { code?: string } } | null)?.detail?.code === 'changed_elsewhere') {

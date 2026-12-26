@@ -2,6 +2,7 @@ import { CalendarDays, ChevronLeft, CornerLeftUp, Folder, NotebookText, Plus, Wo
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode, type FocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
+import { NoteLine } from './NoteLine';
 import { InlineCreatePanel, NewFlowchartForm, NewFolderForm } from './FlowForms';
 import { resolveDrop, type DragItem, type DropTarget, type DropZone, type SidebarMove } from './sidebarDnd';
 import type { RecallLevel } from './recallNeed';
@@ -157,7 +158,8 @@ export type JournalDay = { key: string; label: string; notes: Note[] };
 
 /** Journal notes by the exact date they belong to, newest first: each date, then every note of that day under it. */
 export function journalDays(notes: Note[]): JournalDay[] {
-  const sorted = notes.slice().sort((a, b) => journalDay(b).getTime() - journalDay(a).getTime() || b.created_at.localeCompare(a.created_at));
+  const midnight = (note: Note) => journalDay(note).setHours(0, 0, 0, 0);
+  const sorted = notes.slice().sort((a, b) => midnight(b) - midnight(a) || b.created_at.localeCompare(a.created_at));
   const days: JournalDay[] = [];
   for (const note of sorted) {
     const day = journalDay(note);
@@ -267,6 +269,7 @@ export function FlowNavigator({
   const unfiledNotes = useMemo(() => [...notesByFolder.values()].flat(), [notesByFolder]);
   const journalMode = Boolean(onOpenToday);
   const days = useMemo(() => journalDays(unfiledNotes), [unfiledNotes]);
+  const conceptsById = useMemo(() => new Map(concepts.map((concept) => [concept.id, concept])), [concepts]);
   const [view, setView] = useState<SidebarView>(() => {
     try { return localStorage.getItem(SIDEBAR_VIEW_KEY) === 'files' ? 'files' : 'journal'; } catch { return 'journal'; }
   });
@@ -561,25 +564,31 @@ export function FlowNavigator({
     </div>
   );
 
-  const noteRow = (note: Note, depth: number) => (
-    <div key={`note-${note.id}`} {...itemProps('note', note.id, note.name, depth)} aria-selected={note.id === currentNoteId} onDragOver={(event) => event.stopPropagation()} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
+  /** Under its date's heading, a note named by date and time shows the time and its first line; one you named, its name. */
+  const noteRow = (note: Note, depth: number, date: string) => {
+    const started = note.name.startsWith(`${date} `) && /^\d{1,2}:\d{2}$/.test(note.name.slice(date.length + 1)) ? note.name.slice(date.length + 1) : null;
+    const line = started !== null && note.first_line ? note.first_line : null;
+    return (
+    <div key={`note-${note.id}`} {...itemProps('note', note.id, note.name, depth)} aria-describedby={line ? `flow-line-note-${note.id}` : undefined} aria-selected={note.id === currentNoteId} onDragOver={(event) => event.stopPropagation()} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
       <div className="flow-nav-entry">
         <button
           type="button"
           tabIndex={-1}
-          className={`flow-nav-row flow-nav-file flow-nav-note${note.id === currentNoteId ? ' flow-nav-active' : ''}${note.is_new ? ' flow-nav-row-new' : ''}`}
+          className={`flow-nav-row flow-nav-file flow-nav-note${line ? ' flow-nav-lined' : ''}${note.id === currentNoteId ? ' flow-nav-active' : ''}${note.is_new ? ' flow-nav-row-new' : ''}`}
           style={{ paddingLeft: 12 + depth * 14 }}
           onClick={() => onOpenNote?.(note.id)}
           onContextMenu={(event) => openMenu(event, { kind: 'note', id: note.id, name: note.name })}
         >
           {note.journal_date ? <CalendarDays size={14} className={note.is_new ? 'flow-nav-icon-new' : undefined} /> : <NotebookText size={14} className={note.is_new ? 'flow-nav-icon-new' : undefined} />}
-          <span className="flow-nav-name" id={`flow-name-note-${note.id}`}>{note.name}</span>
+          <span className={line ? 'flow-nav-time' : 'flow-nav-name'} id={`flow-name-note-${note.id}`}>{started !== null ? <><span className="sr-only">{date} </span>{started}</> : note.name}</span>
+          {line && <span className="flow-nav-line" id={`flow-line-note-${note.id}`}><NoteLine text={line} concepts={conceptsById} /></span>}
           {note.is_new && <span className="sr-only"> (new)</span>}
           {(note.send_count ?? 0) > 0 && <span className="flow-nav-new-count" title={`${note.send_count} ${note.send_count === 1 ? 'line' : 'lines'} waiting to be sent`}>{note.send_count}</span>}
         </button>
       </div>
     </div>
-  );
+    );
+  };
 
   const conceptRow = (entry: KnowledgeEntry, depth: number) => (
     <div key={entry.id} {...itemProps('concept', entry.id, entry.name, depth)} data-concept-id={entry.concept_id ?? undefined} onDragOver={(event) => event.stopPropagation()} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
@@ -596,7 +605,7 @@ export function FlowNavigator({
   const dayGroup = (day: JournalDay) => (
     <div key={day.key} role="group" aria-label={day.label} className="flow-nav-day-group">
       <div className="flow-nav-day" aria-hidden="true">{day.label}</div>
-      {day.notes.map((note) => noteRow(note, 0))}
+      {day.notes.map((note) => noteRow(note, 0, day.label))}
     </div>
   );
 

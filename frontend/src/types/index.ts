@@ -302,6 +302,15 @@ export type RecallReviewItem = {
   concepts: { id: number; name: string }[];
 };
 
+/** What recall asks about one concept: each attribute chosen in Settings, and what its page says under it. */
+export type ConceptRecallPage = {
+  concept_id: number;
+  name: string;
+  questions: { attribute: string; lines: { depth: number; text: string }[]; due: boolean; last_tested_at: string | null }[];
+};
+
+export type ConceptRecallItem = { concept_id: number; name: string; total: number; due: number };
+
 /** One bullet of an outline note. Concept links in text are stored as [[c:<concept id>]]. */
 /** One line of a note. Links in text: [[c:id]] concepts, [[n:id]] notes, [[f:id]] flowcharts.
  * kind "send" marks a special line (★) to be promoted into the file system. style: a journal note's line can be plain
@@ -347,4 +356,4 @@ export type ConceptMentions = {
 
 /** A separate notebook of folders, flowcharts, notes and concepts. One is shown at a time. */
 /** attributes: what every new concept in it starts with, chosen by its owner. */
-export type Vault = { id: number; name: string; sort_order: number; attributes?: string[] };
+export type Vault = { id: number; name: string; sort_order: number; attributes?: string[]; recall_attributes?: string[] };

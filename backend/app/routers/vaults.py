@@ -27,13 +27,15 @@ class VaultUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=140)
     # What a new concept starts with: any names, in order. Nothing here is built in.
     attributes: list[str] | None = Field(default=None, max_length=30)
+    # The attributes recall asks about, chosen from any the notebook uses.
+    recall_attributes: list[str] | None = Field(default=None, max_length=100)
 
     @field_validator("name", mode="before")
     @classmethod
     def strip_name(cls, value: str) -> str:
         return value.strip() if isinstance(value, str) else value
 
-    @field_validator("attributes")
+    @field_validator("attributes", "recall_attributes")
     @classmethod
     def clean_attributes(cls, value: list[str] | None) -> list[str] | None:
         names: dict[str, str] = {}
@@ -53,8 +55,9 @@ class VaultRead(BaseModel):
     name: str
     sort_order: int
     attributes: list[str] = []
+    recall_attributes: list[str] = []
 
-    @field_validator("attributes", mode="before")
+    @field_validator("attributes", "recall_attributes", mode="before")
     @classmethod
     def none_chosen(cls, value: list[str] | None) -> list[str]:
         return value or []
@@ -99,6 +102,8 @@ def patch_vault(vault_id: int, payload: VaultUpdate, db: Session = Depends(get_d
         vault.name = payload.name
     if payload.attributes is not None:
         vault.attributes = payload.attributes
+    if payload.recall_attributes is not None:
+        vault.recall_attributes = payload.recall_attributes
     db.commit()
     db.refresh(vault)
     return vault

@@ -85,6 +85,8 @@ CONCEPTS: dict[str, tuple[str, str, list[tuple[str, str]], int]] = {
 # What this student decided to keep track of (Settings › Attributes): every new concept starts with these. The app has
 # no list of its own.
 ATTRIBUTES = ["in my words", "question", "watch out"]
+# What they have recall ask about (Settings › Ask about).
+RECALL_ATTRIBUTES = ["in my words", "watch out", "runtime"]
 # What they wrote for some of them, plus others they made up for one subject. Blank ones aren't kept.
 WRITTEN: dict[str, list[tuple[str, str]]] = {
     "Matrix Rank": [("question", "How many columns actually add something new?"), ("exam", "always")],
@@ -316,6 +318,7 @@ def _wipe(db: Session, vault_id: int) -> None:
         ("entry", models.KnowledgeEntry), ("chart", models.Flowchart), ("node", models.FlowNode), ("edge", models.FlowEdge),
         ("concept", models.Concept), ("note", models.Note), ("relation", models.Relationship), ("promotion", models.Promotion),
         ("recall", models.RecallFlowchart), ("memory", models.FlowNodeMemory), ("event", models.FlowNodeMemoryEvent), ("trash", models.WorkspaceTrash),
+        ("answer", models.ConceptAnswerMemory),
     )}
     chart_ids = [row[0] for row in db.execute(select(tables["chart"].c.id).where(tables["chart"].c.vault_id == vault_id))]
     concept_ids = [row[0] for row in db.execute(select(tables["concept"].c.id).where(tables["concept"].c.vault_id == vault_id))]
@@ -334,6 +337,7 @@ def _wipe(db: Session, vault_id: int) -> None:
         db.execute(delete(tables["node"]).where(tables["node"].c.flowchart_id.in_(chart_ids)))
     db.execute(delete(tables["promotion"]).where(tables["promotion"].c.vault_id == vault_id))
     if concept_ids:
+        db.execute(delete(tables["answer"]).where(tables["answer"].c.concept_id.in_(concept_ids)))
         db.execute(delete(tables["relation"]).where(tables["relation"].c.source_concept_id.in_(concept_ids) | tables["relation"].c.target_concept_id.in_(concept_ids)))
     db.execute(delete(tables["note"]).where(tables["note"].c.vault_id == vault_id))
     db.execute(delete(tables["chart"]).where(tables["chart"].c.vault_id == vault_id))
@@ -359,6 +363,7 @@ def build_demo(db: Session, today: date | None = None) -> dict[str, int]:
     else:
         _wipe(db, vault.id)
     vault.attributes = ATTRIBUTES
+    vault.recall_attributes = RECALL_ATTRIBUTES
     token = current_vault.set(vault.id)
     try:
         return _fill(db, today, rng, ids)
@@ -367,6 +372,7 @@ def build_demo(db: Session, today: date | None = None) -> dict[str, int]:
 
 
 def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, int]:
+    history = random.Random(20261226)  # its own, so the rest of the demo stays as it was
     weeks_ago = lambda weeks: today - timedelta(weeks=weeks)  # noqa: E731
     # Folders, oldest first.
     folders: dict[str, models.KnowledgeEntry] = {}
@@ -395,6 +401,21 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
         page += [_line(ids, f"{label}:: {value}") for label, value in WRITTEN.get(name, [])]
         page += [_line(ids, f"{label}:: {cite(target)}") for label, target in links]
         apply_page(db, concepts[name], page)
+        # Tested now and then since it was written: known ones have stretched to weeks, missed ones came back sooner. The
+        # last few concepts haven't been asked about yet.
+        weeks = CONCEPTS[name][3]
+        if weeks < 8:
+            continue
+        for label in ["in my words", *(label for label, _value in WRITTEN.get(name, []))]:
+            if label not in RECALL_ATTRIBUTES:
+                continue
+            missed = label != "in my words" and history.random() < 0.35
+            interval = history.choice([2, 4, 8]) if missed else history.choice([17, 36, 76])
+            # Mostly reviewed on time, a few let slip.
+            days = history.randint(interval, interval + 3) if history.random() < 0.18 else history.randint(0, interval - 1)
+            tested = datetime.combine(today - timedelta(days=min(days, weeks * 7 - 1)), datetime.min.time()).replace(hour=8, minute=history.randint(0, 59)).astimezone()
+            db.add(models.ConceptAnswerMemory(concept_id=concepts[name].id, attribute=label, last_tested_at=tested, review_interval_days=interval,
+                                              knew_count=history.randint(3, 6), missed_count=1 if missed else 0))
     db.flush()
 
     # Flowcharts, with a detailed flowchart opened from one step, and recall history on some.

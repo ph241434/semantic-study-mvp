@@ -22,7 +22,7 @@ Where the project is now, in the order things were built:
 - **Concept pages** read like journal notes: the name, then plain lines and attributes. No attribute is built in: `/anything: …` records something under a name of your own, and one that links a concept connects the two. Below: where it came from, what other concepts say about it, and every note, page and step that mentions it.
 - **One `/` menu** for every command, and **Settings › Commands and shortcuts** lists them all with the keyboard shortcuts.
 - **Flowcharts written as text.** `/flowchart Name` in a note or on a concept page, with its steps on the lines under it, builds a flowchart and draws it right there; a step can open a more detailed flowchart (the lines under it) and link to concepts. The text is the only way to edit one, and a concept its steps link lists it under Mentioned in as its text and its drawing.
-- **Memory recall** (optional, in Settings) is the first learning mode: it hides the flowchart steps you've gone longest without seeing and asks you to recall them.
+- **Memory recall** (optional, in Settings) is the first learning mode. For concepts, you choose which attributes it asks about: it shows a concept's name and those attributes, you check each answer and mark whether you knew it, and that decides when it's asked again. For flowcharts, it hides the steps you've gone longest without seeing. Up to ten due concepts are offered at a time.
 - **Dark and light** versions, chosen in Settings.
 - **Notebooks** keep separate sets of notes and files; a demo notebook ("a year of study") shows the app as someone would use it over months.
 

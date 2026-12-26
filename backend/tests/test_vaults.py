@@ -131,6 +131,15 @@ def test_a_notebook_keeps_the_attributes_its_owner_chose(client: TestClient):
     assert client.patch("/vaults/1", json={"attributes": []}).json()["attributes"] == []
 
 
+def test_a_notebook_keeps_what_recall_asks_about(client: TestClient):
+    assert client.get("/vaults").json()[0]["recall_attributes"] == []
+    client.patch("/vaults/1", json={"attributes": ["exam"]})
+    chosen = client.patch("/vaults/1", json={"recall_attributes": ["runtime", "Runtime", "in  my words"]}).json()
+    assert (chosen["recall_attributes"], chosen["attributes"]) == (["runtime", "in my words"], ["exam"])
+    assert client.patch("/vaults/1", json={"recall_attributes": ["std::vector"]}).status_code == 422
+    assert client.patch("/vaults/1", json={"recall_attributes": []}).json()["recall_attributes"] == []
+
+
 def test_attributes_describe_and_connect_a_concept_under_any_name(client: TestClient):
     heap = client.post("/concepts", json={"name": "Heap", "description": "", "concept_type": "concept"}).json()
     kahn = client.post("/concepts", json={"name": "Kahn", "description": "", "concept_type": "concept"}).json()

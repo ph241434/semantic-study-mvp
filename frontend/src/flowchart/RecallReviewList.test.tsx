@@ -65,7 +65,7 @@ describe('RecallReviewList', () => {
     vi.mocked(api.recallReviewList).mockResolvedValue([]);
     const props = { onClose: vi.fn(), onOpenFlowchart: vi.fn(), onOpenConcept: vi.fn(), onTest: vi.fn(), onRemove: vi.fn() };
     const view = render(<RecallReviewList {...props} />);
-    expect(await screen.findByText(/No flowcharts in recall yet/)).toHaveTextContent('Add to recall');
+    expect(await screen.findByText(/No flowcharts in recall yet/)).toHaveTextContent('Recall › Add this flowchart to recall');
     view.unmount();
 
     vi.mocked(api.recallReviewList).mockResolvedValue([item(1, 'Just added', { need: 1, seen_steps: 0, last_seen_at: null })]);

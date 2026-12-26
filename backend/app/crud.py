@@ -51,6 +51,7 @@ def delete_concept(db: Session, concept: models.Concept) -> None:
     )
     # Flowchart nodes keep their own label, description and edges; they only lose the link to the deleted concept.
     db.query(models.FlowNode).filter(models.FlowNode.concept_id == concept.id).update({"concept_id": None})
+    db.query(models.ConceptAnswerMemory).filter(models.ConceptAnswerMemory.concept_id == concept.id).delete()
     db.delete(concept)
     db.commit()
 

@@ -38,6 +38,8 @@ class Vault(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     # The names of the attributes a new concept starts with, chosen by the notebook's owner. None until they choose any.
     attributes = Column(JSON, nullable=True)
+    # The names of the attributes recall asks about, chosen the same way. Nothing is asked until they choose any.
+    recall_attributes = Column(JSON, nullable=True)
 
 
 class VaultScoped:
@@ -437,6 +439,22 @@ class RecallFlowchart(Base):
     id = Column(Integer, primary_key=True)
     flowchart_id = Column(Integer, ForeignKey("flowcharts.id"), nullable=False, unique=True, index=True)
     added_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class ConceptAnswerMemory(Base):
+    """How well one answer on a concept's page is known: what it says under one attribute, by the attribute's name."""
+
+    __tablename__ = "concept_answer_memory"
+    __table_args__ = (UniqueConstraint("concept_id", "attribute"),)
+
+    id = Column(Integer, primary_key=True)
+    concept_id = Column(Integer, ForeignKey("concepts.id"), nullable=False, index=True)
+    # Whatever its capitals: "Runtime" and "runtime" are one attribute.
+    attribute = Column(String(60), nullable=False)
+    last_tested_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+    review_interval_days = Column(Integer, nullable=False, default=1)
+    knew_count = Column(Integer, nullable=False, default=0)
+    missed_count = Column(Integer, nullable=False, default=0)
 
 
 class FlowNodeMemoryEvent(Base):

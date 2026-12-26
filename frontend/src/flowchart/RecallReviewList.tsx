@@ -62,7 +62,7 @@ export function RecallReviewList({ onClose, onOpenFlowchart, onOpenConcept, onTe
       <p className="recall-review-intro">The flowcharts you added to recall, ordered from most to least in need of review. A flowchart is due once none of its steps has been looked at within its review interval.</p>
       {error && <p className="flow-error" role="alert">{error}</p>}
       {!items && !error && <p className="workspace-message" role="status">Loading…</p>}
-      {items && !items.length && <p className="workspace-message">No flowcharts in recall yet. Right-click a flowchart in the sidebar and choose Add to recall.</p>}
+      {items && !items.length && <p className="workspace-message">No flowcharts in recall yet. Open one full size and choose Recall › Add this flowchart to recall.</p>}
       {studied.length > 0 && (
         <ol className="recall-review-list" aria-label="Flowcharts to review">
           {studied.map((item) => <ReviewRow key={item.flowchart_id} item={item} onOpenFlowchart={onOpenFlowchart} onOpenConcept={onOpenConcept} onTest={onTest} onRemove={remove} />)}

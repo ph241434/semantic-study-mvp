@@ -1,12 +1,14 @@
 """The demo vault looks like months of real use, stays in its own vault, and rebuilds cleanly."""
 
-from datetime import date
+from datetime import date, datetime
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app import models
+from app.database import current_vault
 from app.demo_data import DEMO_VAULT, build_demo
+from app.recall_service import concept_recall_list
 
 
 def test_the_demo_vault_is_lived_in_kept_apart_and_rebuildable(client: TestClient, db_session: Session):
@@ -56,8 +58,19 @@ def test_the_demo_vault_is_lived_in_kept_apart_and_rebuildable(client: TestClien
     assert any(text.startswith("runtime:: ") for text in texts) and any(text.startswith("how I use it:: ") for text in texts)
     assert promoted["description"].startswith("Shortest paths from one source")
 
+    # They use recall on some of them: a short list is due, most aren't.
+    token = current_vault.set(demo.id)
+    try:
+        asked = concept_recall_list(db_session, datetime(2026, 11, 4, 20, 0).astimezone())
+    finally:
+        current_vault.reset(token)
+    assert len(asked) >= 30 and 3 <= sum(1 for item in asked if item.due) <= len(asked) / 2
+    answers = db_session.query(models.ConceptAnswerMemory).count()
+    assert answers > 30
+
     # Rebuilding gives the same demo, and never touches anyone's own vault.
     assert build_demo(db_session, date(2026, 11, 4)) == first
+    assert db_session.query(models.ConceptAnswerMemory).count() == answers
     assert len(client.get("/concepts", headers=headers).json()) == len(concepts)
     assert [note["id"] for note in client.get("/notes").json()] == [mine["id"]]
     assert client.get("/concepts").json() == []

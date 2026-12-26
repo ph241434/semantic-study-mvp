@@ -99,3 +99,16 @@ def test_migration_leaves_a_freshly_created_database_alone(tmp_path: Path):
 
     assert ensure_flowchart_sort_order(engine) is False
     assert ensure_flowchart_sort_order(create_engine(f"sqlite:///{tmp_path / 'empty.db'}")) is False
+
+
+def test_notebooks_get_the_attribute_lists_they_are_missing_and_keep_the_rest(tmp_path: Path):
+    from app.migrations import ensure_notebook_attributes
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'older.db'}")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE vaults (id INTEGER PRIMARY KEY, name VARCHAR(140) NOT NULL, attributes JSON)"))
+        connection.execute(text("INSERT INTO vaults VALUES (1, 'Mine', '[\"exam\"]')"))
+    ensure_notebook_attributes(engine)
+    ensure_notebook_attributes(engine)  # nothing left to do
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT id, name, attributes, recall_attributes FROM vaults")).all() == [(1, "Mine", '["exam"]', None)]

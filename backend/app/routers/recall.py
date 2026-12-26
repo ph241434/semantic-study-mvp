@@ -5,8 +5,11 @@ from .. import schemas
 from ..database import get_db
 from ..recall_service import (
     add_flowchart,
+    concept_recall,
+    concept_recall_list,
     recall_plan,
     recommendations,
+    record_concept_result,
     record_result,
     record_views,
     remove_flowchart,
@@ -62,3 +65,25 @@ def get_recommendations(db: Session = Depends(get_db)):
 @router.get("/review-list", response_model=list[schemas.RecallReviewItem])
 def get_review_list(db: Session = Depends(get_db)):
     return review_list(db)
+
+
+@router.get("/concepts", response_model=list[schemas.ConceptRecallItem])
+def get_concepts(db: Session = Depends(get_db)):
+    return concept_recall_list(db)
+
+
+@router.get("/concepts/{concept_id}", response_model=schemas.ConceptRecall)
+def get_concept(concept_id: int, db: Session = Depends(get_db)):
+    asked = concept_recall(db, concept_id)
+    if asked is None:
+        raise HTTPException(status_code=404, detail="Concept not found")
+    return asked
+
+
+@router.post("/concepts/{concept_id}/results", status_code=status.HTTP_204_NO_CONTENT)
+def post_concept_result(concept_id: int, result_in: schemas.ConceptRecallResult, db: Session = Depends(get_db)):
+    try:
+        record_concept_result(db, concept_id, result_in.attribute, result_in.knew)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -10,8 +10,9 @@ import { RecallReviewList } from '../flowchart/RecallReviewList';
 import { needLevel } from '../flowchart/recallNeed';
 import { applyFlowchartMove, applyFolderMove, type SidebarMove } from '../flowchart/sidebarDnd';
 import { createViewStateStore, type FlowchartViewState, type FlowchartViewStateStore } from '../flowchart/viewStateStore';
-import type { Concept, FlowEdgeType, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Note, NoteBlock, NoteDetail, PromoteRequest, RecallReviewItem, Relationship } from '../types';
+import type { Concept, FlowEdgeType, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Note, NoteBlock, NoteDetail, PromoteRequest, ConceptRecallItem, RecallReviewItem, Relationship } from '../types';
 import { emitWorkspaceChange, registerHistoryContext, subscribeWorkspaceChanges } from '../workspace/history';
+import { useRecallAttributes } from '../workspace/attributeSetting';
 import { useRecallEnabled } from '../workspace/recallSetting';
 import { NotebookBar } from '../workspace/VaultSwitcher';
 import { useLineFormat, type Align } from '../notes/lineFormat';
@@ -22,6 +23,7 @@ import type { NewConcept } from '../notes/newConcept';
 import { stepLine } from '../notes/outline';
 import { ConceptHover } from '../concepts/ConceptHover';
 import { ConceptPage } from '../concepts/ConceptPage';
+import { ConceptRecall } from '../concepts/ConceptRecall';
 import { FlowchartBox } from '../concepts/FlowchartBox';
 
 type Props = {
@@ -151,6 +153,11 @@ export function FlowchartPage({
   }
   const [reviewListOpen, setReviewListOpen] = useState(false);
   const [reviewItems, setReviewItems] = useState<RecallReviewItem[]>([]);
+  /** The concepts recall can ask about, the ones due first. */
+  const [recallConcepts, setRecallConcepts] = useState<ConceptRecallItem[]>([]);
+  const recallNames = useRecallAttributes();
+  /** Concepts being tested, one after another, in place of what was open (which is still there afterwards). */
+  const [conceptTest, setConceptTest] = useState<{ ids: number[]; dueOnly: boolean } | null>(null);
 
   const currentId = path.length ? path[path.length - 1] : null;
   const live = useRef({ currentId, selection, detail, flowcharts });
@@ -254,6 +261,7 @@ export function FlowchartPage({
     setSelection(null);
     setConceptId(null);
     setRecall(null);
+    setConceptTest(null);
     setEditingNodeId(null);
   }
 
@@ -267,6 +275,7 @@ export function FlowchartPage({
     setSelection(null);
     setConceptId(null);
     setRecall(null);
+    setConceptTest(null);
     setEditingNodeId(null);
   }
 
@@ -274,6 +283,7 @@ export function FlowchartPage({
   // flowchart. Ctrl+Z (anywhere outside a text field) brings it back.
   const removeShown = useRef<() => void>(() => undefined);
   removeShown.current = () => {
+    if (conceptTest) return; // what's open is behind the test
     if (selection?.kind === 'node') { void deleteNode(selection.id).catch((err) => setError(err.message)); return; }
     if (selection?.kind === 'edge') { void deleteEdge(selection.id).catch((err) => setError(err.message)); return; }
     if (writtenOn && openNoteId === null && openConceptId === null) {
@@ -537,13 +547,28 @@ export function FlowchartPage({
   /** The flowcharts in the recall list (only ones the user added), ranked. Drives the menu, badge and sidebar tint. */
   const loadReviewItems = useCallback(() => {
     api.recallReviewList().then(setReviewItems).catch(() => undefined);
+    api.recallConcepts().then(setRecallConcepts).catch(() => undefined);
   }, []);
 
   // Recall is optional: while it is off nothing is fetched or logged, and a running test ends.
   useEffect(() => {
-    if (!recallEnabled) { setRecall(null); setRecallMenuOpen(false); setReviewListOpen(false); setReviewItems([]); return; }
+    if (!recallEnabled) { setRecall(null); setRecallMenuOpen(false); setReviewListOpen(false); setReviewItems([]); setRecallConcepts([]); setConceptTest(null); return; }
     loadReviewItems();
-  }, [recallEnabled, currentId, loadReviewItems]);
+  }, [recallEnabled, recallNames, currentId, loadReviewItems]);
+
+  useEffect(() => { setConceptTest(null); }, [currentId, openNoteId, openConceptId]);
+
+  /** The due concepts offered at once: after days away, a short list to finish rather than all of them. */
+  const dueConcepts = useMemo(() => recallConcepts.filter((item) => item.due > 0), [recallConcepts]);
+
+  function testConcepts(ids: number[], dueOnly: boolean) {
+    setRecallMenuOpen(false);
+    setRecall(null);
+    setSelection(null);
+    setConceptId(null);
+    setEditingNodeId(null);
+    setConceptTest({ ids, dueOnly });
+  }
 
   useEffect(() => {
     if (recall && recall.flowchartId !== currentId) setRecall(null);
@@ -580,6 +605,7 @@ export function FlowchartPage({
   const navigateTo = (nextPath: number[]) => {
     setOpenNoteId(null);
     setOpenConceptId(null);
+    setConceptTest(null);
     if (currentId !== null) selections.current.set(currentId, selection);
     const target = nextPath.length ? nextPath[nextPath.length - 1] : null;
     setSelection(target !== null ? selections.current.get(target) ?? null : null);
@@ -710,7 +736,7 @@ export function FlowchartPage({
     setReviewListOpen(false);
     try {
       const plan = await api.recallPlan(flowchartId);
-      if (flowchartId !== currentId) openFlowchart(flowchartId);
+      if (flowchartId !== currentId || pageOpen) openFlowchart(flowchartId);
       setSelection(null);
       setConceptId(null);
       setEditingNodeId(null);
@@ -756,8 +782,9 @@ export function FlowchartPage({
   const listedConcept = openConceptId !== null ? concepts.find((item) => item.id === openConceptId) ?? null : null;
   const loadedPage = openConceptId !== null ? conceptPages.get(openConceptId) ?? (listedConcept?.blocks ? { blocks: listedConcept.blocks, version: listedConcept.version } : null) : null;
   const conceptPage = listedConcept && loadedPage ? { ...listedConcept, ...loadedPage } : null;
-  /** A note or concept page is showing in place of the flowchart canvas. */
-  const pageOpen = noteOpen || openConceptId !== null;
+  /** A note, concept page or concept test is showing in place of the flowchart canvas. */
+  const pageOpen = noteOpen || openConceptId !== null || conceptTest !== null;
+  const dueCount = recommendations.length + Math.min(dueConcepts.length, RECALL_AT_ONCE);
   const emptyWorkspace = listLoaded && flowcharts.length === 0 && currentId === null && !pageOpen;
 
   async function handleFlowchartCreated(flowchart: Flowchart) {
@@ -882,7 +909,7 @@ export function FlowchartPage({
           ))}
         </nav> : <div className="flow-topbar-spacer" data-testid="flow-breadcrumb" />}
         <div className="flow-toolbar">
-          {pageOpen && (
+          {pageOpen && !conceptTest && (
             <div className="flow-align" role="group" aria-label="Align the line">
               {([['left', AlignLeft, 'Align left'], ['center', AlignCenter, 'Center'], ['right', AlignRight, 'Align right']] as [Align, typeof AlignLeft, string][]).map(([align, Icon, label]) => (
                 <button key={align} type="button" className="flow-icon-btn" aria-label={label} title={lineFormatTarget ? label : `${label} (click into a line first)`}
@@ -900,19 +927,23 @@ export function FlowchartPage({
               <ArrowLeft size={15} />
             </button>
           )}
-          {recallEnabled && !pageOpen && (
+          {recallEnabled && (
             <div className="flow-recall-anchor">
-              <button type="button" className="flow-tool-btn" onClick={() => setRecallMenuOpen((open) => !open)} aria-expanded={recallMenuOpen} aria-haspopup="true" title="Memory recall">
+              <button type="button" className="flow-tool-btn" onClick={() => { if (!recallMenuOpen) loadReviewItems(); setRecallMenuOpen((open) => !open); }} aria-expanded={recallMenuOpen} aria-haspopup="true" title="Memory recall">
                 <Brain size={15} /> Recall
-                {recommendations.length > 0 && <span className="flow-recall-count" aria-label={`${recommendations.length} flowcharts due for review`}>{recommendations.length}</span>}
+                {dueCount > 0 && <span className="flow-recall-count" aria-label={`${dueCount} due for review`}>{dueCount}</span>}
               </button>
               {recallMenuOpen && (
                 <RecallMenu
                   recommendations={recommendations}
+                  concept={openConceptId === null || conceptTest ? null : { canTest: recallConcepts.some((item) => item.concept_id === openConceptId), onTest: () => testConcepts([openConceptId], false) }}
+                  dueConcepts={dueConcepts}
+                  onTestConcepts={(ids) => testConcepts(ids, true)}
+                  choseAttributes={recallNames.length > 0}
                   canTest={Boolean(detail && detail.nodes.length) && !recall}
                   onTest={() => detail && void startRecall(detail.flowchart.id)}
                   onOpenReviewList={() => { setRecallMenuOpen(false); setReviewListOpen(true); }}
-                  inRecall={detail ? Boolean(recallLevels?.has(detail.flowchart.id)) : null}
+                  inRecall={detail && !pageOpen ? Boolean(recallLevels?.has(detail.flowchart.id)) : null}
                   onToggleRecall={(add) => { if (detail) void setInRecall(detail.flowchart.id, add).catch(() => undefined); }}
                   onOpenFlowchart={(id) => { setRecallMenuOpen(false); openFlowchart(id); }}
                   onOpenConcept={(id) => { setRecallMenuOpen(false); setSelection(null); setConceptId(id); }}
@@ -980,6 +1011,19 @@ export function FlowchartPage({
         />
 
         <main className="flow-stage">
+          {conceptTest && (
+            <ConceptRecall
+              conceptIds={conceptTest.ids}
+              dueOnly={conceptTest.dueOnly}
+              concepts={concepts}
+              items={itemNames}
+              onPreviewConcept={setConceptId}
+              onOpenPage={(id) => openConcept(id)}
+              onAnswered={loadReviewItems}
+              onClose={() => { setConceptTest(null); setConceptId(null); }}
+            />
+          )}
+          <div className="flow-page" hidden={conceptTest !== null}>
           {noteOpen && (noteDetail && noteDetail.id === openNoteId ? (
             <NoteEditor
               key={`${noteDetail.id}-${noteLoad}`}
@@ -1031,6 +1075,7 @@ export function FlowchartPage({
               onOpenFlowchart={openFlowchart}
             />
           ) : <p className="flow-status">Loading…</p>)}
+          </div>
           {detail && !pageOpen && (
             <FlowchartCanvas
               detail={detail}
@@ -1076,7 +1121,7 @@ export function FlowchartPage({
             />
           )}
 
-          {recall && recallCounts && (
+          {recall && recallCounts && !pageOpen && (
             <div className="flow-recall-banner" role="status" data-testid="recall-banner">
               {recall.phase === 'setup' && <>
                 <span>{recallCounts.hidden} {recallCounts.hidden === 1 ? 'step' : 'steps'} hidden. Click a step to hide or show it.</span>
@@ -1170,11 +1215,20 @@ export function FlowchartPage({
   );
 }
 
+/** How many due concepts are offered at a time. The rest come up once these are done. */
+const RECALL_AT_ONCE = 10;
+
 /**
- * The Recall button's popover: test the open flowchart, add it to (or remove it from) recall, or jump to a flowchart /
- * concept in recall that is due for review.
+ * The Recall button's popover: test the open concept or flowchart, add a flowchart to (or remove it from) recall, or
+ * go through what is due for review.
  */
-function RecallMenu({ recommendations, canTest, onTest, onOpenReviewList, inRecall, onToggleRecall, onOpenFlowchart, onOpenConcept, onClose }: {
+function RecallMenu({ concept, dueConcepts, onTestConcepts, choseAttributes, recommendations, canTest, onTest, onOpenReviewList, inRecall, onToggleRecall, onOpenFlowchart, onOpenConcept, onClose }: {
+  /** The open concept page, and whether recall has anything to ask about it; null when none is open. */
+  concept: { canTest: boolean; onTest: () => void } | null;
+  dueConcepts: ConceptRecallItem[];
+  onTestConcepts: (conceptIds: number[]) => void;
+  /** Whether any attributes are chosen for recall in Settings. */
+  choseAttributes: boolean;
   recommendations: RecallReviewItem[];
   canTest: boolean;
   onTest: () => void;
@@ -1206,16 +1260,28 @@ function RecallMenu({ recommendations, canTest, onTest, onOpenReviewList, inReca
     };
   }, []);
 
+  const offered = dueConcepts.slice(0, RECALL_AT_ONCE);
   return (
     <div ref={ref} className="flow-recall-menu" role="dialog" aria-label="Memory recall">
-      <button type="button" className="flow-btn flow-btn-primary" disabled={!canTest} onClick={onTest}>Test this flowchart</button>
+      {concept && (concept.canTest
+        ? <button type="button" className="flow-btn flow-btn-primary" onClick={concept.onTest}>Test this concept</button>
+        : choseAttributes && <p>Nothing on this page is under an attribute recall asks about (Settings › Ask about).</p>)}
+      {inRecall !== null && <button type="button" className="flow-btn flow-btn-primary" disabled={!canTest} onClick={onTest}>Test this flowchart</button>}
       {inRecall !== null && (
         <button type="button" className="flow-btn" onClick={() => onToggleRecall(!inRecall)}>
           {inRecall ? 'Remove this flowchart from recall' : 'Add this flowchart to recall'}
         </button>
       )}
-      <button type="button" className="flow-btn" onClick={onOpenReviewList}>Review list</button>
-      <h3>Due for review</h3>
+      {!choseAttributes && <p>To be asked about concepts, choose attributes in Settings › Ask about.</p>}
+      {offered.length > 0 && <>
+        <h3>Concepts due</h3>
+        <button type="button" className="flow-btn" onClick={() => onTestConcepts(offered.map((item) => item.concept_id))}>Test {offered.length === 1 ? '1 concept' : `${offered.length} concepts`}</button>
+        <ul aria-label="Concepts due">
+          {offered.map((item) => <li key={item.concept_id}><button type="button" className="flow-recall-flowchart" onClick={() => onTestConcepts([item.concept_id])}>{item.name}</button></li>)}
+        </ul>
+        {dueConcepts.length > offered.length && <p>{dueConcepts.length - offered.length} more after these.</p>}
+      </>}
+      {recommendations.length > 0 && <h3>Flowcharts due</h3>}
       {recommendations.length ? (
         <ul>
           {recommendations.map((item) => (
@@ -1229,9 +1295,10 @@ function RecallMenu({ recommendations, canTest, onTest, onOpenReviewList, inReca
             </li>
           ))}
         </ul>
-      ) : (
-        <p>Nothing is due. Flowcharts you added to recall appear here once you haven't looked at them in a while.</p>
+      ) : !offered.length && (
+        <p>Nothing is due. Concepts come back here when it's time to recall them again, and flowcharts you added to recall once you haven't looked at them in a while.</p>
       )}
+      <button type="button" className="flow-btn flow-recall-review" onClick={onOpenReviewList}>Review list</button>
     </div>
   );
 }

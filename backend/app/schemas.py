@@ -875,6 +875,39 @@ class RecallReviewItem(BaseModel):
     concepts: list[RecallConcept]
 
 
+class RecallLine(BaseModel):
+    depth: int
+    # As stored: links are [[c:<concept id>]].
+    text: str
+
+
+class RecallQuestion(BaseModel):
+    """What a concept's page says under one attribute, to be recalled."""
+
+    attribute: str
+    lines: list[RecallLine]
+    due: bool
+    last_tested_at: datetime | None
+
+
+class ConceptRecall(BaseModel):
+    concept_id: int
+    name: str
+    questions: list[RecallQuestion]
+
+
+class ConceptRecallItem(BaseModel):
+    concept_id: int
+    name: str
+    total: int
+    due: int
+
+
+class ConceptRecallResult(BaseModel):
+    attribute: str = Field(min_length=1, max_length=60)
+    knew: bool
+
+
 class ReconstructionResponse(BaseModel):
     concept: ConceptRead
     question: QuestionRead

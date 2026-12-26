@@ -83,6 +83,14 @@ export function CommandGuide({ onClose }: { onClose: () => void }) {
           [keys('Delete'), 'Moves what you are looking at to Trash.'],
         ]} />
       </section>
+      <section aria-labelledby="guide-recall">
+        <h3 id="guide-recall">Recall</h3>
+        <p>While Memory recall is on in Settings, the Recall button is at the top of every page.</p>
+        <Rows rows={[
+          [keys('Enter'), 'Checks the next answer, then marks it Knew it, and so on to the end.'],
+          [keys('Tab'), 'From Knew it to Didn’t know.'],
+        ]} />
+      </section>
       <section aria-labelledby="guide-sidebar">
         <h3 id="guide-sidebar">Sidebar</h3>
         <Rows rows={[

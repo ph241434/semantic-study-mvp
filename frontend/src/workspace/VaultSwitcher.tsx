@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import { ContextMenu, type ContextMenuItem } from '../flowchart/ContextMenu';
 import type { Vault } from '../types';
-import { startingAttributes } from './attributeSetting';
+import { recallAttributes, startingAttributes } from './attributeSetting';
 import { currentVaultId, switchVault } from './vaultSetting';
 import { WorkspaceDialog } from './WorkspaceTools';
 
@@ -29,6 +29,7 @@ function useNotebooks(reload?: () => void) {
         if (!active) return;
         setVaults(list);
         startingAttributes.set(list.find((vault) => vault.id === currentId)?.attributes ?? []);
+        recallAttributes.set(list.find((vault) => vault.id === currentId)?.recall_attributes ?? []);
         if (list.length && !list.some((vault) => vault.id === currentId)) switchVault(list[0].id, reload);
       })
       .catch(() => undefined);

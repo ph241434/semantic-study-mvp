@@ -255,12 +255,16 @@ def ensure_new_flags(engine: Engine) -> Path | None:
 
 
 def ensure_notebook_attributes(engine: Engine) -> None:
-    """``attributes`` on vaults: the ones each notebook's new concepts start with. An empty new column, so no backup."""
+    """On vaults, ``attributes`` (the ones each notebook's new concepts start with) and ``recall_attributes`` (the ones
+    recall asks about). Empty new columns, so no backup."""
     inspector = inspect(engine)
-    if "vaults" not in inspector.get_table_names() or "attributes" in {column["name"] for column in inspector.get_columns("vaults")}:
+    if "vaults" not in inspector.get_table_names():
         return
+    present = {column["name"] for column in inspector.get_columns("vaults")}
     with engine.begin() as connection:
-        connection.execute(text("ALTER TABLE vaults ADD COLUMN attributes JSON"))
+        for name in ("attributes", "recall_attributes"):
+            if name not in present:
+                connection.execute(text(f"ALTER TABLE vaults ADD COLUMN {name} JSON"))
 
 
 def rename_first_notebook(engine: Engine) -> None:

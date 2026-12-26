@@ -2,6 +2,7 @@ import { Brain, ChevronRight, CircleHelp, Keyboard, Sun, Trash2 } from 'lucide-r
 import { useState } from 'react';
 
 import { AttributeSettings } from './AttributeSettings';
+import { RecallAttributeSettings } from './RecallAttributeSettings';
 import { recallSetting, useRecallEnabled } from './recallSetting';
 import { themeSetting, useTheme } from './themeSetting';
 import { NotebookSettings } from './VaultSwitcher';
@@ -27,10 +28,11 @@ export function WorkspaceSettings({ onClose, onTrash, onHelp, onCommands }: { on
         <Brain size={18} className="workspace-setting-icon" aria-hidden="true" />
         <span className="workspace-setting-text">
           <strong>Memory recall</strong>
-          <small>Hide steps to test yourself, and get reminders for flowcharts you haven't looked at in a while. While this is on, the steps you open are logged on this computer.</small>
+          <small>Test yourself on concepts and flowcharts, and see which are due. While this is on, your answers and the steps you open are kept on this computer.</small>
         </span>
         <input type="checkbox" role="switch" checked={recallEnabled} onChange={(event) => setStorageError(!recallSetting.set(event.target.checked))} />
       </label>
+      {recallEnabled && <RecallAttributeSettings />}
       {storageError && <p role="status">This browser could not save the setting. It will reset on your next visit.</p>}
       <AttributeSettings />
       <NotebookSettings />

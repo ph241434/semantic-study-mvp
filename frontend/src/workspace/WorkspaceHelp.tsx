@@ -68,7 +68,8 @@ export function WorkspaceHelp({ onClose }: { onClose: () => void }) {
       </section>
       <section aria-labelledby="help-recall">
         <h3 id="help-recall">Memory Recall (optional)</h3>
-        <p>Turn on Memory recall in Settings to test yourself. Recall hides the steps you have gone longest without seeing; recall each one, click it to check, and mark whether you knew it. Nothing is tracked for review until you add it: right-click a flowchart and choose Add to recall. Added flowcharts get a faint green, yellow or red tint in the sidebar by how badly they need revisiting, and Recall › Review list ranks them from most to least in need of review, even ones that are not due yet.</p>
+        <p>Turn on Memory recall in Settings, and under Ask about tick the attributes to test yourself on. The Recall button then tests a concept: its name and those attributes, with the answers left out. Say each one to yourself, press Check, and mark whether you knew it. One you missed comes back the next day; one you knew waits longer each time. Recall offers up to ten due concepts at a time, so days away don't pile up, and Test this concept, on a concept's page, asks about all of it.</p>
+        <p>Flowcharts are tested by hiding the steps you have gone longest without seeing: recall each one, click it to check, and mark whether you knew it. To be told when one is due, open it full size and choose Recall › Add this flowchart to recall. Recall › Review list ranks the ones you added from most to least in need of review.</p>
       </section>
       <footer className="workspace-help-footer">
         <label><input type="checkbox" checked={showOnStartup} onChange={(event) => setShowOnStartup(event.target.checked)} />Show Help on startup</label>

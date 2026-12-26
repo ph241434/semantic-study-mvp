@@ -2,11 +2,11 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../api/client', () => ({ api: { vaults: vi.fn(), concepts: vi.fn(), setAttributes: vi.fn() } }));
+vi.mock('../api/client', () => ({ api: { vaults: vi.fn(), concepts: vi.fn(), setAttributes: vi.fn(), setRecallAttributes: vi.fn() } }));
 
 import { api } from '../api/client';
 import type { Concept } from '../types';
-import { startingAttributes } from './attributeSetting';
+import { recallAttributes, startingAttributes } from './attributeSetting';
 import { RECALL_STORAGE_KEY, recallSetting } from './recallSetting';
 import { THEME_STORAGE_KEY, themeSetting } from './themeSetting';
 import { WorkspaceSettings } from './WorkspaceSettings';
@@ -15,6 +15,8 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.removeItem(RECAL
 
 beforeEach(() => {
   startingAttributes.set([]);
+  recallAttributes.set([]);
+  vi.mocked(api.setRecallAttributes).mockReset().mockResolvedValue({ id: 1, name: 'Study', sort_order: 0 });
   vi.mocked(api.vaults).mockResolvedValue([{ id: 1, name: 'Study', sort_order: 0, attributes: [] }]);
   vi.mocked(api.concepts).mockResolvedValue([{ id: 1, name: 'Heap', attributes: [{ label: 'exam', value: 'likely' }] } as Concept]);
   vi.mocked(api.setAttributes).mockReset().mockResolvedValue({ id: 1, name: 'Study', sort_order: 0 });
@@ -58,6 +60,32 @@ describe('Settings', () => {
 
     recallSetting.reload(); // as a fresh page load would
     expect(recallSetting.get()).toBe(true);
+  });
+
+  it('lists the notebook’s attributes to be asked about while recall is on, and saves each tick', async () => {
+    vi.mocked(api.vaults).mockResolvedValue([{ id: 1, name: 'Study', sort_order: 0, attributes: ['question'], recall_attributes: ['old one'] }]);
+    render(<WorkspaceSettings onClose={vi.fn()} />);
+    expect(screen.queryByRole('group', { name: 'Ask about' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: /Memory recall/ }));
+
+    const group = screen.getByRole('group', { name: 'Ask about' });
+    const exam = await screen.findByRole('checkbox', { name: 'exam' });
+    await screen.findByRole('checkbox', { name: 'question' });
+    expect([...group.querySelectorAll('label')].map((label) => label.textContent)).toEqual(['question', 'exam', 'old one']);
+    expect(exam).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'old one' })).toBeChecked();
+
+    await act(async () => { fireEvent.click(exam); });
+    expect(api.setRecallAttributes).toHaveBeenLastCalledWith(1, ['old one', 'exam']);
+    expect(exam).toBeChecked();
+    await act(async () => { fireEvent.click(screen.getByRole('checkbox', { name: 'old one' })); });
+    expect(api.setRecallAttributes).toHaveBeenLastCalledWith(1, ['exam']);
+
+    vi.mocked(api.setRecallAttributes).mockRejectedValueOnce(new Error('Could not reach the local API'));
+    await act(async () => { fireEvent.click(screen.getByRole('checkbox', { name: 'question' })); });
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not reach the local API');
+    expect(screen.getByRole('checkbox', { name: 'question' })).not.toBeChecked(); // shows what is really saved
+    expect(recallAttributes.get()).toEqual(['exam']);
   });
 
   it('is dark until the light version is turned on, and remembers it', () => {

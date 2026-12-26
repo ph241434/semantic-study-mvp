@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Concept, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Relationship } from '../types';
+import type { Concept, FlowNode, Flowchart, FlowchartDetail, KnowledgeEntry, Note, Relationship } from '../types';
 
 // The real canvas needs browser layout APIs; here it only reports what it was asked to draw and counts its renders.
 const canvasRenders = vi.hoisted(() => ({ count: 0 }));
@@ -105,6 +105,9 @@ vi.mock('../api/client', () => ({
     recordRecallResult: vi.fn(),
     recallRecommendations: vi.fn(),
     recallReviewList: vi.fn(),
+    recallConcepts: vi.fn(),
+    conceptRecall: vi.fn(),
+    recordConceptRecall: vi.fn(),
     notes: vi.fn(),
     note: vi.fn(),
     createNote: vi.fn(),
@@ -132,6 +135,7 @@ import { buildFolderTree } from '../flowchart/FlowNavigator';
 import { createViewStateStore } from '../flowchart/viewStateStore';
 import { FlowchartPage, NOTES_PAGE, pickInitialFlowchart, timedName } from './FlowchartPage';
 import { emitWorkspaceChange, subscribeWorkspaceChanges } from '../workspace/history';
+import { recallAttributes } from '../workspace/attributeSetting';
 import { recallSetting } from '../workspace/recallSetting';
 
 const aesGcm: Concept = concept(1, 'AES-GCM', 'Authenticated encryption mode.');
@@ -1022,6 +1026,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
         { flowchart_id: 3, name: 'Loose notes', need: 0.8, due: true, due_steps: 1, seen_steps: 1, total_steps: 1, last_seen_at: '2026-10-01T00:00:00Z', concepts: [{ id: 2, name: 'Nonce' }] },
         { flowchart_id: 1, name: 'Gmail Encryption System', need: 0.1, due: false, due_steps: 0, seen_steps: 4, total_steps: 4, last_seen_at: '2026-11-03T00:00:00Z', concepts: [] },
       ]);
+      vi.mocked(api.recallConcepts).mockResolvedValue([]);
       vi.mocked(api.addToRecall).mockResolvedValue(undefined);
       vi.mocked(api.removeFromRecall).mockResolvedValue(undefined);
       vi.mocked(api.recallPlan).mockResolvedValue({ flowchart_id: 1, hidden_node_ids: [11, 12], nodes: [] });
@@ -1046,7 +1051,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       recallSetting.set(true);
       await openPage();
       const button = await screen.findByRole('button', { name: /Recall/ });
-      await waitFor(() => expect(within(button).getByLabelText('1 flowcharts due for review')).toBeInTheDocument());
+      await waitFor(() => expect(within(button).getByLabelText('1 due for review')).toBeInTheDocument());
       const sidebarRow = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
       expect(sidebarRow('Gmail Encryption System')).toHaveClass('flow-nav-recall-low');
       expect(sidebarRow('Encryption Process')).not.toHaveClass('flow-nav-recall'); // never added: no tint at all
@@ -1147,6 +1152,64 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(screen.queryByRole('dialog', { name: 'Review list' })).not.toBeInTheDocument();
       await waitFor(() => expect(recallState('AES-GCM encrypt')).toBe('hidden'));
       expect(banner()).toHaveTextContent('1 step hidden');
+    });
+
+    it('tests due concepts from a note, ten at a time, and leaves the note as it was', async () => {
+      const note = { id: 5, name: 'Lecture', folder_id: null, sort_order: 0, created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z', journal_date: null } as Note;
+      vi.mocked(api.notes).mockResolvedValue([note]);
+      vi.mocked(api.note).mockResolvedValue({ ...note, blocks: [{ id: 'a', text: 'Something I wrote', depth: 0, collapsed: false, style: 'text' }] } as never);
+      vi.mocked(api.recallConcepts).mockResolvedValue([
+        ...Array.from({ length: 12 }, (_, index) => ({ concept_id: 100 + index, name: `Idea ${index + 1}`, total: 2, due: 1 })),
+        { concept_id: 200, name: 'Known', total: 1, due: 0 },
+      ]);
+      vi.mocked(api.conceptRecall).mockImplementation(async (id) => ({ concept_id: id, name: `Idea ${id - 99}`, questions: [{ attribute: 'runtime', lines: [{ depth: 0, text: 'fast' }], due: true, last_tested_at: null }] }));
+      vi.mocked(api.recordConceptRecall).mockResolvedValue(undefined);
+      vi.mocked(api.trashNote).mockClear();
+      recallSetting.set(true);
+      vi.mocked(api.vaults).mockResolvedValueOnce([{ id: 1, name: 'Study', sort_order: 0, recall_attributes: ['runtime'] }]);
+      await openPage();
+      fireEvent.click(screen.getByRole('tab', { name: /Journal/ }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Lecture' }));
+      const line = await screen.findByText('Something I wrote');
+
+      const button = screen.getByRole('button', { name: /Recall/ });
+      expect(recallAttributes.get()).toEqual(['runtime']); // read with the notebook
+      expect(within(button).getByLabelText('11 due for review')).toBeInTheDocument(); // ten concepts and a flowchart
+      fireEvent.click(button);
+      const menu = screen.getByRole('dialog', { name: 'Memory recall' });
+      expect(within(menu).queryByRole('button', { name: 'Test this flowchart' })).not.toBeInTheDocument(); // none is showing
+      expect(within(menu).getByRole('list', { name: 'Concepts due' }).children).toHaveLength(10);
+      expect(menu).toHaveTextContent('2 more after these.');
+      fireEvent.click(within(menu).getByRole('button', { name: 'Test 10 concepts' }));
+
+      const test = await screen.findByTestId('concept-recall');
+      expect(await within(test).findByRole('heading', { name: 'Idea 1' })).toBeInTheDocument();
+      expect(test).toHaveTextContent('Concept 1 of 10. 1 left.');
+      expect(line).not.toBeVisible();
+      fireEvent.keyDown(window, { key: 'Delete' }); // never the note behind it
+      expect(api.trashNote).not.toHaveBeenCalled();
+
+      fireEvent.click(within(test).getByRole('button', { name: 'End' }));
+      expect(screen.queryByTestId('concept-recall')).not.toBeInTheDocument();
+      expect(line).toBeVisible();
+      expect(line).toBeInTheDocument();
+      recallAttributes.set([]);
+    });
+
+    it('opens a flowchart test from a note, over the flowchart that was open before it', async () => {
+      const note = { id: 5, name: 'Lecture', folder_id: null, sort_order: 0, created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z', journal_date: null } as Note;
+      vi.mocked(api.notes).mockResolvedValue([note]);
+      vi.mocked(api.note).mockResolvedValue({ ...note, blocks: [] } as never);
+      recallSetting.set(true);
+      await openPage(); // flowchart 1
+      fireEvent.click(screen.getByRole('tab', { name: /Journal/ }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Lecture' }));
+      await screen.findByTestId('note-editor');
+      fireEvent.click(screen.getByRole('button', { name: /Recall/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Review list' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Test Gmail Encryption System' }));
+      await waitFor(() => expect(canvas()).toHaveAttribute('data-flowchart-id', '1'));
+      expect(await screen.findByTestId('recall-banner')).toBeInTheDocument();
     });
 
     it('turning the setting off ends a running test', async () => {

@@ -1,8 +1,11 @@
-"""Optional memory recall for flowchart steps.
+"""Optional memory recall, for flowchart steps and for what concept pages say.
 
 Looking at a step resets how long ago it was seen; testing it also changes how long it is expected to stay
 remembered (its interval). A step is "due" once more than one interval has passed since it was last seen, and a
 flowchart is recommended for review once every one of its steps is due.
+
+A concept is asked about by the attributes the notebook's owner chose for recall (Settings): "runtime" on its page is
+the question, what's written there the answer. Each answer has its own interval, in whole days.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -11,6 +14,8 @@ from math import inf
 from sqlalchemy.orm import Session
 
 from . import models, schemas
+from .concept_service import flowchart_name, parse_attribute
+from .database import current_vault
 from .scheduler import _as_aware, calculate_review_interval_days
 
 
@@ -212,3 +217,119 @@ def recommendations(db: Session, now: datetime | None = None) -> list[schemas.Re
         schemas.RecallRecommendation(flowchart_id=item.flowchart_id, name=item.name, last_seen_at=item.last_seen_at, concepts=item.concepts)
         for item in due
     ]
+
+
+# --- concepts: what their pages say under the attributes chosen for recall ----------------------------------------------
+
+
+def _key(attribute: str) -> str:
+    return " ".join(attribute.replace("_", " ").split()).casefold()
+
+
+def page_answers(blocks: list[dict], chosen: set[str]) -> list[tuple[str, list[tuple[int, str]]]]:
+    """(name, [(depth, line)]) for each chosen attribute with something written in it, in the page's order.
+
+    An answer is what follows the name plus the ordinary lines indented under it; the same attribute written twice is
+    one answer. Attributes and flowcharts under it are their own things, so they aren't part of it.
+    """
+    found: dict[str, tuple[str, list[tuple[int, str]]]] = {}
+    # The attributes and flowcharts the current line is indented under: (depth, its answer or None, is a flowchart).
+    above: list[tuple[int, list[tuple[int, str]] | None, bool]] = []
+    for item in blocks or []:
+        depth, line = item.get("depth", 0), item.get("text", "") or ""
+        while above and depth <= above[-1][0]:
+            above.pop()
+        if above and above[-1][2]:
+            continue
+        attribute = parse_attribute(line)
+        if flowchart_name(line) is not None:
+            above.append((depth, None, True))
+        elif attribute:
+            name, value = attribute
+            answer = found.setdefault(_key(name), (name.replace("_", " "), []))[1] if _key(name) in chosen else None
+            if answer is not None and value:
+                answer.append((0, value))
+            above.append((depth, answer, False))
+        elif above and above[-1][1] is not None and line.strip():
+            above[-1][1].append((depth - above[-1][0], line))
+    return [(name, answer) for name, answer in found.values() if answer]
+
+
+def _chosen(db: Session) -> set[str]:
+    vault = db.get(models.Vault, current_vault.get())
+    return {_key(name) for name in (vault.recall_attributes or [])} if vault else set()
+
+
+def _days_since(then: datetime, now: datetime) -> int:
+    """Whole days on this computer's calendar: something tested yesterday evening is a day old this morning."""
+    return (_as_aware(now).astimezone().date() - _as_aware(then).astimezone().date()).days
+
+
+def _questions(concept: models.Concept, chosen: set[str], memories: dict[str, models.ConceptAnswerMemory], now: datetime) -> list[schemas.RecallQuestion]:
+    questions = []
+    for name, lines in page_answers(concept.blocks, chosen):
+        memory = memories.get(_key(name))
+        # Not asked on the day the concept is written: there is nothing to recall yet.
+        due = _days_since(memory.last_tested_at, now) >= memory.review_interval_days if memory else _days_since(concept.created_at, now) >= 1
+        questions.append(schemas.RecallQuestion(
+            attribute=name, lines=[schemas.RecallLine(depth=depth, text=text) for depth, text in lines],
+            due=due, last_tested_at=memory.last_tested_at if memory else None,
+        ))
+    return questions
+
+
+def concept_recall(db: Session, concept_id: int, now: datetime | None = None) -> schemas.ConceptRecall | None:
+    """What recall asks about one concept, with the answers its page gives now."""
+    concept = db.query(models.Concept).filter(models.Concept.id == concept_id).first()
+    if concept is None:
+        return None
+    memories = {row.attribute: row for row in db.query(models.ConceptAnswerMemory).filter(models.ConceptAnswerMemory.concept_id == concept_id)}
+    return schemas.ConceptRecall(concept_id=concept.id, name=concept.name, questions=_questions(concept, _chosen(db), memories, now or utc_now()))
+
+
+def concept_recall_list(db: Session, now: datetime | None = None) -> list[schemas.ConceptRecallItem]:
+    """Every concept recall can ask about. First the ones with answers due: the longest overdue for their interval,
+    then the ones never asked about, oldest first."""
+    chosen = _chosen(db)
+    if not chosen:
+        return []
+    now = now or utc_now()
+    memories: dict[int, dict[str, models.ConceptAnswerMemory]] = {}
+    for row in db.query(models.ConceptAnswerMemory):
+        memories.setdefault(row.concept_id, {})[row.attribute] = row
+    ranked = []
+    for concept in db.query(models.Concept):
+        known = memories.get(concept.id, {})
+        questions = _questions(concept, chosen, known, now)
+        if not questions:
+            continue
+        overdue = max((_days_since(known[_key(item.attribute)].last_tested_at, now) / known[_key(item.attribute)].review_interval_days
+                       for item in questions if item.due and _key(item.attribute) in known), default=0)
+        due = sum(1 for item in questions if item.due)
+        item = schemas.ConceptRecallItem(concept_id=concept.id, name=concept.name, total=len(questions), due=due)
+        ranked.append(((not due, -overdue, _as_aware(concept.created_at), concept.id), item))
+    return [item for _rank, item in sorted(ranked, key=lambda pair: pair[0])]
+
+
+def record_concept_result(db: Session, concept_id: int, attribute: str, knew: bool, now: datetime | None = None) -> None:
+    now = now or utc_now()
+    asked = concept_recall(db, concept_id, now)
+    key = _key(attribute)
+    if asked is None or not any(_key(item.attribute) == key for item in asked.questions):
+        raise ValueError("This concept has no answer to recall under that attribute")
+    memory = db.query(models.ConceptAnswerMemory).filter_by(concept_id=concept_id, attribute=key).first()
+    early = memory is not None and _days_since(memory.last_tested_at, now) < memory.review_interval_days
+    if memory is None:
+        memory = models.ConceptAnswerMemory(concept_id=concept_id, attribute=key, review_interval_days=1, knew_count=0, missed_count=0)
+        db.add(memory)
+    if knew:
+        memory.knew_count += 1
+    else:
+        memory.missed_count += 1
+    # Known again before it was due says little about how long it lasts, so the interval stays as it is.
+    if not (knew and early):
+        memory.review_interval_days = calculate_review_interval_days(
+            memory.review_interval_days, "GOOD" if knew else "AGAIN", memory.knew_count / (memory.knew_count + memory.missed_count),
+        )
+    memory.last_tested_at = now
+    db.commit()

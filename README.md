@@ -1,14 +1,14 @@
 # Semantic Study
 
-Semantic Study is a local-first study app. You write notes the way you normally would, the concepts in them become linked pages of their own, and the app files everything into a simple folder structure by what it shares. From there, the same notes and concepts can be seen in different visual forms and practised with different learning modes.
+Semantic Study is a local-first study app. You write notes the way you normally would, and the concepts in them become linked pages of their own, filed in simple folders by what they connect to. From there, the same notes and concepts can be seen in different visual forms and practised with different learning modes.
 
 ## Project Statement
 
 **The goal is a bare-bones, simple structure** — a journal, folders, and concept pages, with as few popups and controls as possible — that carries:
 
 1. **Different visual representations of notes.** The same material can be read as a written note, a concept page, or a flowchart of steps, and more views can be added on the same data.
-2. **An interaction system between notes and the concepts in them.** Writing `[[Heap]]` or `/link` in a note links a concept; `/new` and `/add` send lines into concept pages; lines like `/question: …` or `/uses: [[Heap]]` give a concept attributes and connections, named by whoever writes them. Concepts show every note and step that mentions them, and notes are filed by the concepts they share.
-3. **Learning devices for systems and processes.** Once notes, concepts and their relationships are in place, the app turns them into ways of learning a system or process intuitively, through separate learning-method modes (recall of flowchart steps is the first).
+2. **An interaction system between notes and the concepts in them.** Writing `[[Heap]]` or `/link` in a note links a concept; `/new` and `/add` send lines into concept pages; lines like `/question: …` or `/uses: [[Heap]]` give a concept attributes and connections, named by whoever writes them. A concept's page shows every note, page and step that mentions it, and new concepts are filed near the ones they connect to.
+3. **Learning devices for systems and processes.** Once notes, concepts and their relationships are in place, the app turns them into ways of learning a system or process intuitively, through separate learning-method modes. The first is recall: testing yourself on the attributes you chose for your concepts, and on the steps of a flowchart.
 
 Everything else is kept out of the way: plain indicators, no glow or motion, and nothing on screen that doesn't do something.
 
@@ -37,11 +37,11 @@ Where the project is now, in the order things were built:
 ```text
 Journal   = every note, by date (your rough drafts, one per subject)
 Files     = folders of concept pages, and nothing else
-Concepts  = shared pages linked from notes, pages and flowchart steps, with typed relationships
+Concepts  = shared pages linked from notes, pages and flowchart steps, with attributes and connections you name
 Modes     = ways of learning from all of the above (recall today; more to come)
 ```
 
-`KnowledgeEntry` rows make up the folder tree; a concept file points at a `Concept` rather than copying it, so one concept can appear in many places. `Note` rows hold the journal (with `folder_id` for where a note is filed); `Flowchart`, `FlowNode` and `FlowEdge` hold processes; `Relationship` rows connect concepts and are kept in step with the `/uses [[…]]` lines on concept pages.
+`KnowledgeEntry` rows make up the folder tree; a concept file points at a `Concept` rather than copying it, so one concept can appear in many places. `Note` rows hold the journal; `Flowchart`, `FlowNode` and `FlowEdge` hold processes; `Relationship` rows connect concepts and are kept in step with the attribute lines that link a concept (`/uses: [[Heap]]`) on concept pages. `ConceptAnswerMemory` and `FlowNodeMemory` rows hold when each concept answer and flowchart step was last recalled.
 
 ## Project Structure
 
@@ -191,11 +191,11 @@ PATCH  /relationships/{id}
 DELETE /relationships/{id}
 ```
 
-The backend also has notes (`/notes`, `/journal/today`, `/notes/{id}/promote`, `/notes/{id}/place`), flowcharts, notebooks (`/vaults`), search, trash and undo (`/workspace/…`) APIs. Earlier study, question and graph APIs remain from the first prototype.
+The backend also has notes (`/notes`, `/journal/today`, `/notes/{id}/promote`), flowcharts, recall (`/recall/…`), notebooks (`/vaults`), search, trash and undo (`/workspace/…`) APIs. Earlier study, question and graph APIs remain from the first prototype.
 
 ## Demo Notebook
 
-A second notebook, "Demo notebook · a year of study", shows the app as someone would use it: about a year of journal notes, subject notes, concept pages, flowcharts written as text and recall history. Rebuild it (it only ever touches the demo notebook) from `backend`:
+A separate notebook, "Demo notebook · a year of study", shows the app as someone would use it: about a year of journal notes, subject notes, concept pages, flowcharts written as text and recall history. Rebuild it (it only ever touches the demo notebook) from `backend`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.demo_data

@@ -74,7 +74,11 @@ def move_flowchart(flowchart_id: int, move_in: schemas.FlowchartMove, db: Sessio
 
 @router.delete("/flowcharts/{flowchart_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_flowchart(flowchart_id: int, db: Session = Depends(get_db)):
-    service.delete_flowchart(db, _flowchart_or_404(db, flowchart_id))
+    flowchart = _flowchart_or_404(db, flowchart_id)
+    if flowchart.concept_id is not None or flowchart.note_id is not None:
+        # Its text would only build it again.
+        raise HTTPException(status_code=409, detail=f"“{flowchart.name}” is written as text. Delete its lines there to remove it.")
+    service.delete_flowchart(db, flowchart)
     return None
 
 

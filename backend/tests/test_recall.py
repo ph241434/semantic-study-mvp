@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app import models, schemas
 from app.crud import create_concept
-from app.recall_service import add_flowchart, recall_plan, recommendations, record_result, record_views, review_list
+from app.recall_service import add_flowchart, concept_recall, concept_recall_list, recall_plan, recommendations, record_concept_result, record_result, record_views, review_list
 
 
 NOW = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
@@ -217,3 +217,122 @@ def test_review_list_endpoint(client: TestClient):
         "flowchart_id": chart["id"], "name": "Chart", "need": 1.0, "due": False, "due_steps": 1,
         "seen_steps": 0, "total_steps": 1, "last_seen_at": None, "concepts": [],
     }
+
+
+# --- concepts -----------------------------------------------------------------------------------------------------------
+
+NOON = datetime(2026, 11, 10, 12, 0).astimezone()  # midday here, so a day either way is a day on this calendar
+
+
+def make_page(client: TestClient, db: Session, name: str, lines: list[str], created: datetime = NOON - timedelta(days=30)) -> int:
+    """A concept page; a line's leading tabs are its depth."""
+    blocks = [{"id": f"b{index}", "text": line.lstrip("\t"), "depth": len(line) - len(line.lstrip("\t")), "collapsed": False, "style": "text"} for index, line in enumerate(lines)]
+    response = client.post("/workspace/concepts", json={"name": name, "blocks": blocks})
+    assert response.status_code == 201, response.text
+    db.query(models.Concept).filter_by(id=response.json()["id"]).update({"created_at": created})
+    db.commit()
+    return response.json()["id"]
+
+
+def ask_about(client: TestClient, *names: str) -> None:
+    client.get("/vaults")  # the first notebook is made on demand
+    assert client.patch("/vaults/1", json={"recall_attributes": list(names)}).json()["recall_attributes"] == list(names)
+
+
+def due(db: Session, concept_id: int, now: datetime) -> dict[str, bool]:
+    return {item.attribute: item.due for item in concept_recall(db, concept_id, now).questions}
+
+
+def test_recall_asks_only_about_the_attributes_chosen_for_it(client: TestClient, db_session: Session):
+    bfs = make_page(client, db_session, "BFS", [
+        "Explores level by level", "Runtime:: $O(V + E)$", "\tbecause every edge is looked at once", "watch out::", "exam:: always",
+        "in my words:: Rings in a pond", "\texam:: likely", "\t\tasked in 2024", "\tspreading out",
+        "watch out:: Mark a node when you add it", "flowchart:: How it runs", "\truntime:: not an answer",
+    ])
+    empty = make_page(client, db_session, "Heap", ["watch out::"])
+
+    assert client.get("/recall/concepts").json() == []  # nothing is asked until some are chosen
+    assert client.get(f"/recall/concepts/{bfs}").json()["questions"] == []
+
+    ask_about(client, "in my words", "runtime", "watch out")
+    asked = client.get(f"/recall/concepts/{bfs}").json()
+    assert asked["name"] == "BFS"
+    assert [(item["attribute"], [(line["depth"], line["text"]) for line in item["lines"]]) for item in asked["questions"]] == [
+        ("Runtime", [(0, "$O(V + E)$"), (1, "because every edge is looked at once")]),
+        ("watch out", [(0, "Mark a node when you add it")]),
+        ("in my words", [(0, "Rings in a pond"), (1, "spreading out")]),
+    ]
+    # A name with nothing written under it isn't a question.
+    assert [item["concept_id"] for item in client.get("/recall/concepts").json()] == [bfs]
+    assert client.get(f"/recall/concepts/{empty}").json()["questions"] == []
+    assert client.get("/recall/concepts/9999").status_code == 404
+
+
+def test_an_answer_is_due_again_after_its_own_interval(client: TestClient, db_session: Session):
+    ask_about(client, "runtime", "exam")
+    page = make_page(client, db_session, "BFS", ["runtime:: $O(V + E)$", "exam:: always"], created=NOON)
+    assert due(db_session, page, NOON + timedelta(hours=2)) == {"runtime": False, "exam": False}  # written today
+    assert due(db_session, page, NOON + timedelta(days=1)) == {"runtime": True, "exam": True}
+
+    record_concept_result(db_session, page, "Runtime", True, NOON + timedelta(days=1))
+    record_concept_result(db_session, page, "exam", False, NOON + timedelta(days=1))
+    assert due(db_session, page, NOON + timedelta(days=1)) == {"runtime": False, "exam": False}
+    # Missed comes back the next day, even a little earlier in it; known waits longer.
+    assert due(db_session, page, NOON + timedelta(days=2, hours=-3)) == {"runtime": False, "exam": True}
+    assert due(db_session, page, NOON + timedelta(days=3)) == {"runtime": True, "exam": True}
+
+
+def test_testing_again_early_does_not_stretch_the_interval(client: TestClient, db_session: Session):
+    ask_about(client, "runtime")
+    page = make_page(client, db_session, "BFS", ["runtime:: $O(V + E)$"])
+    for _again in range(5):
+        record_concept_result(db_session, page, "runtime", True, NOON)
+    row = db_session.query(models.ConceptAnswerMemory).one()
+    assert (row.review_interval_days, row.knew_count) == (2, 5)
+    record_concept_result(db_session, page, "runtime", True, NOON + timedelta(days=2))
+    assert row.review_interval_days == 4
+    record_concept_result(db_session, page, "runtime", False, NOON + timedelta(days=3))
+    assert row.review_interval_days == 1
+
+
+def test_the_longest_overdue_come_first_and_new_ones_after(client: TestClient, db_session: Session):
+    ask_about(client, "runtime")
+    pages = {name: make_page(client, db_session, name, ["runtime:: fast"], created=NOON - timedelta(days=age)) for name, age in (("Newer", 5), ("Older", 9), ("Known", 20), ("Slipping", 20), ("Late", 20))}
+    record_concept_result(db_session, pages["Known"], "runtime", True, NOON)
+    record_concept_result(db_session, pages["Slipping"], "runtime", True, NOON - timedelta(days=3))
+    record_concept_result(db_session, pages["Late"], "runtime", True, NOON - timedelta(days=9))
+
+    listed = concept_recall_list(db_session, NOON)
+    assert [(item.name, item.due) for item in listed] == [("Late", 1), ("Slipping", 1), ("Older", 1), ("Newer", 1), ("Known", 0)]
+
+
+def test_concept_answers_are_saved_outside_undo_and_leave_with_the_concept(client: TestClient, db_session: Session):
+    ask_about(client, "runtime")
+    page = make_page(client, db_session, "BFS", ["runtime:: fast", "exam:: always"])
+    actions = db_session.query(models.WorkspaceAction).count()
+    headers = {"X-Workspace-Session": "tab"}
+    assert client.post(f"/recall/concepts/{page}/results", json={"attribute": "RUNTIME", "knew": True}, headers=headers).status_code == 204
+    assert client.post(f"/recall/concepts/{page}/results", json={"attribute": "exam", "knew": True}).status_code == 404  # not chosen
+    assert client.post("/recall/concepts/9999/results", json={"attribute": "runtime", "knew": True}).status_code == 404
+    assert db_session.query(models.WorkspaceAction).count() == actions
+
+    # In Trash it isn't asked about; restored, it keeps what was learned.
+    batch = client.delete(f"/workspace/concepts/{page}")
+    assert batch.status_code == 204
+    assert client.get("/recall/concepts").json() == []
+    assert client.post(f"/workspace/trash/{client.get('/workspace/trash').json()[0]['id']}/restore").status_code == 200
+    assert client.get(f"/recall/concepts/{page}").json()["questions"][0]["last_tested_at"]
+
+    assert client.delete(f"/concepts/{page}").status_code == 204
+    if db_session.query(models.Concept).execution_options(include_deleted=True).filter_by(id=page).first() is None:
+        assert db_session.query(models.ConceptAnswerMemory).count() == 0
+
+
+def test_each_notebook_chooses_its_own(client: TestClient, db_session: Session):
+    ask_about(client, "runtime")
+    other = client.post("/vaults", json={"name": "Biology"}).json()
+    assert other["recall_attributes"] == []
+    headers = {"X-Vault": str(other["id"])}
+    client.post("/workspace/concepts", json={"name": "Cell", "blocks": [{"id": "a", "text": "runtime:: n/a", "depth": 0, "collapsed": False}]}, headers=headers)
+    assert client.get("/recall/concepts", headers=headers).json() == []
+    assert client.get("/recall/concepts").json() == []  # nor is another notebook's concept in this one

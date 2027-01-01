@@ -45,7 +45,7 @@ function FlowEdgeViewImpl({ id, sourceX, sourceY, targetX, targetY, markerEnd, d
         markerEnd={markerEnd}
         interactionWidth={16}
         style={{
-          stroke: selected ? '#ffffff' : data.color,
+          stroke: selected ? 'var(--g-ff)' : data.color,
           strokeWidth: selected ? 2.6 : 1.8,
           strokeDasharray: data.dashed ? '6 5' : undefined,
         }}

@@ -6,7 +6,7 @@ from . import models
 
 
 def seed_database(db: Session) -> None:
-    if db.query(models.Concept).execution_options(include_deleted=True).count() > 0:
+    if db.query(models.Concept).execution_options(include_deleted=True, all_vaults=True).count() > 0:
         return
 
     now = datetime.now(timezone.utc)
@@ -90,6 +90,10 @@ def seed_database(db: Session) -> None:
     _seed_knowledge_tree(db, concepts)
 
     db.commit()
+
+    from .concept_service import backfill_pages
+
+    backfill_pages(db)
 
 
 def _seed_knowledge_tree(db: Session, concepts: dict[str, models.Concept]) -> None:

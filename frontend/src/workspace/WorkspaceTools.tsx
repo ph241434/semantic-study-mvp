@@ -1,9 +1,10 @@
-import { CircleHelp, FileText, Folder, Network, NotebookText, Redo2, RotateCcw, Search, Settings, Trash2, Undo2, X } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { BookOpen, Folder, Network, NotebookText, Redo2, RotateCcw, Search, Settings, Trash2, Undo2, Workflow, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 
 import { api } from '../api/client';
 import type { TrashItem, WorkspaceSearchResult } from '../types';
 import { historyStore, replayHistory } from './history';
+import { SEARCH_SHORTCUT } from './shortcuts';
 
 export function WorkspaceDialog({ title, onClose, children, restoreFocus, initialFocus, className = '' }: { title: string; onClose: () => void; children: ReactNode; restoreFocus?: () => boolean; initialFocus?: RefObject<HTMLElement | null>; className?: string }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -43,7 +44,9 @@ export function WorkspaceDialog({ title, onClose, children, restoreFocus, initia
   );
 }
 
-export function WorkspaceToolbar({ onSearch, onTrash, onHelp, onSettings }: { onSearch: () => void; onTrash: () => void; onHelp?: () => void; onSettings?: () => void }) {
+
+/** Search, undo and redo, and Settings (which holds Trash and Help). */
+export function WorkspaceToolbar({ onSearch, onSettings }: { onSearch: () => void; onSettings?: () => void }) {
   const state = useSyncExternalStore(historyStore.subscribe, historyStore.getSnapshot);
   const callbacks = useRef({ onSearch });
   callbacks.current = { onSearch };
@@ -56,6 +59,8 @@ export function WorkspaceToolbar({ onSearch, onTrash, onHelp, onSettings }: { on
       const redo = event.key.toLowerCase() === 'y' || (event.key.toLowerCase() === 'z' && event.shiftKey);
       if (redo || event.key.toLowerCase() === 'z') {
         event.preventDefault();
+        const { busy, pendingEdits } = historyStore.getSnapshot();
+        if (event.repeat && (busy || pendingEdits)) return; // keys held down don't pile up
         void replayHistory(redo, api.replayWorkspace);
       }
     }
@@ -64,35 +69,44 @@ export function WorkspaceToolbar({ onSearch, onTrash, onHelp, onSettings }: { on
   }, []);
   return (
     <div className="workspace-tools" role="group" aria-label="Workspace actions">
-      <button className="flow-icon-btn" type="button" onClick={onSearch} aria-label="Search workspace" title="Search workspace"><Search size={17} /></button>
+      <button className="flow-icon-btn workspace-search-btn" type="button" onClick={onSearch} aria-label="Search workspace" title={`Search everything (${SEARCH_SHORTCUT})`}><Search size={17} /><kbd className="workspace-kbd" aria-hidden="true">{SEARCH_SHORTCUT}</kbd></button>
       <button className="flow-icon-btn" type="button" disabled={!state.undo.length || state.busy || Boolean(state.pendingEdits)} onClick={() => void replayHistory(false, api.replayWorkspace)} aria-label="Undo" title={state.undo.length ? `Undo: ${state.undo.at(-1)?.label}` : 'Undo'}><Undo2 size={17} /></button>
       <button className="flow-icon-btn" type="button" disabled={!state.redo.length || state.busy || Boolean(state.pendingEdits)} onClick={() => void replayHistory(true, api.replayWorkspace)} aria-label="Redo" title={state.redo.length ? `Redo: ${state.redo.at(-1)?.label}` : 'Redo'}><Redo2 size={17} /></button>
-      <button className="flow-icon-btn" type="button" onClick={onTrash} aria-label="Open Trash" title="Trash"><Trash2 size={17} /></button>
       {onSettings && <button className="flow-icon-btn" type="button" onClick={onSettings} aria-label="Settings" title="Settings"><Settings size={17} /></button>}
-      {onHelp && <button className="flow-icon-btn" type="button" onClick={onHelp} aria-label="Help" title="Help"><CircleHelp size={17} /></button>}
       {state.error && <span className="workspace-history-error" role="alert">{state.error}</span>}
     </div>
   );
 }
 
+const resultKey = (result: WorkspaceSearchResult) => `search-result-${result.kind}-${result.id}`;
+
+/** Journal notes (daily and general) on the left, everything in the files on the right. */
+export function splitResults(results: WorkspaceSearchResult[]): [WorkspaceSearchResult[], WorkspaceSearchResult[]] {
+  return [results.filter((item) => item.kind === 'note' && item.journal), results.filter((item) => !(item.kind === 'note' && item.journal))];
+}
+
 export function WorkspaceSearch({ onClose, onSelect }: { onClose: () => void; onSelect: (result: WorkspaceSearchResult) => void }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<WorkspaceSearchResult[]>([]);
-  const [selected, setSelected] = useState(0);
+  const [cursor, setCursor] = useState<{ column: 0 | 1; index: number }>({ column: 0, index: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const choosing = useRef(false);
+  const columns = useMemo(() => splitResults(results), [results]);
+  const current = columns[cursor.column][cursor.index] ?? columns[cursor.column === 0 ? 1 : 0][0];
   useEffect(() => { input.current?.focus(); }, []);
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
-    setResults([]); setSelected(0); setError(null);
+    setResults([]); setError(null);
     if (!query.trim()) { setLoading(false); return () => controller.abort(); }
     setLoading(true);
     const timeout = window.setTimeout(() => {
       void api.workspaceSearch(query.trim(), controller.signal).then((next) => {
-        if (active) setResults(next);
+        if (!active) return;
+        setResults(next);
+        setCursor({ column: splitResults(next)[0].length ? 0 : 1, index: 0 });
       }).catch((err) => {
         if (active && err?.name !== 'AbortError') setError(err instanceof Error ? err.message : 'Search failed');
       }).finally(() => { if (active) setLoading(false); });
@@ -100,23 +114,47 @@ export function WorkspaceSearch({ onClose, onSelect }: { onClose: () => void; on
     return () => { active = false; window.clearTimeout(timeout); controller.abort(); };
   }, [query]);
   function choose(result: WorkspaceSearchResult) { choosing.current = true; onSelect(result); onClose(); }
+  function move(column: 0 | 1, index: number) {
+    const list = columns[column];
+    if (!list.length) return;
+    const next = Math.max(0, Math.min(list.length - 1, index));
+    setCursor({ column, index: next });
+    document.getElementById(resultKey(list[next]))?.scrollIntoView?.({ block: 'nearest' });
+  }
+  const at = current ? { column: (columns[0].includes(current) ? 0 : 1) as 0 | 1, index: Math.max(0, columns[columns[0].includes(current) ? 0 : 1].indexOf(current)) } : cursor;
+  const row = (result: WorkspaceSearchResult) => (
+    <button type="button" role="option" tabIndex={-1} aria-selected={current === result} id={resultKey(result)} className="workspace-result" key={`${result.kind}-${result.id}`} onClick={() => choose(result)}>
+      {result.kind === 'folder' ? <Folder size={17} /> : result.kind === 'node' ? <Network size={17} /> : result.kind === 'note' ? <NotebookText size={17} /> : result.kind === 'concept' ? <BookOpen size={17} /> : <Workflow size={17} />}
+      <span><strong>{result.title}</strong><small>{result.kind === 'note' && result.journal ? (result.journal_date ? 'Daily note' : 'General note')
+        : `${result.kind === 'node' ? 'Step' : result.kind} · ${result.path.map((part) => part.name).join(' / ') || (result.kind === 'concept' ? 'Concept library' : 'Top level')}`}</small></span>
+    </button>
+  );
   return (
-    <WorkspaceDialog title="Search workspace" onClose={onClose} restoreFocus={() => !choosing.current}>
-      <input ref={input} className="flow-input workspace-search" placeholder="Search folders, flowcharts, notes, concepts, and steps" aria-label="Search workspace" role="combobox" aria-expanded={results.length > 0} aria-controls="workspace-results" aria-autocomplete="list" aria-activedescendant={results[selected] ? `search-result-${results[selected].kind}-${results[selected].id}` : undefined} value={query} onChange={(event) => setQuery(event.target.value)} maxLength={200} onKeyDown={(event) => {
+    <WorkspaceDialog title="Search workspace" onClose={onClose} restoreFocus={() => !choosing.current} className="workspace-search-dialog">
+      <input ref={input} className="flow-input workspace-search" placeholder="Search your journal and files" aria-label="Search workspace" role="combobox" aria-expanded={results.length > 0} aria-controls="workspace-results" aria-autocomplete="list" aria-activedescendant={current ? resultKey(current) : undefined} value={query} onChange={(event) => setQuery(event.target.value)} maxLength={200} onKeyDown={(event) => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault();
-          const next = Math.max(0, Math.min(results.length - 1, selected + (event.key === 'ArrowDown' ? 1 : -1)));
-          setSelected(next);
-          const result = results[next];
-          if (result) document.getElementById(`search-result-${result.kind}-${result.id}`)?.scrollIntoView?.({ block: 'nearest' });
+          move(at.column, at.index + (event.key === 'ArrowDown' ? 1 : -1));
         }
-        if (event.key === 'Enter' && results[selected]) { event.preventDefault(); choose(results[selected]); }
+        // Left and right switch columns, once the cursor is at the end of what you typed.
+        const { selectionStart, selectionEnd, value } = event.currentTarget;
+        if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && selectionStart === value.length && selectionEnd === value.length) {
+          const other = (event.key === 'ArrowLeft' ? 0 : 1) as 0 | 1;
+          if (other !== at.column && columns[other].length) { event.preventDefault(); move(other, Math.min(at.index, columns[other].length - 1)); }
+        }
+        if (event.key === 'Enter' && current) { event.preventDefault(); choose(current); }
       }} />
-      <div id="workspace-results" className="workspace-results" role="listbox" aria-label="Search results" aria-busy={loading}>
-        {results.map((result, index) => <button type="button" role="option" tabIndex={-1} aria-selected={selected === index} id={`search-result-${result.kind}-${result.id}`} className="workspace-result" key={`${result.kind}-${result.id}`} onClick={() => choose(result)}>
-          {result.kind === 'folder' ? <Folder size={17} /> : result.kind === 'node' ? <Network size={17} /> : result.kind === 'note' ? <NotebookText size={17} /> : <FileText size={17} />}
-          <span><strong>{result.title}</strong><small>{result.kind === 'node' ? 'Step' : result.kind} · {result.path.map((part) => part.name).join(' / ') || (result.kind === 'concept' ? 'Concept library' : 'Top level')}</small></span>
-        </button>)}
+      <div id="workspace-results" className="workspace-results workspace-results-split" role="listbox" aria-label="Search results" aria-busy={loading}>
+        <div className="workspace-results-column" role="group" aria-label="Journal">
+          <h3 aria-hidden="true">Journal</h3>
+          {columns[0].map(row)}
+          {query.trim() && !loading && !columns[0].length && <p className="workspace-results-none">Nothing in your journal</p>}
+        </div>
+        <div className="workspace-results-column" role="group" aria-label="Files">
+          <h3 aria-hidden="true">Files</h3>
+          {columns[1].map(row)}
+          {query.trim() && !loading && !columns[1].length && <p className="workspace-results-none">Nothing in your files</p>}
+        </div>
       </div>
       <p className="workspace-message" role="status">{error ?? (loading ? 'Searching…' : query.trim() && !results.length ? 'No results' : '')}</p>
     </WorkspaceDialog>

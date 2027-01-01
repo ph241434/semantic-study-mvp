@@ -1,13 +1,13 @@
 """Transactional workspace history, recoverable deletion, and workspace search."""
 
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import date, datetime
 from functools import wraps
 import re
 
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
-from sqlalchemy import DateTime, select
+from sqlalchemy import Date, DateTime, select
 from sqlalchemy.exc import OperationalError
 
 from . import models
@@ -16,9 +16,12 @@ from . import models
 current_request = ContextVar("workspace_request", default=None)
 ROW_MODELS = {
     model.__tablename__: model
-    for model in (models.KnowledgeEntry, models.Flowchart, models.FlowNode, models.FlowEdge, models.Concept, models.Note)
+    for model in (models.KnowledgeEntry, models.Flowchart, models.FlowNode, models.FlowEdge, models.Concept, models.Note, models.Relationship, models.Promotion)
 }
-CONTENT_MODELS = tuple(ROW_MODELS.values())
+# Not part of undo history: whether something has been opened yet changes without being an edit.
+UNTRACKED_COLUMNS = {"is_new"}
+# Models that go to Trash. Relationships are history-tracked but not trashable: undo deletes and recreates them.
+CONTENT_MODELS = tuple(model for model in ROW_MODELS.values() if hasattr(model, "trash_batch_id"))
 
 
 def lock_workspace(db):
@@ -45,7 +48,8 @@ def snapshot(db) -> dict:
     return {
         name: {
             str(row["id"]): {
-                key: value.isoformat() if isinstance(value, datetime) else value for key, value in row.items()
+                key: value.isoformat() if isinstance(value, (datetime, date)) else value
+                for key, value in row.items() if key not in UNTRACKED_COLUMNS
             }
             for row in db.execute(select(model.__table__)).mappings()
         }
@@ -67,6 +71,7 @@ def difference(before: dict, after: dict) -> tuple[dict, dict]:
 def affected(db, before: dict, after: dict) -> dict:
     diagrams = set()
     changed_concepts = {int(item_id) for item_id in before.get("concepts", {})}
+    changed_relationships = bool(before.get("relationships"))
     if changed_concepts:
         diagrams.update(row[0] for row in db.execute(
             select(models.FlowNode.__table__.c.flowchart_id).where(
@@ -95,7 +100,7 @@ def affected(db, before: dict, after: dict) -> dict:
         )
     return {
         "entries": bool(before.get("knowledge_entries") or changed_concepts),
-        "concepts": bool(changed_concepts),
+        "concepts": bool(changed_concepts) or changed_relationships,
         "flowcharts": bool(before.get("flowcharts") or before.get("flow_nodes") or before.get("flow_edges")),
         "diagram_ids": sorted(diagrams),
         "notes": bool(before.get("notes")),
@@ -107,6 +112,9 @@ def affected(db, before: dict, after: dict) -> dict:
 
 
 def mutation_label(request) -> str:
+    override = getattr(request.state, "workspace_label", None)
+    if override:
+        return override
     path = request.url.path
     if path.endswith('/detail'):
         return 'Create detailed flowchart'
@@ -196,7 +204,7 @@ class WorkspaceRoute(APIRoute):
 
 
 def raw_item(db, model, item_id):
-    return db.query(model).execution_options(include_deleted=True).filter(model.id == item_id).first()
+    return db.query(model).execution_options(include_deleted=True, all_vaults=True).filter(model.id == item_id).first()
 
 
 def rename_concept(db, concept_id: int, name: str):
@@ -205,11 +213,8 @@ def rename_concept(db, concept_id: int, name: str):
         raise HTTPException(404, "Concept not found")
     if concept.name == name:
         return concept
-    duplicate = db.query(models.Concept).execution_options(include_deleted=True).filter(
-        models.Concept.name == name, models.Concept.id != concept_id,
-    ).first()
-    if duplicate is not None:
-        raise HTTPException(409, "A concept with that name already exists, possibly in Trash")
+    if db.query(models.Concept).filter(models.Concept.name == name, models.Concept.id != concept_id).first() is not None:
+        raise HTTPException(409, "A concept with that name already exists")
     concept.name = name
     # A concept has one shared name, including file entries awaiting restoration.
     for entry in db.query(models.KnowledgeEntry).execution_options(include_deleted=True).filter_by(concept_id=concept_id, entry_type="concept"):
@@ -261,6 +266,11 @@ def trash(db, kind: str, item_id: int):
     db.flush()
     records = [item]
     chart_ids = {item_id} if kind == "flowchart" else set()
+    if kind in ("note", "concept"):
+        # The flowcharts written in it go with it, and come back with it.
+        written = db.query(models.Flowchart).filter((models.Flowchart.note_id if kind == "note" else models.Flowchart.concept_id) == item_id).all()
+        records.extend(written)
+        chart_ids = {chart.id for chart in written}
     if kind == "folder":
         entries = db.query(models.KnowledgeEntry).execution_options(include_deleted=True).filter(models.KnowledgeEntry.deleted_at.is_(None)).all()
         ids = {item_id}
@@ -271,6 +281,10 @@ def trash(db, kind: str, item_id: int):
             ids.update(children)
         records = [entry for entry in entries if entry.id in ids]
         charts = db.query(models.Flowchart).filter(models.Flowchart.folder_id.in_(ids)).all()
+        for chart in charts:
+            if chart.concept_id is not None or chart.note_id is not None:
+                chart.folder_id = None  # written on a page that isn't going to Trash: it stays with its text
+        charts = [chart for chart in charts if chart.concept_id is None and chart.note_id is None]
         records.extend(charts)
         records.extend(db.query(models.Note).filter(models.Note.folder_id.in_(ids)).all())
         chart_ids = {chart.id for chart in charts}
@@ -352,6 +366,12 @@ def validate_active(db):
         visit(item_id, set(), visited)
 
 
+def require_free_name(db, concept_id: int, name: str):
+    """A concept can come back only while no other one has taken its name."""
+    if db.query(models.Concept).filter(models.Concept.name == name, models.Concept.id != concept_id).first() is not None:
+        raise HTTPException(409, f"Another concept is called “{name}” now. Rename it first, then bring this one back.")
+
+
 def restore(db, batch_id: int):
     batch = db.get(models.WorkspaceTrash, batch_id)
     if not batch:
@@ -361,6 +381,9 @@ def restore(db, batch_id: int):
     )]
     if not rows:
         raise HTTPException(409, "This item has already been restored")
+    for row in rows:
+        if isinstance(row, models.Concept):
+            require_free_name(db, row.id, row.name)
     for row in rows:
         row.deleted_at, row.trash_batch_id = None, None
     db.flush()
@@ -402,12 +425,17 @@ def replay(db, action_id: int, redo: bool):
             if values is None:
                 if record is None:
                     continue
+                if not hasattr(model, "deleted_at"):
+                    db.delete(record)
+                    continue
                 kind = "concept_file" if table == "knowledge_entries" and record.entry_type == "concept" else {"knowledge_entries": "folder", "flowcharts": "flowchart", "flow_nodes": "node", "flow_edges": "edge", "concepts": "concept", "notes": "note"}[table]
                 batch = models.WorkspaceTrash(kind=kind, item_id=record.id, name=getattr(record, "name", getattr(record, "label", None)) or "Connection")
                 db.add(batch)
                 db.flush()
                 record.deleted_at, record.trash_batch_id = models.utc_now(), batch.id
                 continue
+            if table == "concepts" and values.get("deleted_at") is None:
+                require_free_name(db, int(item_id), values["name"])
             if record is None:
                 record = model(id=int(item_id))
                 db.add(record)
@@ -416,6 +444,8 @@ def replay(db, action_id: int, redo: bool):
                     value = values[column.name]
                     if value is not None and isinstance(column.type, DateTime):
                         value = datetime.fromisoformat(value)
+                    elif value is not None and isinstance(column.type, Date):
+                        value = date.fromisoformat(value)
                     setattr(record, column.name, value)
     db.flush()
     db.expire_all()
@@ -456,13 +486,15 @@ def search(db, query: str, limit: int = 50):
             add("folder", entry.id, entry.name, path(entry.parent_id))
     for chart in charts.values():
         add("flowchart", chart.id, chart.name, path(chart.folder_id), chart.description, flowchart_id=chart.id)
+    from .note_service import blocks_plain_text, plain_text
+
     for concept in db.query(models.Concept):
         locations = sorted((path(entry.parent_id) for entry in entries.values() if entry.concept_id == concept.id), key=lambda location: (len(location), str(location)))
-        add("concept", concept.id, concept.name, locations[0] if locations else [], concept.description, concept_id=concept.id)
-    from .note_service import plain_text
-
+        page_text = "\n".join((concept.description, blocks_plain_text(db, concept.blocks)))
+        add("concept", concept.id, concept.name, locations[0] if locations else [], page_text, concept_id=concept.id)
     for note in db.query(models.Note):
-        add("note", note.id, note.name, path(note.folder_id), plain_text(db, note), note_id=note.id)
+        add("note", note.id, note.name, path(note.folder_id), plain_text(db, note), note_id=note.id,
+            journal=note.folder_id is None, journal_date=note.journal_date.isoformat() if note.journal_date else None)
     for node in db.query(models.FlowNode):
         chart = charts.get(node.flowchart_id)
         if chart:

@@ -61,18 +61,30 @@ describe('browser-session workspace history', () => {
     expect(next.workspaceSession).not.toBe(oldSession);
   });
 
-  it('does not replay while an edit is saving or permit edits during replay', async () => {
+  it('waits for an edit that is saving before undoing, and permits no edits during replay', async () => {
     history.recordHistory({ id: 1, label: 'Edit', changes });
     const finish = history.beginWorkspaceEdit();
     const execute = vi.fn().mockResolvedValue({ changes });
-    await history.replayHistory(false, execute);
+    const waiting = history.replayHistory(false, execute);
+    await Promise.resolve();
     expect(execute).not.toHaveBeenCalled();
+    history.recordHistory({ id: 2, label: 'The edit being saved', changes });
     finish();
+    await waiting;
+    expect(execute.mock.calls).toEqual([[2, false]]);
     let complete!: (value: { changes: typeof changes }) => void;
     execute.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
     const replay = history.replayHistory(false, execute);
     expect(() => history.beginWorkspaceEdit()).toThrow('Undo or Redo is still saving');
     complete({ changes }); await replay;
     expect(history.historyStore.getSnapshot().pendingEdits).toBe(0);
+  });
+
+  it('keeps every quick press, one after another', async () => {
+    history.recordHistory({ id: 1, label: 'First', changes });
+    history.recordHistory({ id: 2, label: 'Second', changes });
+    const execute = vi.fn().mockImplementation(() => new Promise((resolve) => { setTimeout(() => resolve({ changes }), 5); }));
+    await Promise.all([history.replayHistory(false, execute), history.replayHistory(false, execute), history.replayHistory(true, execute), history.replayHistory(true, execute)]);
+    expect(execute.mock.calls).toEqual([[2, false], [1, false], [1, true], [2, true]]);
   });
 });

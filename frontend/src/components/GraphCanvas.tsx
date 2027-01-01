@@ -156,7 +156,7 @@ export function GraphCanvas({ graph, rootId, hidden, linkedConceptIds, onSelectC
           sourceHandle: 'c',
           targetHandle: 'c',
           type: 'semanticEdge',
-          markerEnd: { type: MarkerType.ArrowClosed, color: 'rgba(248,247,242,0.45)', width: 14, height: 14 },
+          markerEnd: { type: MarkerType.ArrowClosed, color: 'rgb(var(--rgb-f7) / 0.45)', width: 14, height: 14 },
           style: { stroke: 'rgba(248,247,242,0.3)', strokeWidth: 1.4 },
           data: {
             label: edge.relationshipType,

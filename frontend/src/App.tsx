@@ -10,6 +10,7 @@ import { subscribeWorkspaceChanges } from './workspace/history';
 import { WorkspaceSearch, WorkspaceToolbar, WorkspaceTrash } from './workspace/WorkspaceTools';
 import { shouldOpenHelp, WorkspaceHelp } from './workspace/WorkspaceHelp';
 import { WorkspaceSettings } from './workspace/WorkspaceSettings';
+import { CommandGuide } from './workspace/CommandGuide';
 
 type Screen =
   | { mode: 'flowchart' }
@@ -22,9 +23,10 @@ const INITIAL_SCREEN: Screen = { mode: 'flowchart' };
 function App() {
   const [entries, setEntries] = useState<KnowledgeEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [screen, setScreen] = useState<Screen>(INITIAL_SCREEN);
-  const [dialog, setDialog] = useState<'search' | 'trash' | 'help' | 'settings' | null>(() => shouldOpenHelp() ? 'help' : null);
-  const [searchTarget, setSearchTarget] = useState<{ flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; requestId: number }>();
+  const [dialog, setDialog] = useState<'search' | 'trash' | 'help' | 'settings' | 'commands' | null>(() => shouldOpenHelp() ? 'help' : null);
+  const [searchTarget, setSearchTarget] = useState<{ flowchartId?: number; nodeId?: number; folderId?: number; noteId?: number; conceptId?: number; requestId: number }>();
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
   // Kept here so each flowchart's positions / pan / zoom survive leaving and returning to the workspace.
   const viewStates = useRef(createViewStateStore()).current;
@@ -42,13 +44,14 @@ function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [connectionAttempt]);
 
   useEffect(() => {
     let active = true;
     let revision = 0;
     const unsubscribe = subscribeWorkspaceChanges((change) => {
       if (change.notice) setWorkspaceNotice(change.notice);
+      else if (change.replay) setWorkspaceNotice(null); // what it said may just have been undone
       for (const id of change.changes.diagram_ids) {
         if (change.context?.flowchartId === id && change.context.view) viewStates.save(id, change.context.view);
         else viewStates.clear(id);
@@ -116,7 +119,10 @@ function App() {
   }
 
   if (error) {
-    return <p className="proto-status proto-status-error">{error}</p>;
+    return <main className="connection-error" role="alert">
+      <p className="proto-status proto-status-error">{error}</p>
+      <button type="button" className="flow-btn" onClick={() => { setError(null); setConnectionAttempt((attempt) => attempt + 1); }}>Retry connection</button>
+    </main>;
   }
 
   if (!entries) {
@@ -125,15 +131,17 @@ function App() {
 
   function selectSearchResult(result: WorkspaceSearchResult) {
     const requestId = Date.now();
-    if (result.kind === 'concept') {
-      navigate({ mode: 'graph', originFolderId: result.path.at(-1)?.id ?? null, trail: [{ id: result.concept_id ?? result.id, name: result.title }] });
-    } else {
-      setSearchTarget(result.kind === 'note' ? { noteId: result.note_id ?? result.id, requestId } : result.kind === 'folder' ? { folderId: result.id, requestId } : { flowchartId: result.flowchart_id ?? result.id, nodeId: result.kind === 'node' ? result.node_id ?? result.id : undefined, requestId });
-      if (screen.mode !== 'flowchart') navigate({ mode: 'flowchart' });
-    }
+    // A concept opens its own page in the workspace, like a note.
+    setSearchTarget(
+      result.kind === 'concept' ? { conceptId: result.concept_id ?? result.id, requestId }
+        : result.kind === 'note' ? { noteId: result.note_id ?? result.id, requestId }
+          : result.kind === 'folder' ? { folderId: result.id, requestId }
+            : { flowchartId: result.flowchart_id ?? result.id, nodeId: result.kind === 'node' ? result.node_id ?? result.id : undefined, requestId },
+    );
+    if (screen.mode !== 'flowchart') navigate({ mode: 'flowchart' });
   }
 
-  const workspaceTools = <WorkspaceToolbar onSearch={() => setDialog('search')} onTrash={() => setDialog('trash')} onHelp={() => setDialog('help')} onSettings={() => setDialog('settings')} />;
+  const workspaceTools = <WorkspaceToolbar onSearch={() => setDialog('search')} onSettings={() => setDialog('settings')} />;
   const content = screen.mode === 'flowchart' ? (
       <FlowchartPage
         entries={entries}
@@ -142,6 +150,7 @@ function App() {
         onEntriesChanged={handleEntriesChanged}
         workspaceTools={workspaceTools}
         searchTarget={searchTarget}
+        startInJournal
       />
     ) : screen.mode === 'filesystem' ? (
       <KnowledgePage
@@ -170,7 +179,8 @@ function App() {
     {dialog === 'search' && <WorkspaceSearch onClose={() => setDialog(null)} onSelect={selectSearchResult} />}
     {dialog === 'trash' && <WorkspaceTrash onClose={() => setDialog(null)} />}
     {dialog === 'help' && <WorkspaceHelp onClose={() => setDialog(null)} />}
-    {dialog === 'settings' && <WorkspaceSettings onClose={() => setDialog(null)} />}
+    {dialog === 'settings' && <WorkspaceSettings onClose={() => setDialog(null)} onTrash={() => setDialog('trash')} onHelp={() => setDialog('help')} onCommands={() => setDialog('commands')} />}
+    {dialog === 'commands' && <CommandGuide onClose={() => setDialog(null)} />}
   </>;
 }
 

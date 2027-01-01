@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 
-export type ContextMenuItem = { label: string; onSelect: () => void };
+/** shortcut: the key that does the same, shown beside the label. */
+export type ContextMenuItem = { label: string; onSelect: () => void; shortcut?: string };
 
 type Props = { x: number; y: number; items: ContextMenuItem[]; onClose: () => void };
 
@@ -64,13 +65,14 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
           type="button"
           role="menuitem"
           className="flow-context-menu-item"
+          aria-keyshortcuts={item.shortcut ? item.shortcut.replace('⌥', 'Alt+').replace(' ', '+') : undefined}
           onClick={() => {
             if (returnFocus.current?.isConnected) returnFocus.current.focus();
             item.onSelect();
             onClose();
           }}
         >
-          {item.label}
+          <span>{item.label}</span>{item.shortcut && <kbd className="workspace-kbd flow-context-menu-kbd">{item.shortcut}</kbd>}
         </button>
       ))}
     </div>

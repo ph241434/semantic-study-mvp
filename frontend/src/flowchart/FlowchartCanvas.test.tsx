@@ -167,23 +167,31 @@ describe('FlowchartCanvas', () => {
   });
   afterEach(cleanup);
 
-  it('changes zoom around the visible center within 10–220% without laying out or moving nodes', async () => {
+  it('zooms with Ctrl + / Ctrl - around the pointer within 10–220%, with no zoom buttons, without laying out or moving nodes', async () => {
     render(<FlowchartCanvas detail={parent} {...baseProps()} />); await ready();
-    canvas().getBoundingClientRect = () => ({ width: 800, height: 600 } as DOMRect);
+    expect(screen.queryByRole('group', { name: 'Diagram zoom' })).not.toBeInTheDocument();
+    canvas().getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 } as DOMRect);
     const setViewport = vi.fn(async (viewport) => rf.store.setState({ transform: [viewport.x, viewport.y, viewport.zoom] }));
     act(() => rf.store.setState({ panZoom: { setViewport }, transform: [100, 50, 0.5] }));
     const before = rf.props.nodes.map((node: any) => ({ ...node.position }));
-    fireEvent.click(screen.getByRole('button', { name: '100%' }));
-    expect(setViewport).toHaveBeenLastCalledWith({ x: -200, y: -200, zoom: 1 }, undefined);
-    const input = screen.getByRole('spinbutton', { name: 'Zoom percentage' });
-    fireEvent.change(input, { target: { value: '999' } }); fireEvent.blur(input);
+
+    fireEvent.mouseMove(canvas(), { clientX: 200, clientY: 150 });
+    expect(fireEvent.keyDown(window, { key: '=', ctrlKey: true })).toBe(false); // the browser's own page zoom is suppressed
+    // The point under the pointer stays put: 200 - (200 - 100) * 1.2 = 80, 150 - (150 - 50) * 1.2 = 30.
+    expect(setViewport).toHaveBeenLastCalledWith({ x: 80, y: 30, zoom: 0.6 }, undefined);
+
+    fireEvent.mouseLeave(canvas());
+    fireEvent.keyDown(window, { key: '-', ctrlKey: true }); // no pointer over the canvas: zoom around its middle
+    const [x, y, zoom] = rf.store.getState().transform;
+    expect(zoom).toBeCloseTo(0.5);
+    expect(x).toBeCloseTo(400 - (400 - 80) / 1.2);
+    expect(y).toBeCloseTo(300 - (300 - 30) / 1.2);
+
+    for (let press = 0; press < 20; press += 1) fireEvent.keyDown(window, { key: '+', ctrlKey: true, shiftKey: true });
     expect(rf.store.getState().transform[2]).toBe(2.2);
-    fireEvent.change(input, { target: { value: '1' } }); fireEvent.blur(input);
+    for (let press = 0; press < 40; press += 1) fireEvent.keyDown(window, { key: '-', metaKey: true });
     expect(rf.store.getState().transform[2]).toBe(0.1);
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-    expect(rf.store.getState().transform[2]).toBeCloseTo(0.12);
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
-    expect(rf.store.getState().transform[2]).toBeCloseTo(0.1);
+    expect(fireEvent.keyDown(window, { key: '=' })).toBe(true); // a plain "=" is left alone
     expect(rf.props.nodes.map((node: any) => node.position)).toEqual(before);
     expect(spies.layout).toBe(1); expect(spies.validate).toBe(1);
   });

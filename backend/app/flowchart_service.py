@@ -209,6 +209,7 @@ def flow_node_read(node: models.FlowNode) -> schemas.FlowNodeRead:
         child_flowchart_deleted=node.child_flowchart_id is not None and node.child_flowchart is None,
         x=node.x,
         y=node.y,
+        source_block_id=node.source_block_id,
     )
 
 

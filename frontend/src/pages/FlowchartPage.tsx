@@ -23,6 +23,7 @@ import type { NewConcept } from '../notes/newConcept';
 import { stepLine } from '../notes/outline';
 import { ConceptHover } from '../concepts/ConceptHover';
 import { ConceptPage } from '../concepts/ConceptPage';
+import { ConceptDashboard } from '../concepts/ConceptDashboard';
 import { ConceptRecall } from '../concepts/ConceptRecall';
 import { FlowchartBox } from '../concepts/FlowchartBox';
 
@@ -158,6 +159,9 @@ export function FlowchartPage({
   const recallNames = useRecallAttributes();
   /** Concepts being tested, one after another, in place of what was open (which is still there afterwards). */
   const [conceptTest, setConceptTest] = useState<{ ids: number[]; dueOnly: boolean } | null>(null);
+  const [dashboardOpen, setDashboardOpen] = useState(false);
+  /** A concept test or the dashboard is showing, over whatever is open. A test started from the dashboard returns to it. */
+  const overPage = conceptTest !== null || dashboardOpen;
 
   const currentId = path.length ? path[path.length - 1] : null;
   const live = useRef({ currentId, selection, detail, flowcharts });
@@ -262,6 +266,7 @@ export function FlowchartPage({
     setConceptId(null);
     setRecall(null);
     setConceptTest(null);
+    setDashboardOpen(false);
     setEditingNodeId(null);
   }
 
@@ -276,6 +281,7 @@ export function FlowchartPage({
     setConceptId(null);
     setRecall(null);
     setConceptTest(null);
+    setDashboardOpen(false);
     setEditingNodeId(null);
   }
 
@@ -283,7 +289,7 @@ export function FlowchartPage({
   // flowchart. Ctrl+Z (anywhere outside a text field) brings it back.
   const removeShown = useRef<() => void>(() => undefined);
   removeShown.current = () => {
-    if (conceptTest) return; // what's open is behind the test
+    if (overPage) return; // what's open is behind it
     if (selection?.kind === 'node') { void deleteNode(selection.id).catch((err) => setError(err.message)); return; }
     if (selection?.kind === 'edge') { void deleteEdge(selection.id).catch((err) => setError(err.message)); return; }
     if (writtenOn && openNoteId === null && openConceptId === null) {
@@ -552,11 +558,11 @@ export function FlowchartPage({
 
   // Recall is optional: while it is off nothing is fetched or logged, and a running test ends.
   useEffect(() => {
-    if (!recallEnabled) { setRecall(null); setRecallMenuOpen(false); setReviewListOpen(false); setReviewItems([]); setRecallConcepts([]); setConceptTest(null); return; }
+    if (!recallEnabled) { setRecall(null); setRecallMenuOpen(false); setReviewListOpen(false); setReviewItems([]); setRecallConcepts([]); setConceptTest(null); setDashboardOpen(false); return; }
     loadReviewItems();
   }, [recallEnabled, recallNames, currentId, loadReviewItems]);
 
-  useEffect(() => { setConceptTest(null); }, [currentId, openNoteId, openConceptId]);
+  useEffect(() => { setConceptTest(null); setDashboardOpen(false); }, [currentId, openNoteId, openConceptId]);
 
   /** The due concepts offered at once: after days away, a short list to finish rather than all of them. */
   const dueConcepts = useMemo(() => recallConcepts.filter((item) => item.due > 0), [recallConcepts]);
@@ -568,6 +574,16 @@ export function FlowchartPage({
     setConceptId(null);
     setEditingNodeId(null);
     setConceptTest({ ids, dueOnly });
+  }
+
+  function openDashboard() {
+    setRecallMenuOpen(false);
+    setRecall(null);
+    setSelection(null);
+    setConceptId(null);
+    setEditingNodeId(null);
+    setConceptTest(null);
+    setDashboardOpen(true);
   }
 
   useEffect(() => {
@@ -606,6 +622,7 @@ export function FlowchartPage({
     setOpenNoteId(null);
     setOpenConceptId(null);
     setConceptTest(null);
+    setDashboardOpen(false);
     if (currentId !== null) selections.current.set(currentId, selection);
     const target = nextPath.length ? nextPath[nextPath.length - 1] : null;
     setSelection(target !== null ? selections.current.get(target) ?? null : null);
@@ -782,8 +799,8 @@ export function FlowchartPage({
   const listedConcept = openConceptId !== null ? concepts.find((item) => item.id === openConceptId) ?? null : null;
   const loadedPage = openConceptId !== null ? conceptPages.get(openConceptId) ?? (listedConcept?.blocks ? { blocks: listedConcept.blocks, version: listedConcept.version } : null) : null;
   const conceptPage = listedConcept && loadedPage ? { ...listedConcept, ...loadedPage } : null;
-  /** A note, concept page or concept test is showing in place of the flowchart canvas. */
-  const pageOpen = noteOpen || openConceptId !== null || conceptTest !== null;
+  /** A note, concept page, concept test or the dashboard is showing in place of the flowchart canvas. */
+  const pageOpen = noteOpen || openConceptId !== null || overPage;
   const dueCount = recommendations.length + Math.min(dueConcepts.length, RECALL_AT_ONCE);
   const emptyWorkspace = listLoaded && flowcharts.length === 0 && currentId === null && !pageOpen;
 
@@ -909,7 +926,7 @@ export function FlowchartPage({
           ))}
         </nav> : <div className="flow-topbar-spacer" data-testid="flow-breadcrumb" />}
         <div className="flow-toolbar">
-          {pageOpen && !conceptTest && (
+          {pageOpen && !overPage && (
             <div className="flow-align" role="group" aria-label="Align the line">
               {([['left', AlignLeft, 'Align left'], ['center', AlignCenter, 'Center'], ['right', AlignRight, 'Align right']] as [Align, typeof AlignLeft, string][]).map(([align, Icon, label]) => (
                 <button key={align} type="button" className="flow-icon-btn" aria-label={label} title={lineFormatTarget ? label : `${label} (click into a line first)`}
@@ -936,12 +953,13 @@ export function FlowchartPage({
               {recallMenuOpen && (
                 <RecallMenu
                   recommendations={recommendations}
-                  concept={openConceptId === null || conceptTest ? null : { canTest: recallConcepts.some((item) => item.concept_id === openConceptId), onTest: () => testConcepts([openConceptId], false) }}
+                  concept={openConceptId === null || overPage ? null : { canTest: recallConcepts.some((item) => item.concept_id === openConceptId), onTest: () => testConcepts([openConceptId], false) }}
                   dueConcepts={dueConcepts}
                   onTestConcepts={(ids) => testConcepts(ids, true)}
                   choseAttributes={recallNames.length > 0}
                   canTest={Boolean(detail && detail.nodes.length) && !recall}
                   onTest={() => detail && void startRecall(detail.flowchart.id)}
+                  onOpenDashboard={openDashboard}
                   onOpenReviewList={() => { setRecallMenuOpen(false); setReviewListOpen(true); }}
                   inRecall={detail && !pageOpen ? Boolean(recallLevels?.has(detail.flowchart.id)) : null}
                   onToggleRecall={(add) => { if (detail) void setInRecall(detail.flowchart.id, add).catch(() => undefined); }}
@@ -1023,7 +1041,15 @@ export function FlowchartPage({
               onClose={() => { setConceptTest(null); setConceptId(null); }}
             />
           )}
-          <div className="flow-page" hidden={conceptTest !== null}>
+          {dashboardOpen && !conceptTest && (
+            <ConceptDashboard
+              testCount={Math.min(dueConcepts.length, RECALL_AT_ONCE)}
+              onTest={() => testConcepts(dueConcepts.slice(0, RECALL_AT_ONCE).map((item) => item.concept_id), true)}
+              onPreviewConcept={setConceptId}
+              onClose={() => { setDashboardOpen(false); setConceptId(null); }}
+            />
+          )}
+          <div className="flow-page" hidden={overPage}>
           {noteOpen && (noteDetail && noteDetail.id === openNoteId ? (
             <NoteEditor
               key={`${noteDetail.id}-${noteLoad}`}
@@ -1220,9 +1246,9 @@ const RECALL_AT_ONCE = 10;
 
 /**
  * The Recall button's popover: test the open concept or flowchart, add a flowchart to (or remove it from) recall, or
- * go through what is due for review.
+ * go through what is due for review, or see how reviews have gone.
  */
-function RecallMenu({ concept, dueConcepts, onTestConcepts, choseAttributes, recommendations, canTest, onTest, onOpenReviewList, inRecall, onToggleRecall, onOpenFlowchart, onOpenConcept, onClose }: {
+function RecallMenu({ concept, dueConcepts, onTestConcepts, choseAttributes, recommendations, canTest, onTest, onOpenDashboard, onOpenReviewList, inRecall, onToggleRecall, onOpenFlowchart, onOpenConcept, onClose }: {
   /** The open concept page, and whether recall has anything to ask about it; null when none is open. */
   concept: { canTest: boolean; onTest: () => void } | null;
   dueConcepts: ConceptRecallItem[];
@@ -1232,6 +1258,7 @@ function RecallMenu({ concept, dueConcepts, onTestConcepts, choseAttributes, rec
   recommendations: RecallReviewItem[];
   canTest: boolean;
   onTest: () => void;
+  onOpenDashboard: () => void;
   onOpenReviewList: () => void;
   /** Whether the open flowchart is in recall; null when no flowchart is open. */
   inRecall: boolean | null;
@@ -1298,7 +1325,8 @@ function RecallMenu({ concept, dueConcepts, onTestConcepts, choseAttributes, rec
       ) : !offered.length && (
         <p>Nothing is due. Concepts come back here when it's time to recall them again, and flowcharts you added to recall once you haven't looked at them in a while.</p>
       )}
-      <button type="button" className="flow-btn flow-recall-review" onClick={onOpenReviewList}>Review list</button>
+      <button type="button" className="flow-btn flow-recall-review" onClick={onOpenDashboard}>Dashboard</button>
+      <button type="button" className="flow-btn" onClick={onOpenReviewList}>Review list</button>
     </div>
   );
 }

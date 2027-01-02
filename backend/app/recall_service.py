@@ -5,10 +5,11 @@ remembered (its interval). A step is "due" once more than one interval has passe
 flowchart is recommended for review once every one of its steps is due.
 
 A concept is asked about by the attributes the notebook's owner chose for recall (Settings): "runtime" on its page is
-the question, what's written there the answer. Each answer has its own interval, in whole days.
+the question, what's written there the answer. Each answer is graded Again, Hard, Good or Easy and has its own interval,
+in whole days. Every grade is also logged, which is what recall_report.py counts.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from math import inf
 
 from sqlalchemy.orm import Session
@@ -24,6 +25,7 @@ HIDE_FRACTION = 0.3
 MIN_HIDDEN = 1
 MAX_HIDDEN = 8
 TRIVIAL_NODE_TYPES = {"start", "end"}
+GRADES = ("AGAIN", "HARD", "GOOD", "EASY")
 
 
 def utc_now() -> datetime:
@@ -265,15 +267,47 @@ def _days_since(then: datetime, now: datetime) -> int:
     return (_as_aware(now).astimezone().date() - _as_aware(then).astimezone().date()).days
 
 
+def _early(memory: models.ConceptAnswerMemory | None, now: datetime) -> bool:
+    return memory is not None and memory.last_tested_at is not None and _days_since(memory.last_tested_at, now) < memory.review_interval_days
+
+
+def next_interval(memory: models.ConceptAnswerMemory | None, grade: str, now: datetime) -> int:
+    """Days until an answer given this grade now is asked again. Anything but Again counts as remembered."""
+    knew, missed, current = (memory.knew_count, memory.missed_count, memory.review_interval_days) if memory else (0, 0, 1)
+    # Remembered again before it was due says little about how long it lasts, so the interval stays as it is.
+    if grade != "AGAIN" and _early(memory, now):
+        return current
+    return calculate_review_interval_days(current, grade, (knew + (grade != "AGAIN")) / (knew + missed + 1))
+
+
+def grade_answer(memory: models.ConceptAnswerMemory, grade: str, now: datetime) -> models.ConceptAnswerReview:
+    """Takes a grade into an answer's memory, and returns the log entry for it. Neither is saved here."""
+    memory.review_interval_days = next_interval(memory, grade, now)
+    if grade == "AGAIN":
+        memory.missed_count += 1
+    else:
+        memory.knew_count += 1
+    memory.last_tested_at = now
+    return models.ConceptAnswerReview(
+        concept_id=memory.concept_id, attribute=memory.attribute, grade=grade, interval_days=memory.review_interval_days, reviewed_at=now,
+    )
+
+
+def next_due(concept: models.Concept, memory: models.ConceptAnswerMemory | None) -> date:
+    """The day (on this computer's calendar) an answer is asked about. Not the day the concept is written: there is
+    nothing to recall yet."""
+    since, days = (memory.last_tested_at, memory.review_interval_days) if memory else (concept.created_at, 1)
+    return _as_aware(since).astimezone().date() + timedelta(days=days)
+
+
 def _questions(concept: models.Concept, chosen: set[str], memories: dict[str, models.ConceptAnswerMemory], now: datetime) -> list[schemas.RecallQuestion]:
     questions = []
     for name, lines in page_answers(concept.blocks, chosen):
         memory = memories.get(_key(name))
-        # Not asked on the day the concept is written: there is nothing to recall yet.
-        due = _days_since(memory.last_tested_at, now) >= memory.review_interval_days if memory else _days_since(concept.created_at, now) >= 1
         questions.append(schemas.RecallQuestion(
             attribute=name, lines=[schemas.RecallLine(depth=depth, text=text) for depth, text in lines],
-            due=due, last_tested_at=memory.last_tested_at if memory else None,
+            due=next_due(concept, memory) <= _as_aware(now).astimezone().date(), last_tested_at=memory.last_tested_at if memory else None,
+            intervals={grade: next_interval(memory, grade, now) for grade in GRADES},
         ))
     return questions
 
@@ -311,25 +345,15 @@ def concept_recall_list(db: Session, now: datetime | None = None) -> list[schema
     return [item for _rank, item in sorted(ranked, key=lambda pair: pair[0])]
 
 
-def record_concept_result(db: Session, concept_id: int, attribute: str, knew: bool, now: datetime | None = None) -> None:
-    now = now or utc_now()
+def record_concept_result(db: Session, concept_id: int, attribute: str, grade: str, now: datetime | None = None) -> None:
+    now = (now or utc_now()).astimezone(timezone.utc)
     asked = concept_recall(db, concept_id, now)
     key = _key(attribute)
     if asked is None or not any(_key(item.attribute) == key for item in asked.questions):
         raise ValueError("This concept has no answer to recall under that attribute")
     memory = db.query(models.ConceptAnswerMemory).filter_by(concept_id=concept_id, attribute=key).first()
-    early = memory is not None and _days_since(memory.last_tested_at, now) < memory.review_interval_days
     if memory is None:
-        memory = models.ConceptAnswerMemory(concept_id=concept_id, attribute=key, review_interval_days=1, knew_count=0, missed_count=0)
+        memory = models.ConceptAnswerMemory(concept_id=concept_id, attribute=key, last_tested_at=None, review_interval_days=1, knew_count=0, missed_count=0)
         db.add(memory)
-    if knew:
-        memory.knew_count += 1
-    else:
-        memory.missed_count += 1
-    # Known again before it was due says little about how long it lasts, so the interval stays as it is.
-    if not (knew and early):
-        memory.review_interval_days = calculate_review_interval_days(
-            memory.review_interval_days, "GOOD" if knew else "AGAIN", memory.knew_count / (memory.knew_count + memory.missed_count),
-        )
-    memory.last_tested_at = now
+    db.add(grade_answer(memory, grade, now))
     db.commit()

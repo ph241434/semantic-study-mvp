@@ -889,6 +889,8 @@ class RecallQuestion(BaseModel):
     lines: list[RecallLine]
     due: bool
     last_tested_at: datetime | None
+    # Days until it would be asked again, for each grade it could be given now.
+    intervals: dict[ReviewRating, int]
 
 
 class ConceptRecall(BaseModel):
@@ -906,7 +908,53 @@ class ConceptRecallItem(BaseModel):
 
 class ConceptRecallResult(BaseModel):
     attribute: str = Field(min_length=1, max_length=60)
-    knew: bool
+    grade: ReviewRating
+
+
+class RecallGrades(BaseModel):
+    """How many answers were given each grade."""
+
+    again: int = 0
+    hard: int = 0
+    good: int = 0
+    easy: int = 0
+
+
+class RecallPeriod(RecallGrades):
+    """One bar of the dashboard's chart: a day, or a week when it covers months. Both days are included."""
+
+    start: date
+    end: date
+
+
+class RecallAttributeReport(RecallGrades):
+    attribute: str
+
+
+class RecallConceptReport(RecallGrades):
+    concept_id: int
+    name: str
+    # Of the answers recall asks about now.
+    total: int
+    due: int
+    # The day the next one is due; None when recall asks nothing about it any more.
+    next_due: date | None
+    last_reviewed_at: datetime | None
+
+
+class RecallDashboard(BaseModel):
+    """Concept reviews over the last ``days`` days, and what is due whatever the days."""
+
+    days: int
+    due_answers: int
+    due_concepts: int
+    # Answers that become due over the next seven days, not counting those due already.
+    due_soon: int
+    reviewed_today: int
+    totals: RecallGrades
+    periods: list[RecallPeriod]
+    attributes: list[RecallAttributeReport]
+    concepts: list[RecallConceptReport]
 
 
 class ReconstructionResponse(BaseModel):

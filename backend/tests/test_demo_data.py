@@ -71,9 +71,16 @@ def test_the_demo_vault_is_lived_in_kept_apart_and_rebuildable(client: TestClien
     answers = db_session.query(models.ConceptAnswerMemory).count()
     assert answers > 30
 
+    # And have graded their answers all along, so the dashboard has a year to show, mostly remembered.
+    report = client.get("/recall/dashboard?days=364", headers=headers).json()
+    totals = report["totals"]
+    assert sum(totals.values()) > 150 and all(totals.values()) and totals["again"] / sum(totals.values()) < 0.25
+    reviews = db_session.query(models.ConceptAnswerReview).count()
+
     # Rebuilding gives the same demo, and never touches anyone's own vault.
     assert build_demo(db_session, date(2026, 11, 4)) == first
     assert db_session.query(models.ConceptAnswerMemory).count() == answers
+    assert db_session.query(models.ConceptAnswerReview).count() == reviews
     assert len(client.get("/concepts", headers=headers).json()) == len(concepts)
     assert [note["id"] for note in client.get("/notes").json()] == [mine["id"]]
     assert client.get("/concepts").json() == []

@@ -68,8 +68,9 @@ export function WorkspaceHelp({ onClose }: { onClose: () => void }) {
       </section>
       <section aria-labelledby="help-recall">
         <h3 id="help-recall">Memory Recall (optional)</h3>
-        <p>Turn on Memory recall in Settings, and under Ask about tick the attributes to test yourself on. The Recall button then tests a concept: its name and those attributes, with the answers left out. Say each one to yourself, press Check, and mark whether you knew it. One you missed comes back the next day; one you knew waits longer each time. Recall offers up to ten due concepts at a time, so days away don't pile up, and Test this concept, on a concept's page, asks about all of it.</p>
+        <p>Turn on Memory recall in Settings, and under Ask about tick the attributes to test yourself on. The Recall button then tests a concept: its name and those attributes, with the answers left out. Say each one to yourself, press Check, and grade how it went: Again if you didn’t remember it, then Hard, Good or Easy. Each grade shows when the answer comes back: Again is the next day, and the easier it was, the longer the wait. Answering again before it’s due doesn’t lengthen the wait. Recall offers up to ten due concepts at a time, so days away don't pile up, and Test this concept, on a concept's page, asks about all of it.</p>
         <p>Flowcharts are tested by hiding the steps you have gone longest without seeing: recall each one, click it to check, and mark whether you knew it. To be told when one is due, open it full size and choose Recall › Add this flowchart to recall. Recall › Review list ranks the ones you added from most to least in need of review.</p>
+        <p>Recall › Dashboard shows how your reviews of concepts have gone: what’s due, the grades you gave over the last 30 days, 3 months or year, which attributes you remember best, and every concept with the hardest first.</p>
       </section>
       <footer className="workspace-help-footer">
         <label><input type="checkbox" checked={showOnStartup} onChange={(event) => setShowOnStartup(event.target.checked)} />Show Help on startup</label>

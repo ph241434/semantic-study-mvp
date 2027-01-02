@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from .. import schemas
 from ..database import get_db
+from ..recall_report import recall_dashboard
 from ..recall_service import (
     add_flowchart,
     concept_recall,
@@ -67,6 +68,11 @@ def get_review_list(db: Session = Depends(get_db)):
     return review_list(db)
 
 
+@router.get("/dashboard", response_model=schemas.RecallDashboard)
+def get_dashboard(days: int = Query(default=30, ge=7, le=366), db: Session = Depends(get_db)):
+    return recall_dashboard(db, days)
+
+
 @router.get("/concepts", response_model=list[schemas.ConceptRecallItem])
 def get_concepts(db: Session = Depends(get_db)):
     return concept_recall_list(db)
@@ -83,7 +89,7 @@ def get_concept(concept_id: int, db: Session = Depends(get_db)):
 @router.post("/concepts/{concept_id}/results", status_code=status.HTTP_204_NO_CONTENT)
 def post_concept_result(concept_id: int, result_in: schemas.ConceptRecallResult, db: Session = Depends(get_db)):
     try:
-        record_concept_result(db, concept_id, result_in.attribute, result_in.knew)
+        record_concept_result(db, concept_id, result_in.attribute, result_in.grade)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)

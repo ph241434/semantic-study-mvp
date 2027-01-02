@@ -3,9 +3,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { MathText } from '../notes/MathText';
 import { segments, type ItemNames } from '../notes/outline';
-import type { Concept, ConceptRecallPage } from '../types';
+import type { Concept, ConceptRecallPage, Rating } from '../types';
+import { dayCount, GRADES } from './grades';
 
-type State = 'hidden' | 'checking' | 'knew' | 'missed';
+type State = 'hidden' | 'checking' | Rating;
 
 type Props = {
   /** The concepts to go through, in order. */
@@ -23,7 +24,7 @@ type Props = {
 
 /**
  * Recall for concepts: a concept's name and the attributes chosen in Settings, with what its page says under them left
- * out. Say each one to yourself, check it, and mark whether you knew it; that decides when it's asked again.
+ * out. Say each one to yourself, check it, and grade how it went; each grade shows when the answer is asked again.
  */
 export function ConceptRecall({ conceptIds, dueOnly, concepts, items, onPreviewConcept, onOpenPage, onAnswered, onClose }: Props) {
   const [at, setAt] = useState(0);
@@ -46,7 +47,7 @@ export function ConceptRecall({ conceptIds, dueOnly, concepts, items, onPreviewC
     return () => { active = false; };
   }, [conceptId, dueOnly]);
 
-  // The keyboard goes from one thing to do to the next: check an answer, mark it, and so on to the end.
+  // The keyboard goes from one thing to do to the next: check an answer, grade it, and so on to the end.
   useEffect(() => { root.current?.querySelector<HTMLElement>('[data-next]')?.focus(); }, [page, states]);
 
   const questions = page?.questions ?? [];
@@ -54,12 +55,12 @@ export function ConceptRecall({ conceptIds, dueOnly, concepts, items, onPreviewC
   const set = (attribute: string, state: State) => setStates((current) => ({ ...current, [attribute]: state }));
   const next = questions.find((item) => stateOf(item.attribute) === 'checking') ?? questions.find((item) => stateOf(item.attribute) === 'hidden');
   const left = questions.filter((item) => stateOf(item.attribute) === 'hidden' || stateOf(item.attribute) === 'checking').length;
-  const knew = questions.filter((item) => stateOf(item.attribute) === 'knew').length;
+  const missed = questions.filter((item) => stateOf(item.attribute) === 'AGAIN').length;
 
-  function answer(attribute: string, known: boolean) {
-    set(attribute, known ? 'knew' : 'missed');
+  function answer(attribute: string, grade: Rating) {
+    set(attribute, grade);
     setError(null);
-    api.recordConceptRecall(conceptId, attribute, known).then(onAnswered).catch((err) => {
+    api.recordConceptRecall(conceptId, attribute, grade).then(onAnswered).catch((err) => {
       set(attribute, 'checking');
       setError(err instanceof Error ? err.message : 'Could not save the answer');
     });
@@ -81,7 +82,18 @@ export function ConceptRecall({ conceptIds, dueOnly, concepts, items, onPreviewC
           const state = stateOf(item.attribute);
           const upNext = next === item;
           return (
-            <div key={item.attribute} className="concept-recall-question" role="group" aria-label={item.attribute}>
+            <div
+              key={item.attribute}
+              className="concept-recall-question"
+              role="group"
+              aria-label={item.attribute}
+              onKeyDown={(event) => {
+                const grade = GRADES[Number(event.key) - 1];
+                if (state !== 'checking' || !grade || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+                event.preventDefault();
+                answer(item.attribute, grade.value);
+              }}
+            >
               <span className="note-attribute">{item.attribute}</span>
               {state === 'hidden'
                 ? <button type="button" className="flow-btn" data-next={upNext || undefined} aria-label={`Check ${item.attribute}`} onClick={() => set(item.attribute, 'checking')}>Check</button>
@@ -91,10 +103,13 @@ export function ConceptRecall({ conceptIds, dueOnly, concepts, items, onPreviewC
                     </div>
                     {state === 'checking'
                       ? <span className="concept-recall-mark">
-                          <button type="button" className="flow-btn" data-next={upNext || undefined} onClick={() => answer(item.attribute, true)}>Knew it</button>
-                          <button type="button" className="flow-btn" onClick={() => answer(item.attribute, false)}>Didn’t know</button>
+                          {GRADES.map((grade) => (
+                            <button key={grade.value} type="button" className="flow-btn" data-next={(upNext && grade.value === 'GOOD') || undefined} onClick={() => answer(item.attribute, grade.value)}>
+                              {grade.label} <small>{dayCount(item.intervals[grade.value])}</small>
+                            </button>
+                          ))}
                         </span>
-                      : <span className="concept-recall-mark">{state === 'knew' ? 'Knew it' : 'Didn’t know'}</span>}
+                      : <span className="concept-recall-mark">{GRADES.find((grade) => grade.value === state)?.label} · again in {dayCount(item.intervals[state])}</span>}
                   </>}
             </div>
           );
@@ -103,7 +118,7 @@ export function ConceptRecall({ conceptIds, dueOnly, concepts, items, onPreviewC
         <footer>
           <span role="status">
             {conceptIds.length > 1 && `Concept ${at + 1} of ${conceptIds.length}. `}
-            {questions.length > 0 && (left ? `${left} left.` : `You knew ${knew} of ${questions.length}.`)}
+            {questions.length > 0 && (left ? `${left} left.` : `You remembered ${questions.length - missed} of ${questions.length}.`)}
           </span>
           {!last && <button type="button" className="flow-btn" data-next={(page && !left) || undefined} onClick={() => setAt(at + 1)}>Next concept</button>}
           <button type="button" className="flow-btn" onClick={() => onOpenPage(conceptId)}>Open page</button>

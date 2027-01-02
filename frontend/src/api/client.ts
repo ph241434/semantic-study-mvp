@@ -1,4 +1,4 @@
-import type { Concept, ConceptMentions, ConceptRecallItem, ConceptRecallPage, ConceptType, Dashboard, Flowchart, FlowchartDetail, FlowEdge, FlowEdgeType, FlowNode, FlowNodeMemory, FlowNodeType, GraphResponse, GraphView, GraphViewDetail, GraphViewEdge, GraphViewNode, GraphViewNodeType, KnowledgeEntry, Note, NoteBlock, NoteDetail, PromoteRequest, PromoteResult, PromoteSuggestion, PromotionOrigin, Question, Rating, RecallPlan, RecallRecommendation, RecallReviewItem, ReconstructionResponse, Relationship, ReviewResponse, TrashItem, Vault, WorkspaceSearchResult } from '../types';
+import type { Concept, ConceptMentions, ConceptRecallItem, ConceptRecallPage, ConceptType, Dashboard, Flowchart, FlowchartDetail, FlowEdge, FlowEdgeType, FlowNode, FlowNodeMemory, FlowNodeType, GraphResponse, GraphView, GraphViewDetail, GraphViewEdge, GraphViewNode, GraphViewNodeType, KnowledgeEntry, Note, NoteBlock, NoteDetail, PromoteRequest, PromoteResult, PromoteSuggestion, PromotionOrigin, Question, Rating, RecallDashboard, RecallPlan, RecallRecommendation, RecallReviewItem, ReconstructionResponse, Relationship, ReviewResponse, TrashItem, Vault, WorkspaceSearchResult } from '../types';
 import { survivesClosing } from './keepalive';
 import { currentVaultId } from '../workspace/vaultSetting';
 import { beginWorkspaceEdit, captureHistoryContext, emitWorkspaceChange, historyStore, recordHistory, workspaceSession, type WorkspaceChanges } from '../workspace/history';
@@ -217,8 +217,9 @@ export const api = {
   recallRecommendations: () => request<RecallRecommendation[]>('/recall/recommendations'),
   recallConcepts: () => request<ConceptRecallItem[]>('/recall/concepts'),
   conceptRecall: (conceptId: number) => request<ConceptRecallPage>(`/recall/concepts/${conceptId}`),
-  recordConceptRecall: (conceptId: number, attribute: string, knew: boolean) =>
-    request<void>(`/recall/concepts/${conceptId}/results`, { method: 'POST', body: JSON.stringify({ attribute, knew }) }),
+  recordConceptRecall: (conceptId: number, attribute: string, grade: Rating) =>
+    request<void>(`/recall/concepts/${conceptId}/results`, { method: 'POST', body: JSON.stringify({ attribute, grade }) }),
+  recallDashboard: (days: number) => request<RecallDashboard>(`/recall/dashboard?days=${days}`),
   recallReviewList: () => request<RecallReviewItem[]>('/recall/review-list'),
   /** Every note; or one page of the Journal, newest first (to load it as you scroll). */
   notes: (page?: { offset: number; limit: number }) => request<Note[]>(page ? `/notes?offset=${page.offset}&limit=${page.limit}` : '/notes'),

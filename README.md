@@ -22,7 +22,7 @@ Where the project is now, in the order things were built:
 - **Concept pages** read like journal notes: the name, then plain lines and attributes. No attribute is built in: `/anything: …` records something under a name of your own, and one that links a concept connects the two. Below: where it came from, what other concepts say about it, and every note, page and step that mentions it.
 - **One `/` menu** for every command, and **Settings › Commands and shortcuts** lists them all with the keyboard shortcuts.
 - **Flowcharts written as text.** `/flowchart Name` in a note or on a concept page, with its steps on the lines under it, builds a flowchart and draws it right there; a step can open a more detailed flowchart (the lines under it) and link to concepts. The text is the only way to edit one, and a concept its steps link lists it under Mentioned in as its text and its drawing.
-- **Memory recall** (optional, in Settings) is the first learning mode. For concepts, you choose which attributes it asks about: it shows a concept's name and those attributes, you check each answer and mark whether you knew it, and that decides when it's asked again. For flowcharts, it hides the steps you've gone longest without seeing. Up to ten due concepts are offered at a time.
+- **Memory recall** (optional, in Settings) is the first learning mode. For concepts, you choose which attributes it asks about: it shows a concept's name and those attributes, you check each answer and grade it Again, Hard, Good or Easy, each showing when it would be asked again. For flowcharts, it hides the steps you've gone longest without seeing. Up to ten due concepts are offered at a time. Recall › Dashboard reports how concept reviews have gone: what's due, the grades over the last 30 days, 3 months or year, and how each attribute and concept is remembered, the hardest first.
 - **Dark and light** versions, chosen in Settings.
 - **Notebooks** keep separate sets of notes and files; a demo notebook ("a year of study") shows the app as someone would use it over months.
 
@@ -41,7 +41,7 @@ Concepts  = shared pages linked from notes, pages and flowchart steps, with attr
 Modes     = ways of learning from all of the above (recall today; more to come)
 ```
 
-`KnowledgeEntry` rows make up the folder tree; a concept file points at a `Concept` rather than copying it, so one concept can appear in many places. `Note` rows hold the journal; `Flowchart`, `FlowNode` and `FlowEdge` hold processes; `Relationship` rows connect concepts and are kept in step with the attribute lines that link a concept (`/uses: [[Heap]]`) on concept pages. `ConceptAnswerMemory` and `FlowNodeMemory` rows hold when each concept answer and flowchart step was last recalled.
+`KnowledgeEntry` rows make up the folder tree; a concept file points at a `Concept` rather than copying it, so one concept can appear in many places. `Note` rows hold the journal; `Flowchart`, `FlowNode` and `FlowEdge` hold processes; `Relationship` rows connect concepts and are kept in step with the attribute lines that link a concept (`/uses: [[Heap]]`) on concept pages. `ConceptAnswerMemory` and `FlowNodeMemory` rows hold when each concept answer and flowchart step was last recalled; `ConceptAnswerReview` keeps every grade given, which the dashboard is counted from.
 
 ## Project Structure
 
@@ -53,6 +53,8 @@ semantic-study-mvp/
 │   │   ├── flowchart_text.py   flowcharts built from /flowchart lines in notes and on concept pages
 │   │   ├── promote_service.py  sending ◇ / + lines into concepts, filing concepts
 │   │   ├── concept_service.py  concept pages, attributes, relationships
+│   │   ├── recall_service.py   recall: what is due, grades and intervals
+│   │   ├── recall_report.py    the recall dashboard's figures
 │   │   ├── migrations.py       small additive upgrades, each backing the database up first
 │   │   └── demo_data.py        the demo notebook (python -m app.demo_data)
 │   └── tests/
@@ -61,7 +63,7 @@ semantic-study-mvp/
 │       ├── pages/FlowchartPage.tsx   the workspace: sidebar, notes, concept pages, flowcharts
 │       ├── notes/                    the note editor, / menu, concept links, maths
 │       ├── flowchart/                sidebar (Journal / Files) and flowchart canvas
-│       ├── concepts/                 concept pages
+│       ├── concepts/                 concept pages, their recall test and its dashboard
 │       └── workspace/                settings, help, search, trash, undo
 └── README.md
 ```
@@ -191,7 +193,7 @@ PATCH  /relationships/{id}
 DELETE /relationships/{id}
 ```
 
-The backend also has notes (`/notes`, `/journal/today`, `/notes/{id}/promote`), flowcharts, recall (`/recall/…`), notebooks (`/vaults`), search, trash and undo (`/workspace/…`) APIs. Earlier study, question and graph APIs remain from the first prototype.
+The backend also has notes (`/notes`, `/journal/today`, `/notes/{id}/promote`), flowcharts, recall (`/recall/…`, with its report at `/recall/dashboard`), notebooks (`/vaults`), search, trash and undo (`/workspace/…`) APIs. Earlier study, question and graph APIs remain from the first prototype.
 
 ## Demo Notebook
 

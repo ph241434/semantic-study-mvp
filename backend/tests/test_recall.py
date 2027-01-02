@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app import models, schemas
 from app.crud import create_concept
+from app.recall_report import recall_dashboard
 from app.recall_service import add_flowchart, concept_recall, concept_recall_list, recall_plan, recommendations, record_concept_result, record_result, record_views, review_list
 
 
@@ -274,8 +275,8 @@ def test_an_answer_is_due_again_after_its_own_interval(client: TestClient, db_se
     assert due(db_session, page, NOON + timedelta(hours=2)) == {"runtime": False, "exam": False}  # written today
     assert due(db_session, page, NOON + timedelta(days=1)) == {"runtime": True, "exam": True}
 
-    record_concept_result(db_session, page, "Runtime", True, NOON + timedelta(days=1))
-    record_concept_result(db_session, page, "exam", False, NOON + timedelta(days=1))
+    record_concept_result(db_session, page, "Runtime", "GOOD", NOON + timedelta(days=1))
+    record_concept_result(db_session, page, "exam", "AGAIN", NOON + timedelta(days=1))
     assert due(db_session, page, NOON + timedelta(days=1)) == {"runtime": False, "exam": False}
     # Missed comes back the next day, even a little earlier in it; known waits longer.
     assert due(db_session, page, NOON + timedelta(days=2, hours=-3)) == {"runtime": False, "exam": True}
@@ -286,21 +287,21 @@ def test_testing_again_early_does_not_stretch_the_interval(client: TestClient, d
     ask_about(client, "runtime")
     page = make_page(client, db_session, "BFS", ["runtime:: $O(V + E)$"])
     for _again in range(5):
-        record_concept_result(db_session, page, "runtime", True, NOON)
+        record_concept_result(db_session, page, "runtime", "GOOD", NOON)
     row = db_session.query(models.ConceptAnswerMemory).one()
     assert (row.review_interval_days, row.knew_count) == (2, 5)
-    record_concept_result(db_session, page, "runtime", True, NOON + timedelta(days=2))
+    record_concept_result(db_session, page, "runtime", "GOOD", NOON + timedelta(days=2))
     assert row.review_interval_days == 4
-    record_concept_result(db_session, page, "runtime", False, NOON + timedelta(days=3))
+    record_concept_result(db_session, page, "runtime", "AGAIN", NOON + timedelta(days=3))
     assert row.review_interval_days == 1
 
 
 def test_the_longest_overdue_come_first_and_new_ones_after(client: TestClient, db_session: Session):
     ask_about(client, "runtime")
     pages = {name: make_page(client, db_session, name, ["runtime:: fast"], created=NOON - timedelta(days=age)) for name, age in (("Newer", 5), ("Older", 9), ("Known", 20), ("Slipping", 20), ("Late", 20))}
-    record_concept_result(db_session, pages["Known"], "runtime", True, NOON)
-    record_concept_result(db_session, pages["Slipping"], "runtime", True, NOON - timedelta(days=3))
-    record_concept_result(db_session, pages["Late"], "runtime", True, NOON - timedelta(days=9))
+    record_concept_result(db_session, pages["Known"], "runtime", "GOOD", NOON)
+    record_concept_result(db_session, pages["Slipping"], "runtime", "GOOD", NOON - timedelta(days=3))
+    record_concept_result(db_session, pages["Late"], "runtime", "GOOD", NOON - timedelta(days=9))
 
     listed = concept_recall_list(db_session, NOON)
     assert [(item.name, item.due) for item in listed] == [("Late", 1), ("Slipping", 1), ("Older", 1), ("Newer", 1), ("Known", 0)]
@@ -311,9 +312,9 @@ def test_concept_answers_are_saved_outside_undo_and_leave_with_the_concept(clien
     page = make_page(client, db_session, "BFS", ["runtime:: fast", "exam:: always"])
     actions = db_session.query(models.WorkspaceAction).count()
     headers = {"X-Workspace-Session": "tab"}
-    assert client.post(f"/recall/concepts/{page}/results", json={"attribute": "RUNTIME", "knew": True}, headers=headers).status_code == 204
-    assert client.post(f"/recall/concepts/{page}/results", json={"attribute": "exam", "knew": True}).status_code == 404  # not chosen
-    assert client.post("/recall/concepts/9999/results", json={"attribute": "runtime", "knew": True}).status_code == 404
+    assert client.post(f"/recall/concepts/{page}/results", json={"attribute": "RUNTIME", "grade": "GOOD"}, headers=headers).status_code == 204
+    assert client.post(f"/recall/concepts/{page}/results", json={"attribute": "exam", "grade": "GOOD"}).status_code == 404  # not chosen
+    assert client.post("/recall/concepts/9999/results", json={"attribute": "runtime", "grade": "GOOD"}).status_code == 404
     assert db_session.query(models.WorkspaceAction).count() == actions
 
     # In Trash it isn't asked about; restored, it keeps what was learned.
@@ -326,6 +327,7 @@ def test_concept_answers_are_saved_outside_undo_and_leave_with_the_concept(clien
     assert client.delete(f"/concepts/{page}").status_code == 204
     if db_session.query(models.Concept).execution_options(include_deleted=True).filter_by(id=page).first() is None:
         assert db_session.query(models.ConceptAnswerMemory).count() == 0
+        assert db_session.query(models.ConceptAnswerReview).count() == 0
 
 
 def test_each_notebook_chooses_its_own(client: TestClient, db_session: Session):
@@ -336,3 +338,89 @@ def test_each_notebook_chooses_its_own(client: TestClient, db_session: Session):
     client.post("/workspace/concepts", json={"name": "Cell", "blocks": [{"id": "a", "text": "runtime:: n/a", "depth": 0, "collapsed": False}]}, headers=headers)
     assert client.get("/recall/concepts", headers=headers).json() == []
     assert client.get("/recall/concepts").json() == []  # nor is another notebook's concept in this one
+
+
+def test_each_grade_says_when_the_answer_comes_back_and_keeps_to_it(client: TestClient, db_session: Session):
+    ask_about(client, "runtime")
+    page = make_page(client, db_session, "BFS", ["runtime:: fast"])
+    intervals = lambda now: concept_recall(db_session, page, now).questions[0].intervals  # noqa: E731
+    assert intervals(NOON) == {"AGAIN": 1, "HARD": 1, "GOOD": 2, "EASY": 3}
+
+    record_concept_result(db_session, page, "runtime", "EASY", NOON)
+    assert due(db_session, page, NOON + timedelta(days=2)) == {"runtime": False}
+    assert due(db_session, page, NOON + timedelta(days=3)) == {"runtime": True}
+
+    # Harder answers come back sooner, and what was offered is what is saved.
+    now = NOON + timedelta(days=3)
+    offered = intervals(now)
+    assert offered["AGAIN"] < offered["HARD"] < offered["GOOD"] < offered["EASY"]
+    record_concept_result(db_session, page, "runtime", "HARD", now)
+    row = db_session.query(models.ConceptAnswerMemory).one()
+    assert (row.review_interval_days, row.knew_count, row.missed_count) == (offered["HARD"], 2, 0)
+
+    # Before it is due only Again changes anything, and the buttons say so.
+    early = intervals(now + timedelta(days=1))
+    assert early == {"AGAIN": 1, "HARD": offered["HARD"], "GOOD": offered["HARD"], "EASY": offered["HARD"]}
+
+    logged = db_session.query(models.ConceptAnswerReview).order_by(models.ConceptAnswerReview.id).all()
+    assert [(item.attribute, item.grade, item.interval_days) for item in logged] == [("runtime", "EASY", 3), ("runtime", "HARD", offered["HARD"])]
+    for bad in ({"grade": "MAYBE"}, {"knew": True}):
+        assert client.post(f"/recall/concepts/{page}/results", json={"attribute": "runtime", **bad}).status_code == 422
+
+
+# --- the dashboard ------------------------------------------------------------------------------------------------------
+
+
+def grades(item) -> tuple[int, int, int, int]:
+    return item.again, item.hard, item.good, item.easy
+
+
+def test_the_dashboard_counts_reviews_by_day_attribute_and_concept(client: TestClient, db_session: Session):
+    ask_about(client, "Runtime", "exam")
+    bfs = make_page(client, db_session, "BFS", ["Runtime:: fast", "exam:: always"])
+    heap = make_page(client, db_session, "Heap", ["Runtime:: $O(\\log n)$"])
+    make_page(client, db_session, "Queue", ["Runtime:: constant"])  # never reviewed
+    make_page(client, db_session, "Plain", ["nothing asked here"])
+    record_concept_result(db_session, heap, "Runtime", "GOOD", NOON - timedelta(days=40))  # before the 30 days
+    record_concept_result(db_session, bfs, "Runtime", "AGAIN", NOON - timedelta(days=29))  # the first of them
+    record_concept_result(db_session, bfs, "Runtime", "HARD", NOON - timedelta(days=1))
+    record_concept_result(db_session, bfs, "exam", "GOOD", NOON)
+    record_concept_result(db_session, heap, "Runtime", "EASY", NOON)
+
+    report = recall_dashboard(db_session, 30, NOON)
+    assert (report.days, grades(report.totals), report.reviewed_today) == (30, (1, 1, 1, 1), 2)
+    assert len(report.periods) == 30 and report.periods[-1].start == report.periods[-1].end == NOON.date()
+    assert grades(report.periods[0]) == (1, 0, 0, 0) and grades(report.periods[-2]) == (0, 1, 0, 0) and grades(report.periods[-1]) == (0, 0, 1, 1)
+    assert [(item.attribute, grades(item)) for item in report.attributes] == [("Runtime", (1, 1, 0, 1)), ("exam", (0, 0, 1, 0))]
+
+    # Least remembered first; one not reviewed yet last; one recall has nothing to ask about isn't listed.
+    assert [(item.name, grades(item), item.total, item.due) for item in report.concepts] == [
+        ("BFS", (1, 1, 1, 0), 2, 1), ("Heap", (0, 0, 0, 1), 1, 0), ("Queue", (0, 0, 0, 0), 1, 1),
+    ]
+    assert report.concepts[2].last_reviewed_at is None and report.concepts[1].next_due > NOON.date()
+    assert (report.due_answers, report.due_concepts, report.due_soon) == (2, 2, 2)
+
+    # Longer stretches go by whole weeks, ending today, and lose nothing.
+    weeks = recall_dashboard(db_session, 90, NOON)
+    assert weeks.days == 91 and len(weeks.periods) == 13
+    assert all((item.end - item.start).days == 6 for item in weeks.periods) and weeks.periods[-1].end == NOON.date()
+    assert grades(weeks.totals) == (1, 1, 2, 1) == tuple(sum(column) for column in zip(*(grades(item) for item in weeks.periods)))
+
+
+def test_the_dashboard_keeps_to_this_notebook_and_out_of_trash(client: TestClient, db_session: Session):
+    ask_about(client, "runtime")
+    empty = client.get("/recall/dashboard").json()
+    assert empty["concepts"] == [] and empty["totals"] == {"again": 0, "hard": 0, "good": 0, "easy": 0} and len(empty["periods"]) == 30
+    page = make_page(client, db_session, "BFS", ["runtime:: fast"])
+    assert client.post(f"/recall/concepts/{page}/results", json={"attribute": "runtime", "grade": "HARD"}).status_code == 204
+    assert client.get("/recall/dashboard?days=7").json()["totals"]["hard"] == 1
+
+    other = client.post("/vaults", json={"name": "Biology"}).json()
+    assert client.get("/recall/dashboard", headers={"X-Vault": str(other["id"])}).json()["totals"]["hard"] == 0
+
+    client.delete(f"/workspace/concepts/{page}")
+    trashed = client.get("/recall/dashboard").json()
+    assert trashed["totals"]["hard"] == 0 and trashed["concepts"] == []
+    client.post(f"/workspace/trash/{client.get('/workspace/trash').json()[0]['id']}/restore")
+    assert client.get("/recall/dashboard").json()["totals"]["hard"] == 1
+    assert client.get("/recall/dashboard?days=5").status_code == 422

@@ -108,6 +108,7 @@ vi.mock('../api/client', () => ({
     recallConcepts: vi.fn(),
     conceptRecall: vi.fn(),
     recordConceptRecall: vi.fn(),
+    recallDashboard: vi.fn(),
     notes: vi.fn(),
     note: vi.fn(),
     createNote: vi.fn(),
@@ -1162,7 +1163,7 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
         ...Array.from({ length: 12 }, (_, index) => ({ concept_id: 100 + index, name: `Idea ${index + 1}`, total: 2, due: 1 })),
         { concept_id: 200, name: 'Known', total: 1, due: 0 },
       ]);
-      vi.mocked(api.conceptRecall).mockImplementation(async (id) => ({ concept_id: id, name: `Idea ${id - 99}`, questions: [{ attribute: 'runtime', lines: [{ depth: 0, text: 'fast' }], due: true, last_tested_at: null }] }));
+      vi.mocked(api.conceptRecall).mockImplementation(async (id) => ({ concept_id: id, name: `Idea ${id - 99}`, questions: [{ attribute: 'runtime', lines: [{ depth: 0, text: 'fast' }], due: true, last_tested_at: null, intervals: { AGAIN: 1, HARD: 2, GOOD: 4, EASY: 6 } }] }));
       vi.mocked(api.recordConceptRecall).mockResolvedValue(undefined);
       vi.mocked(api.trashNote).mockClear();
       recallSetting.set(true);
@@ -1194,6 +1195,56 @@ describe('FlowchartPage: hierarchical flowchart workspace', () => {
       expect(line).toBeVisible();
       expect(line).toBeInTheDocument();
       recallAttributes.set([]);
+    });
+
+    it('opens the dashboard over a note, tests from it, and comes back to it', async () => {
+      const note = { id: 5, name: 'Lecture', folder_id: null, sort_order: 0, created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z', journal_date: null } as Note;
+      vi.mocked(api.notes).mockResolvedValue([note]);
+      vi.mocked(api.note).mockResolvedValue({ ...note, blocks: [{ id: 'a', text: 'Something I wrote', depth: 0, collapsed: false, style: 'text' }] } as never);
+      vi.mocked(api.recallConcepts).mockResolvedValue([{ concept_id: 100, name: 'Idea 1', total: 1, due: 1 }]);
+      vi.mocked(api.conceptRecall).mockResolvedValue({ concept_id: 100, name: 'Idea 1', questions: [{ attribute: 'runtime', lines: [{ depth: 0, text: 'fast' }], due: true, last_tested_at: null, intervals: { AGAIN: 1, HARD: 2, GOOD: 4, EASY: 6 } }] });
+      const none = { again: 0, hard: 0, good: 0, easy: 0 };
+      vi.mocked(api.recallDashboard).mockResolvedValue({
+        days: 30, due_answers: 1, due_concepts: 1, due_soon: 0, reviewed_today: 0, totals: none, periods: [{ start: '2026-11-04', end: '2026-11-04', ...none }], attributes: [],
+        concepts: [{ concept_id: 100, name: 'Idea 1', total: 1, due: 1, next_due: '2026-11-01', last_reviewed_at: null, ...none }],
+      });
+      vi.mocked(api.trashNote).mockClear();
+      recallSetting.set(true);
+      await openPage();
+      fireEvent.click(screen.getByRole('tab', { name: /Journal/ }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Lecture' }));
+      const line = await screen.findByText('Something I wrote');
+      fireEvent.click(screen.getByRole('button', { name: /Recall/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+      expect(await screen.findByTestId('concept-dashboard')).toBeInTheDocument();
+      expect(line).not.toBeVisible();
+      fireEvent.keyDown(window, { key: 'Delete' }); // never the note behind it
+      expect(api.trashNote).not.toHaveBeenCalled();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Test 1 concept' }));
+      expect(screen.queryByTestId('concept-dashboard')).not.toBeInTheDocument();
+      fireEvent.click(within(await screen.findByTestId('concept-recall')).getByRole('button', { name: 'End' }));
+      expect(await screen.findByTestId('concept-dashboard')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      expect(line).toBeVisible();
+
+      // Opening anything else leaves it too, even what was open behind it.
+      fireEvent.click(screen.getByRole('button', { name: /Recall/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Lecture' }));
+      expect(screen.queryByTestId('concept-dashboard')).not.toBeInTheDocument();
+    });
+
+    it('goes from the dashboard back to the flowchart that was open', async () => {
+      vi.mocked(api.recallDashboard).mockResolvedValue({ days: 30, due_answers: 0, due_concepts: 0, due_soon: 0, reviewed_today: 0, totals: { again: 0, hard: 0, good: 0, easy: 0 }, periods: [], attributes: [], concepts: [] });
+      recallSetting.set(true);
+      await openPage(); // flowchart 1
+      fireEvent.click(await screen.findByRole('button', { name: /Recall/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+      expect(await screen.findByText(/Nothing to report yet/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /^Gmail Encryption System/ }));
+      expect(screen.queryByTestId('concept-dashboard')).not.toBeInTheDocument();
+      expect(canvas()).toBeVisible();
     });
 
     it('opens a flowchart test from a note, over the flowchart that was open before it', async () => {

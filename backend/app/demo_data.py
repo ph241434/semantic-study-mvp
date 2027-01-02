@@ -21,6 +21,7 @@ from . import models
 from .concept_service import apply_page
 from .database import current_vault
 from .promote_service import clock_time, journal_name
+from .recall_service import grade_answer
 
 DEMO_VAULT = "Demo notebook · a year of study"
 
@@ -362,7 +363,7 @@ def _wipe(db: Session, vault_id: int) -> None:
         ("entry", models.KnowledgeEntry), ("chart", models.Flowchart), ("node", models.FlowNode), ("edge", models.FlowEdge),
         ("concept", models.Concept), ("note", models.Note), ("relation", models.Relationship), ("promotion", models.Promotion),
         ("recall", models.RecallFlowchart), ("memory", models.FlowNodeMemory), ("event", models.FlowNodeMemoryEvent), ("trash", models.WorkspaceTrash),
-        ("answer", models.ConceptAnswerMemory),
+        ("answer", models.ConceptAnswerMemory), ("review", models.ConceptAnswerReview),
     )}
     chart_ids = [row[0] for row in db.execute(select(tables["chart"].c.id).where(tables["chart"].c.vault_id == vault_id))]
     concept_ids = [row[0] for row in db.execute(select(tables["concept"].c.id).where(tables["concept"].c.vault_id == vault_id))]
@@ -382,6 +383,7 @@ def _wipe(db: Session, vault_id: int) -> None:
     db.execute(delete(tables["promotion"]).where(tables["promotion"].c.vault_id == vault_id))
     if concept_ids:
         db.execute(delete(tables["answer"]).where(tables["answer"].c.concept_id.in_(concept_ids)))
+        db.execute(delete(tables["review"]).where(tables["review"].c.concept_id.in_(concept_ids)))
         db.execute(delete(tables["relation"]).where(tables["relation"].c.source_concept_id.in_(concept_ids) | tables["relation"].c.target_concept_id.in_(concept_ids)))
     db.execute(delete(tables["note"]).where(tables["note"].c.vault_id == vault_id))
     db.execute(delete(tables["chart"]).where(tables["chart"].c.vault_id == vault_id))
@@ -445,21 +447,25 @@ def _fill(db: Session, today: date, rng: random.Random, ids: _Ids) -> dict[str, 
         page += [_line(ids, f"{label}:: {value}") for label, value in WRITTEN.get(name, [])]
         page += [_line(ids, f"{label}:: {cite(target)}") for label, target in links]
         apply_page(db, concepts[name], page)
-        # Tested now and then since it was written: known ones have stretched to weeks, missed ones came back sooner. The
-        # last few concepts haven't been asked about yet.
+        # Reviewed since it was written, each answer when it came due or a few days late. Some are harder than others, and
+        # come back more often. The last few concepts haven't been asked about yet.
         weeks = CONCEPTS[name][3]
-        if weeks < 8:
+        if weeks < 3:
             continue
         for label in ["in my words", *(label for label, _value in WRITTEN.get(name, []))]:
             if label not in RECALL_ATTRIBUTES:
                 continue
-            missed = label != "in my words" and history.random() < 0.35
-            interval = history.choice([2, 4, 8]) if missed else history.choice([17, 36, 76])
-            # Mostly reviewed on time, a few let slip.
-            days = history.randint(interval, interval + 3) if history.random() < 0.18 else history.randint(0, interval - 1)
-            tested = datetime.combine(today - timedelta(days=min(days, weeks * 7 - 1)), datetime.min.time()).replace(hour=8, minute=history.randint(0, 59)).astimezone()
-            db.add(models.ConceptAnswerMemory(concept_id=concepts[name].id, attribute=label, last_tested_at=tested, review_interval_days=interval,
-                                              knew_count=history.randint(3, 6), missed_count=1 if missed else 0))
+            missed = history.choice([0.03, 0.08]) if label == "in my words" else history.choice([0.08, 0.2, 0.35])
+            memory = models.ConceptAnswerMemory(concept_id=concepts[name].id, attribute=label, last_tested_at=None, review_interval_days=1, knew_count=0, missed_count=0)
+            day = weeks_ago(weeks)
+            while True:
+                day += timedelta(days=memory.review_interval_days + history.choice([0, 0, 0, 1, 1, 2, 4]))
+                if day >= today:
+                    break
+                grade = history.choices(["AGAIN", "HARD", "GOOD", "EASY"], [missed, 0.08 + missed, 0.74 - missed, 0.12])[0]
+                db.add(grade_answer(memory, grade, _at(day, 8, history.randint(0, 59))))
+            if memory.last_tested_at is not None:
+                db.add(memory)
     db.flush()
 
     # Flowcharts, with a detailed flowchart opened from one step, and recall history on some.

@@ -306,7 +306,32 @@ export type RecallReviewItem = {
 export type ConceptRecallPage = {
   concept_id: number;
   name: string;
-  questions: { attribute: string; lines: { depth: number; text: string }[]; due: boolean; last_tested_at: string | null }[];
+  questions: {
+    attribute: string;
+    lines: { depth: number; text: string }[];
+    due: boolean;
+    last_tested_at: string | null;
+    /** Days until it would be asked again, for each grade it could be given now. */
+    intervals: Record<Rating, number>;
+  }[];
+};
+
+/** How many answers were given each grade. */
+export type RecallGrades = { again: number; hard: number; good: number; easy: number };
+
+/** Concept reviews over the last `days` days, and what is due whatever the days. */
+export type RecallDashboard = {
+  days: number;
+  due_answers: number;
+  due_concepts: number;
+  due_soon: number;
+  reviewed_today: number;
+  totals: RecallGrades;
+  /** A day each, or a week each over months. Both dates are included. */
+  periods: (RecallGrades & { start: string; end: string })[];
+  attributes: (RecallGrades & { attribute: string })[];
+  /** The hardest first; ones not reviewed in these days last. */
+  concepts: (RecallGrades & { concept_id: number; name: string; total: number; due: number; next_due: string | null; last_reviewed_at: string | null })[];
 };
 
 export type ConceptRecallItem = { concept_id: number; name: string; total: number; due: number };

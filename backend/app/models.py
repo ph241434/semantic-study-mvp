@@ -462,6 +462,23 @@ class ConceptAnswerMemory(Base):
     missed_count = Column(Integer, nullable=False, default=0)
 
 
+class ConceptAnswerReview(Base):
+    """Append-only log of how each answer went when it was reviewed. The dashboard is counted from it; when an answer is
+    asked next comes from ConceptAnswerMemory."""
+
+    __tablename__ = "concept_answer_reviews"
+
+    id = Column(Integer, primary_key=True)
+    concept_id = Column(Integer, ForeignKey("concepts.id"), nullable=False, index=True)
+    # As in ConceptAnswerMemory: the attribute's name, whatever its capitals.
+    attribute = Column(String(60), nullable=False)
+    # AGAIN, HARD, GOOD or EASY.
+    grade = Column(String(20), nullable=False)
+    # How many days it was given until it's asked again.
+    interval_days = Column(Integer, nullable=False)
+    reviewed_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, index=True)
+
+
 class FlowNodeMemoryEvent(Base):
     """Append-only log of recall activity: a step was viewed ("view") or tested ("knew" / "missed")."""
 

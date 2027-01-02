@@ -87,8 +87,9 @@ export function CommandGuide({ onClose }: { onClose: () => void }) {
         <h3 id="guide-recall">Recall</h3>
         <p>While Memory recall is on in Settings, the Recall button is at the top of every page.</p>
         <Rows rows={[
-          [keys('Enter'), 'Checks the next answer, then marks it Knew it, and so on to the end.'],
-          [keys('Tab'), 'From Knew it to Didn’t know.'],
+          [keys('Enter'), 'Checks the next answer, then grades it Good, and so on to the end.'],
+          [<>{keys('1')} {keys('2')} {keys('3')} {keys('4')}</>, 'Grades a checked answer Again, Hard, Good or Easy.'],
+          [<>{keys('←')} {keys('→')}</>, 'On the dashboard’s chart, goes through its days or weeks.'],
         ]} />
       </section>
       <section aria-labelledby="guide-sidebar">
